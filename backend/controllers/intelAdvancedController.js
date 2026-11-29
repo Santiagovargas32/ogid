@@ -106,7 +106,12 @@ export async function getCountryCalculationResult(req,res) {
   }
   const options=countryCapabilityOptions(query);
   const service=res.app.locals.advancedIntelligenceService;
-  if(!service.getCountryResult)throw new AppError("Almacenamiento de análisis no disponible.",503,"ANALYSIS_STORAGE_UNAVAILABLE");
+  if(!service.getCountryResult) {
+    return res.json(mapResponse({schemaVersion:"country-instability-snapshot-v1",capability:"country-instability-v1",
+      generatedAt:null,filters:{countries:options.countries},lifecycle:{status:"unavailable",reason:"storage-unavailable",
+        errorCode:"ANALYSIS_STORAGE_UNAVAILABLE",snapshotAvailable:false,jobId:null,asOf:null,
+        stale:true,requiredRevision:null,calculatedRevision:null}}));
+  }
   res.json(mapResponse(await service.getCountryResult(options)));
 }
 
