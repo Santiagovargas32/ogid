@@ -76,7 +76,10 @@ export class ScenarioService {
         }
         for(const event of evidence) {
           if(!["officially-reported","corroborated-independent-origins"].includes(event.claimStatus))continue;
-          const id=`signal-${stableHash([ctx.instrumentId,event.eventId]).slice(0,36)}`;const previous=state.signals[id];if(previous?.eventRevision===event.revision)continue;
+          const id=`signal-${stableHash([ctx.instrumentId,event.eventId]).slice(0,36)}`;const previous=state.signals[id];if(previous?.eventRevision>=event.revision)continue;
+          // A prepared scenario can keep historical evidence, but an active alert
+          // must not be raised for a revision invalidated while this work waited.
+          if(this.eventLedger.isIdentityVerified && !this.eventLedger.isIdentityVerified(event.eventId,event.revision))continue;
           const row={signalId:id,instrumentId:ctx.instrumentId,type:"event-review-candidate",active:true,eventRevision:event.revision,revision:(previous?.revision||0)+1,evidence:event,observedAt:at,generatedAt:at,cause:"financial-materiality-requires-review",quality:ctx.quality,deliveredAt:null,acknowledgedAt:null};state.signals[id]=row;this.alerts.appendChange(state,{kind:"material-evidence-revision",entityId:id,revision:row.revision,snapshot:row,reason:"confirmed-source-new-or-corrected-event"});changes++;
         }
       }return {changes,asOf:at,latestSequence:state.sequence,methodVersion:policy.methodVersion};

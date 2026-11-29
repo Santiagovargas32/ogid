@@ -908,6 +908,9 @@ export function createAppServer(overrides = {}) {
   storageManager.pressure.on('change',status=>{
     if(status.state!=='normal'||app.locals.initializing||!runtimeMetrics.ready)return;
     if(awarenessService.resourceDeferred&&!awarenessService.stopped)void awarenessService.runCycle('resource-recovered').catch(error=>log.warn('awareness_recovery_failed',{code:error.code}));
+    if(storageManager.scenarioContinuation?.deferred && !stopTask) {
+      void researchGuard('scenarios',()=>storageManager.scenarioContinuation.recover());
+    }
     if(secSourceAgent.state?.errorCode==='STORAGE_RESOURCE_PRESSURE')void secSourceAgent.tick();
   });
   app.locals.marketConditionsService = marketConditionsService;
@@ -1004,6 +1007,7 @@ export function createAppServer(overrides = {}) {
       if (researchAwareness) await startupWork(async () => {
         if (await researchAwareness.pending()) await runResearchAwareness(() => researchAwareness.recover());
       });
+      await startupWork(() => storageManager.scenarioContinuation?.recover());
       if (orchestrator.signalContinuation) {
         for (const domain of ['news','market']) await startupWork(() => orchestrator.signalContinuation.recover(domain));
       }
@@ -1133,6 +1137,9 @@ export function createAppServer(overrides = {}) {
       await drain(()=>aiCoordinator.stop());
       await httpDrained;
       await Promise.allSettled([...activeCycles]);
+      if(storageManager.scenarioContinuation) {
+        orchestrator.deferredAtShutdown.push(...await storageManager.scenarioContinuation.shutdownReport());
+      }
       await drain(()=>marketDataStore.flushPersistence(),'persistence.market');
       await drain(()=>storageManager.marketWrites?.flush(),'persistence.market-jobs');
       await drain(()=>storageManager.marketProjections?.flush(),'persistence.market-projections');

@@ -23,7 +23,11 @@ export function comparableSurprise(actual,consensus,availableBefore) {
 }
 export class EventLedger {
   constructor({store,now=Date.now}={}){this.store=store;this.now=now;}
-  isIdentityVerified(eventId){const e=this.store.state.events[eventId];return e?.identityVersion==="source-publication-v2"&&e.quality?.identityVerified!==false;}
+  isIdentityVerified(eventId, revision){
+    const event=this.store.state.events[eventId];
+    return event?.identityVersion==="source-publication-v2" && event.quality?.identityVerified!==false &&
+      (revision===undefined || event.revision===revision);
+  }
   replayAwareness(snapshot,{dryRun=true,snapshotId=null}={}) {
     if(snapshot.mode!=="visible")throw new AppError("Awareness no está en modo público visible.",409,"AWARENESS_NOT_VISIBLE");
     const items=[...(snapshot.recent||[]),...(snapshot.upcoming||[])].slice(0,500).map(e=>({...e,url:e.canonicalUrl,eventTime:e.scheduledAt}));

@@ -1,3 +1,4 @@
+import {ScenarioContinuation} from './scenarioContinuation.js';
 import {CandleWriteCoordinator} from './candleWriteJobs.js';
 import { releaseTerminatedWriter } from "./writerOwnership.js";
 import { AdvancedCoordinator } from "./advancedSnapshots.js";
@@ -23,7 +24,7 @@ const OPERATIONS = new Set(["agent.call", "agent.snapshot", "agent.read", "stora
 const ISOLATED_NEWS_METHODS = new Set(["getProjection","getFeed","getLiveFeed","search","getItem","getHistory","coverage","sourceAssessments","sourceAssessment","sourceCoverage","comparisons","comparison","comparisonClaim","comparisonChanges"]);
 const CPU_SERVICES = new Set(["market","technical","indicators","conditions","advanced","map","portfolio","scenarios","forecasts","coupling","signals"]);
 for(const method of ['pending','status','calculate','fail','reconcile'])OPERATIONS.add(`market.project.${method}`);
-for(const method of ['admit','claim','renew','advance','release','get','pending','scope','notModifiedPage','financialAdmit','financialPage','pollReserve','pollStage','pollPage','marketPresent','marketQuoteReserve','researchAwarenessAdmit','researchAwarenessPage','signalStage','signalApply'])OPERATIONS.add(`continuation.${method}`);
+for(const method of ['admit','claim','renew','advance','release','get','pending','scope','notModifiedPage','financialAdmit','financialPage','pollReserve','pollStage','pollPage','marketPresent','marketQuoteReserve','researchAwarenessAdmit','researchAwarenessPage','signalStage','signalApply','scenarioStage','scenarioApply'])OPERATIONS.add(`continuation.${method}`);
 
 export class StorageManager extends EventEmitter {
   constructor(options = {}) {
@@ -120,6 +121,7 @@ export class StorageManager extends EventEmitter {
       this.queryManager = this.createAnalysisManager("queries");
       await this.queryManager.start();
       this.advancedCoordinator=new AdvancedCoordinator(this);
+      this.scenarioContinuation=new ScenarioContinuation(this);
     }
     return this.getStatus();
   }
@@ -186,11 +188,11 @@ export class StorageManager extends EventEmitter {
     if(this.queryManager && operation==="agent.call" && AGENT_READER_METHODS.has(input.method))return this.queryManager.coalescedRead("agent.read",input,{requestId,timeoutMs:storageCommandTimeout(this.options,"agent.read"),queueTimeoutMs});
     if(this.queryManager && storageOperationContract(operation,input).role==='queries')return this.queryManager.coalescedRead(operation,input,{requestId,timeoutMs,queueTimeoutMs,signal});
     if (this.advancedCoordinator && operation === "domain.call" && input.service === "advanced" && input.method === "getSnapshot") return this.advancedCoordinator.get(input);
-    if(this.analysisManager && operation === "domain.call" && input.service === "scenarios" && input.method === "refresh") {
-      // Prepare historical reads/calculations on the existing read-only worker.
-      // Only the bounded scenario mutations occupy the SQLite writer.
-      return this.analysisManager.request("scenarios.prepare",input.args?.[0] || {},{requestId,timeoutMs:Math.min(timeoutMs,storageCommandTimeout(this.options,"scenarios.prepare")),queueTimeoutMs})
-        .then(preparedScenarios=>this.localRequest(operation,{...input,preparedScenarios},{requestId,timeoutMs,queueTimeoutMs}));
+    if(this.scenarioContinuation && operation === "domain.call" && input.service === "scenarios") {
+      if(input.method==="refresh") return this.scenarioContinuation.run(input.args?.[0] || {}, {requestId,
+        timeoutMs:Math.min(timeoutMs,storageCommandTimeout(this.options,"scenarios.prepare")),queueTimeoutMs});
+      if(input.method==="remove") return this.scenarioContinuation.remove(() =>
+        this.localRequest(operation,input,{requestId,timeoutMs,queueTimeoutMs}));
     }
     if (this.analysisManager && operation === "domain.call" && storageOperationContract(operation,input).role==='analysis') {
       let bytes;try{bytes=Buffer.byteLength(JSON.stringify({operation,input,requestId}));}catch{return Promise.reject(error('STORAGE_INVALID_COMMAND'));}
