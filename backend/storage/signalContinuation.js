@@ -13,12 +13,16 @@ function mismatch() {
   throw new AppError('Medición de señales incompatible.',409,'CONTINUATION_EFFECT_MISMATCH');
 }
 
-export function stageSignal(runtime, {jobId,domain,measurement}) {
+export function stageSignal(runtime, {jobId,domain,measurement,sourceFrame=null}) {
   validateMeasurement(measurement);
-  if (!domains.includes(domain) || !measurement.cutAt) mismatch();
+  if (!domains.includes(domain) || !measurement.cutAt ||
+      sourceFrame && (domain !== 'news' || sourceFrame.cutAt !== measurement.cutAt ||
+        !Number.isSafeInteger(sourceFrame.archiveRevision) || sourceFrame.archiveRevision < 0 ||
+        !/^[a-f0-9]{64}$/.test(sourceFrame.inputHash) || Object.keys(sourceFrame).length!==3)) mismatch();
   const {db} = runtime;
   const ledger = new CycleContinuations(db);
-  const input = {version:1, domain, cutAt:measurement.cutAt, measurementHash:stableHash(measurement)};
+  const input = {version:1, domain, cutAt:measurement.cutAt, measurementHash:stableHash(measurement),
+    ...(sourceFrame ? {sourceFrame} : {})};
   return db.transaction(() => {
     const exists = db.prepare('SELECT 1 FROM acquisition_jobs WHERE job_id=?').get(jobId);
     const job = ledger.admit({jobId, scope:scope(domain), phase, input});
@@ -87,37 +91,57 @@ export class SignalContinuation {
     return job ? this.apply(job.jobId) : null;
   }
 
-  async run(domain, capture) {
-    const measurement = capture();
-    const intent = {jobId:'signal-' + stableHash([phase,domain,measurement]),domain,measurement};
+  run(domain, capture) {
+    return this.schedule(domain,capture(),null,true);
+  }
+
+  admitNews(measurement, sourceFrame) {
+    return this.schedule('news',measurement,sourceFrame,false);
+  }
+
+  async schedule(domain,measurement,sourceFrame,confirm) {
+    const inputs = sourceFrame ? [phase,domain,measurement,sourceFrame] : [phase,domain,measurement];
+    const intent = {jobId:'signal-' + stableHash(inputs),domain,measurement,sourceFrame};
     const active = this.active.get(domain);
     if (active) {
-      if (active.jobId === intent.jobId) return active.task;
+      if (active.jobId === intent.jobId && active.confirm===confirm) return active.task;
       throw new AppError('Medición en curso.',409,'CONTINUATION_SCOPE_BUSY');
     }
-    const task = this.resumeAndStage(intent);
-    this.active.set(domain,{jobId:intent.jobId,task});
+    const task = this.resumeAndStage(intent,confirm);
+    this.active.set(domain,{jobId:intent.jobId,task,confirm});
     try { return await task; }
     finally { this.active.delete(domain); }
   }
 
-  async resumeAndStage(intent) {
+  async resumeAndStage(intent, confirm) {
     const previous = this.memory.get(intent.domain);
     if (previous && previous.jobId !== intent.jobId) await this.finish(previous);
-    return this.finish(intent);
+    return this.finish(intent,confirm);
   }
 
-  async finish(intent) {
+  async finish(intent, confirm=true) {
     const {domain,jobId} = intent;
     this.memory.set(domain,intent);
     try {
-      const resumed = await this.recover(domain);
-      if (resumed?.jobId === jobId) {
-        this.memory.delete(domain);
-        return resumed;
+      const pending = await this.pending(domain);
+      if (pending) {
+        const resumed = pending.jobId===jobId && !confirm ? pending : await this.apply(pending.jobId);
+        if (resumed.jobId===jobId) {
+          this.memory.delete(domain);
+          return resumed;
+        }
       }
-      const staged = await this.manager.request('continuation.signalStage',intent);
-      const receipt = staged.status === 'complete' ? staged : await this.apply(jobId);
+      let staged;
+      try {
+        staged = await this.manager.request('continuation.signalStage',intent);
+      } catch (error) {
+        if (confirm || error.code!=='STORAGE_OUTCOME_UNKNOWN') throw error;
+        try { staged = await this.manager.request('continuation.get',{jobId}); }
+        catch (lookup) { error.receiptLookupCode=lookup.code; }
+        if(staged?.input.measurementHash!==stableHash(intent.measurement) ||
+           stableHash(staged.input.sourceFrame ?? null)!==stableHash(intent.sourceFrame)) throw error;
+      }
+      const receipt = confirm && staged.status!=='complete' ? await this.apply(jobId) : staged;
       this.memory.delete(domain);
       return receipt;
     } catch (error) {
@@ -128,7 +152,11 @@ export class SignalContinuation {
 
   async apply(jobId) {
     const job = await this.manager.request('continuation.claim',{jobId,owner:this.owner});
-    if (!job) throw new AppError('Medición reclamada.',503,'STORAGE_CONTINUATION_BUSY');
+    if (!job) {
+      const existing=await this.manager.request('continuation.get',{jobId});
+      if(existing.status==='complete')return existing;
+      throw new AppError('Medición reclamada.',503,'STORAGE_CONTINUATION_BUSY');
+    }
     const auth = {jobId,owner:this.owner,fence:job.fence,cursor:job.cursor};
     try {
       return await this.manager.request('continuation.signalApply',auth);

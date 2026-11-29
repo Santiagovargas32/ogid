@@ -625,7 +625,24 @@ class RefreshOrchestratorService {
         inputMode
       });
 
-      let snapshot = this.stateManager.updateIntel({
+      let aggregateNews, admittedSignal, refreshedAt;
+      if(!options.skipSecondary && this.signalContinuation && storedProjection) {
+        this.newsCycleTelemetry.stage="rss-aggregate";
+        aggregateNews = yield {phase:'feed',work:()=>this.resolveAggregateNewsSnapshot()};
+        refreshedAt=new Date().toISOString();
+        const market=this.stateManager.state.market;
+        const measurement=prepareSignalMeasurement({signalCorpus,impact,predictions,market,
+          meta:{lastRefreshAt:refreshedAt}},aggregateNews || {items:[]});
+        const sourceFrame={cutAt:measurement.cutAt,archiveRevision:storedProjection.meta.revision,
+          inputHash:stableHash([storedProjection.meta.asOf,storedProjection.meta.analyticalInput,
+            storedProjection.meta.revision,market?.revision ?? null,measurement])};
+        this.newsCycleTelemetry.stage="signal-admission";
+        admittedSignal=yield {phase:'signal-admission',kind:'commit',
+          work:()=>this.signalContinuation.admitNews(measurement,sourceFrame)};
+      }
+
+      const snapshot = this.stateManager.updateIntel({
+        refreshedAt,
         news: selectedNews,
         countries: riskResult.countries,
         hotspots: riskResult.hotspots,
@@ -643,14 +660,16 @@ class RefreshOrchestratorService {
       if(options.skipSecondary) { this.newsCycleTelemetry={...this.newsCycleTelemetry,lastCompletedAt:new Date().toISOString(),lastDurationMs:Date.now()-startedAt,lastStatus:"ok",stage:"completed"}; return snapshot; }
 
       this.newsCycleTelemetry.stage="rss-aggregate";
-      const aggregateNews = (yield {phase:'feed',work:()=>this.resolveAggregateNewsSnapshot()});
+      if (!admittedSignal) aggregateNews = yield {phase:'feed',work:()=>this.resolveAggregateNewsSnapshot()};
       this.newsCycleTelemetry.stage="context";
       (yield {phase:'context',work:()=>this.newsArchive?.recordContext(snapshot)});
       this.newsCycleTelemetry.stage="scenarios";
       (yield {phase:'research',work:()=>this.researchCycle?.(snapshot)});
       (yield {phase:'flush',kind:'commit',work:()=>this.storageFlush?.()});
       this.newsCycleTelemetry.stage="signals";
-      (yield {phase:'signals',work:()=>this.refreshSecondaryIntel(snapshot, aggregateNews, 'news', signalCorpus)});
+      (yield {phase:'signals',work:()=>admittedSignal
+        ? this.signalContinuation.apply(admittedSignal.jobId)
+        : this.refreshSecondaryIntel(snapshot, aggregateNews, 'news', signalCorpus)});
       void Promise.resolve(this.aiCoordinator?.reconcileNewsSnapshot?.({
         snapshot,
         signalCorpus,

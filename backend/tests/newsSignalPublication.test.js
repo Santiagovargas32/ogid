@@ -1,0 +1,113 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import Database from 'better-sqlite3';
+import WebSocket from 'ws';
+import {createAppServer} from '../server.js';
+import {pressureError} from '../storage/resourceAdmission.js';
+
+const temporaryPressure=()=>pressureError({state:'degraded',reason:'fixture-before-secondary'});
+const signalScope={scope:'signals:news'};
+
+async function fixture(t) {
+  const directory=mkdtempSync(join(tmpdir(),'ogid-news-signal-publication-'));
+  const file=join(directory,'fixture.sqlite');
+  let app, socket;
+  async function start(){
+    app=createAppServer({host:'127.0.0.1',port:0,disableBackgroundRefresh:true,
+      storage:{enabled:true,businessEnabled:true,databasePath:file},news:{providers:[],rssFeeds:[]},
+      market:{enabled:false,historyPersist:false,historyDir:directory,initialTickers:[],tickers:[]},
+      awareness:{mode:'off'},agent:{mode:'off'},ai:{provider:'none',mode:'off'}});
+    await app.start();
+    return app;
+  }
+  async function client(){
+    const messages=[];
+    socket=new WebSocket('ws://127.0.0.1:'+app.server.address().port+'/ws');
+    socket.on('message',raw=>messages.push(JSON.parse(raw)));
+    await once(socket,'open',{signal:AbortSignal.timeout(3000)});
+    return messages;
+  }
+  function status(){
+    const db=new Database(file,{readonly:true,fileMustExist:true});
+    try{
+      const jobs=db.prepare(`SELECT job_id,status,json_extract(job_json,'$.input') AS input FROM acquisition_jobs
+        WHERE json_extract(job_json,'$.scope')=? ORDER BY job_id`).all(signalScope.scope);
+      return {jobs,measurements:db.prepare("SELECT count(*) FROM pipeline_runs WHERE pipeline_id='signals'").pluck().get()};
+    }finally{db.close();}
+  }
+  t.after(async()=>{
+    try{socket?.close();await app?.stop();}
+    finally{rmSync(directory,{recursive:true,force:true});}
+  });
+  await start();
+  await app.storageManager.request('domain.call',{service:'news',method:'ingest',args:[[
+    {id:'before-publication',title:'España analiza el conflicto político y social',
+      url:'https://example.org/news-before-signal',publishedAt:new Date().toISOString(),
+      provider:'fixture-rss',countryMentions:['ES']}
+  ]]});
+  return {start,client,status,get app(){return app;}};
+}
+
+test('news remains unpublished when signal admission was rejected before the commit', async t => {
+  const f=await fixture(t), app=f.app;
+  const before=app.app.locals.socketServer.sync.manifest().resources.news;
+  const request=app.storageManager.request.bind(app.storageManager);
+  app.storageManager.request=(op,input,...rest)=>op==='continuation.signalStage'
+    ? Promise.reject(temporaryPressure()) : request(op,input,...rest);
+  await assert.rejects(app.orchestrator.runNewsCycle('stage-rejected-fixture',{storageOnly:true}),{code:'STORAGE_RESOURCE_PRESSURE'});
+  assert.equal(app.app.locals.socketServer.sync.manifest().resources.news,before);
+  assert.deepEqual(f.status(),{jobs:[],measurements:0});
+  await app.stop();
+  const report=app.app.locals.shutdownReport.deferredPersistence.cycleContinuations;
+  assert.ok(report.some(row=>row.domain==='news'&&row.phase==='signal-admission'&&row.durable===false));
+});
+
+test('a visible news revision has a confirmed signal obligation even if the stage ACK is lost and research defers', async t => {
+  const f=await fixture(t), app=f.app;
+  const messages=await f.client();
+  const initial=app.app.locals.socketServer.sync.manifest().resources.news;
+  let expected, readReceipt=false;
+  const request=app.storageManager.request.bind(app.storageManager);
+  app.storageManager.request=async(op,input,...rest)=>{
+    const result=await request(op,input,...rest);
+    if(op==='continuation.signalStage'){
+      expected=input;
+      app.orchestrator.stateManager.hydrateMarketState({
+        revision:42,quotes:{GD:{price:101,changePct:2,asOf:input.sourceFrame.cutAt}}
+      });
+      throw Object.assign(Error('SQLite committed, fixture lost stage ACK'),{code:'STORAGE_OUTCOME_UNKNOWN'});
+    }
+    if(op==='continuation.get' && input.jobId===expected?.jobId)readReceipt=true;
+    return result;
+  };
+  app.orchestrator.researchCycle=async()=>{throw temporaryPressure();};
+  await assert.rejects(app.orchestrator.runNewsCycle('research-deferred-fixture',{storageOnly:true}),{code:'STORAGE_RESOURCE_PRESSURE'});
+  assert.equal(readReceipt,true);
+  const deadline=performance.now()+1500;
+  const revision=()=>messages.find(m=>m.type==='state:revision:v2' && m.data.resources.news>initial);
+  while(!revision() && performance.now()<deadline) await new Promise(r=>setTimeout(r,10));
+  assert.ok(revision());
+  const saved=await request('continuation.scope',signalScope);
+  assert.equal(saved.jobId,expected.jobId);
+  assert.deepEqual(saved.input.sourceFrame,expected.sourceFrame);
+  assert.equal(app.orchestrator.stateManager.state.market.revision,42);
+  assert.equal(app.orchestrator.stateManager.state.meta.lastRefreshAt,saved.input.sourceFrame.cutAt);
+  assert.equal(expected.measurement.values.market,0);
+  assert.equal(f.status().measurements,0);
+
+  await app.stop();
+  const deferred=app.app.locals.shutdownReport.deferredPersistence.cycleContinuations;
+  assert.ok(deferred.some(row=>row.jobId===saved.jobId&&row.durable===true));
+  assert.ok(deferred.some(row=>row.phase==='research'&&row.durable===false));
+  await f.start();
+  const status=f.status();
+  assert.equal(status.jobs.length,1);
+  assert.equal(status.jobs[0].job_id,saved.jobId);
+  assert.equal(status.jobs[0].status,'complete');
+  assert.equal(status.measurements,1);
+  assert.deepEqual(JSON.parse(status.jobs[0].input).sourceFrame,expected.sourceFrame);
+});
