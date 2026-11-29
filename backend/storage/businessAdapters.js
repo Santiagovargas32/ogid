@@ -1,4 +1,4 @@
-import {captureAdvancedContext} from './advancedSnapshots.js';
+import {captureAdvancedContext,captureCountryContext} from './advancedSnapshots.js';
 import {stableHash} from '../utils/stableHash.js';
 import { RUNTIME_POLICY } from "../config/runtimePolicy.js";
 import { workerRssStatus } from "../services/news/rssDiagnostics.js";
@@ -57,7 +57,11 @@ export function createBusinessAdapters(manager, {rootDir,enabled=true,rssEnabled
     conditions:proxy("conditions",["getSnapshot"],{context:true}),map,
     advanced:{...proxy("advanced",["getSnapshot"],{context:true}),
       getStoredSnapshot:(options,countryOnly)=>manager.request('runtime.load',{kind:'advanced-stored',
-        options:{options,countryOnly,contextHash:stableHash(captureAdvancedContext(context()))}})},signals,
+        options:{options,countryOnly,contextHash:stableHash(captureAdvancedContext(context()))}}),
+      getCountryResult:options=>manager.request('runtime.load',{kind:'country-stored',
+        options:{options,contextHash:stableHash(captureCountryContext(context(),options))}}),
+      requestCountry:({requestId,...options})=>manager.request('snapshot.countryPrepare',
+        {requestId,options,context:captureCountryContext(context(),options)})},signals,
 
   };
 }

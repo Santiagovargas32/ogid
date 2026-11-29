@@ -34,12 +34,14 @@ function boundedTechnicalRead(input) {
     query.datasetId==null&&query.benchmarkInstrumentId==null;
 }
 export function storageOperationContract(operation,input={}) {
-  if(operation==='runtime.load' && input.kind==='advanced-stored') {
+  if(operation==='runtime.load' && ['advanced-stored','country-stored'].includes(input.kind)) {
     return {role:'queries',pureRead:true,workClass:'read',resourceClass:'payload',effects:'read-only',acquisition:false};
   }
   if(operation==='runtime.load' && input.kind==='market-presentation-current'){
     return {role:'queries',pureRead:true,workClass:'read',resourceClass:input.options?.withFrame===false?'read':'payload',effects:'read-only',acquisition:false};
   }
+  if(operation==='snapshot.countryPrepare')return {role:'writer',pureRead:false,workClass:'commit',resourceClass:'commit',effects:'may-commit',acquisition:false};
+  if(operation==='snapshot.countryCalculate')return {role:'analysis',pureRead:false,workClass:'calculation',resourceClass:'heavy',effects:'may-commit',acquisition:false};
   if(operation.startsWith('continuation.')){
     const pureRead=['continuation.get','continuation.pending','continuation.scope'].includes(operation);
     return {role:pureRead?'queries':'writer',pureRead,workClass:pureRead?'read':'commit',resourceClass:pureRead?'read':'commit',effects:pureRead?'read-only':'may-commit',acquisition:false};

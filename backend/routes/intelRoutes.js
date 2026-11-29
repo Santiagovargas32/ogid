@@ -2,7 +2,7 @@ import { Router } from "express";
 import { getDashboardBootstrap, getSyncSnapshot, getSyncChanges, getAwarenessSnapshot, getHotspots, getInsights, getNews, getRisks, getSnapshot, postRefresh } from "../controllers/intelController.js";
 import {
   getAdvancedIntelligenceSnapshot,getAdvancedJobStatus,
-  getCountryInstability,
+  getCountryInstability, getCountryCalculationResult, requestCountryCalculation,
   getHotspotsV2,
   getIntelAnomalies
 } from "../controllers/intelAdvancedController.js";
@@ -25,5 +25,7 @@ router.get("/hotspots-v2", getHotspotsV2);
 router.get("/anomalies", getIntelAnomalies);
 
 router.get("/country-instability", getCountryInstability);
+router.get("/country-instability/result", getCountryCalculationResult);
+router.post("/country-instability/requests", requestCountryCalculation);
 
 export default router;

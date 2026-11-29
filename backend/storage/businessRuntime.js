@@ -1,7 +1,7 @@
 import {beginEventIndex,eventIndexPage,eventIndexStatus,cleanEventIndex} from "./eventIndex.js";
 import { AdminHistoryProjection } from './adminHistoryProjection.js';
 import {RUNTIME_POLICY} from '../config/runtimePolicy.js';
-import { AdvancedSnapshots } from "./advancedSnapshots.js";
+import { AdvancedSnapshots,COUNTRY_CAPABILITY } from "./advancedSnapshots.js";
 import { calculateMarketProjection } from "../services/market/marketProjection.js";
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -25,7 +25,7 @@ import { AppError } from "../utils/error.js";
 import { stableHash } from "../utils/stableHash.js";
 import { MarketConditionsService } from "../services/market/marketConditionsService.js";
 import { MapLayerService } from "../services/map/mapLayerService.js";
-import { AdvancedIntelligenceService } from "../services/intel/advancedIntelligenceService.js";
+import { AdvancedIntelligenceService,countryInstabilitySnapshot } from "../services/intel/advancedIntelligenceService.js";
 import { SignalCorrelatorService, prepareSignalMeasurement, validateMeasurement } from "../services/intel/signalCorrelator.js";
 import { SqlAwarenessStore, loadAwarenessProjection } from "./sqlAwarenessStore.js";
 import { awarenessMarketArticles } from "../services/awareness/marketArticles.js";
@@ -225,6 +225,7 @@ export class BusinessRuntime {
     }
     if(kind==='provider-quota')return (this.quotaSnapshot ||= new ProviderQuotaSnapshot(this.db)).load();
     if(kind==='advanced-stored')return this.advancedSnapshots.readStored(options);
+    if(kind==='country-stored')return this.advancedSnapshots.readCountry(options);
     if(kind==='advanced-job')return this.advancedSnapshots.status(options.jobId);
     if(kind==='dashboard-analysis')return this.advancedSnapshots.peek(options);
     if(kind==="maintenance-inputs")return this.db.transaction(()=>({
@@ -290,6 +291,29 @@ export class BusinessRuntime {
       target.recordMeasurement(measurement);
       return 'recorded';
     }).immediate();
+  }
+
+  async calculateCountry(job) {
+    if(!this.analysisOnly || job?.capability!==COUNTRY_CAPABILITY) {
+      throw new AppError("Trabajo incompatible.",409,"ANALYSIS_JOB_STATE");
+    }
+    const {asOf,options,revisions,context}=job;
+    // Use the shared corpus selection, including its comparison window and
+    // article byte budget. Shortening it can change selection near that limit.
+    const {articles,meta}=await this.newsCorpus.readAnalytical({asOf,
+      windowHours:options.windowHours*2,revisionWatermark:revisions.articleWatermark});
+    const result=countryInstabilitySnapshot({snapshot:context.snapshot,articles,coverage:meta,options,asOf});
+    Object.assign(result,{
+      capability:COUNTRY_CAPABILITY,inputsAsOf:asOf,inputRevisions:revisions,
+      newsCoverage:{...meta,revision:revisions.news},
+      inputManifest:{articles:meta.inputManifest,contextHash:stableHash(context)},
+      reproducibility:{articles:"immutable article revisions",context:"captured in durable job",
+        complete:!meta.legacyAvailabilityCount && !meta.analysisTruncated,legacyAvailabilityCount:meta.legacyAvailabilityCount}
+    });
+    delete result.newsCoverage.inputManifest;
+    result.inputHash=stableHash([COUNTRY_CAPABILITY,options,asOf,revisions,result.inputManifest]);
+    await this.rpc("analysis.persist",{type:"advanced",jobId:job.jobId,owner:job.owner,fence:job.fence,result});
+    return {confirmed:true};
   }
 
   async call({service,method,args=[],context,analysisJob,requestId,preparedScenarios}){

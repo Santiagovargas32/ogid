@@ -21,17 +21,114 @@ export function captureAdvancedContext(context = {}) {
   return {newsFromStorage:true,snapshot:snapshotContext,awareness:{mode:snapshotContext.awareness?.mode || 'off'}};
 }
 
+export const COUNTRY_CAPABILITY = "country-instability-v1";
+const countryKind = "country-instability.calculate";
+const countryScope = options => stableHash([COUNTRY_CAPABILITY, options]);
+
+export function captureCountryContext(context = {}, {countries = []} = {}) {
+  const snapshot = context.snapshot || {};
+  const selected = new Set(countries);
+  const countryRisk = Object.fromEntries(Object.entries(snapshot.countries || {})
+    .filter(([iso]) => !selected.size || selected.has(iso))
+    .map(([iso,row]) => [iso,{score:Number(row?.score || 0)}]));
+  const {mode,provider,reason} = snapshot.meta?.dataQuality?.news || {};
+  return {snapshot:{countries:countryRisk,meta:{lastRefreshAt:snapshot.meta?.lastRefreshAt || null,
+    dataQuality:{news:{mode:mode || null,provider:provider || null,reason:reason || null}},
+    sourceMeta:{provider:snapshot.meta?.sourceMeta?.provider || null}}}};
+}
+
 // Writer-owned durable state. A result is visible only through analysis_latest,
 // updated in the same transaction as the immutable run and job completion.
 export class AdvancedSnapshots {
   constructor(runtime, { now = Date.now, ttlMs = 30000 } = {}) { Object.assign(this, {runtime, db:runtime.db, now, ttlMs}); }
   revisions(contextHash) {
+    return {...this.countryRevisions(contextHash),signals:readMeta(this.db,'signals.revision',0)};
+  }
+
+  countryRevisions(contextHash) {
     return {
       news:readMeta(this.db,'news.meta',{}).revision || 0,
       articleWatermark:this.db.prepare('SELECT coalesce(max(rowid),0) AS n FROM article_revisions').get().n,
-      signals:readMeta(this.db,'signals.revision',0),
       context:contextHash
     };
+  }
+
+  readCountry({options,contextHash}) {
+    return this.db.transaction(() => {
+      const state=this.peekScope(countryScope(options));
+      const {revision,asOf,lifecycle}=state;
+      const row=revision && this.db.prepare("SELECT payload_json FROM analysis_runs WHERE analysis_id=? AND kind=?").get(revision,countryKind);
+      if(revision && !row) throw new AppError("Resultado almacenado no disponible.",503,"ANALYSIS_RESULT_MISSING");
+      const payload=row?JSON.parse(row.payload_json):null;
+      if(payload)delete payload.inputManifest;
+      const requiredRevision=this.countryRevisions(contextHash);
+      const calculatedRevision=payload?.inputRevisions ?? null;
+      const stale=!payload || this.now()-Date.parse(asOf)>=this.ttlMs ||
+        stableHash(requiredRevision)!==stableHash(calculatedRevision);
+      if(!lifecycle.jobId){
+        lifecycle.status=!payload?"not-calculated":stale?"stale":"ready";
+        const failure=this.db.prepare(`SELECT job_id,error_code,input_json,as_of FROM analysis_jobs
+          WHERE scope_key=? AND status='failed' ORDER BY created_at DESC,rowid DESC LIMIT 1`).get(lifecycle.scope);
+        if(failure && (!asOf || failure.as_of>=asOf) &&
+            stableHash(JSON.parse(failure.input_json).revisions)===stableHash(requiredRevision)){
+          Object.assign(lifecycle,{status:"failed",phase:"failed",jobStatus:"failed",jobId:failure.job_id,
+            requestedRevision:requiredRevision,errorCode:failure.error_code});
+        }
+      }
+      return {...(payload ?? {schemaVersion:"country-instability-snapshot-v1",generatedAt:null,filters:{countries:options.countries}}),
+        capability:COUNTRY_CAPABILITY,lifecycle:{...lifecycle,asOf,stale,requiredRevision,calculatedRevision}};
+    }).deferred();
+  }
+
+  prepareCountry({options,context,requestId}) {
+    if(typeof requestId!=="string" || !/^[A-Za-z0-9._:-]{12,80}$/.test(requestId)) {
+      throw new AppError("Identidad de solicitud inválida.",400,"INVALID_COUNTRY_REQUEST");
+    }
+    const scope=countryScope(options);
+    const captured=captureCountryContext(context,options);
+    const requestKey="country-"+requestId;
+    const requestHash=stableHash([COUNTRY_CAPABILITY,options]);
+    const now=this.now(), at=new Date(now).toISOString();
+    const cutBucket=Math.floor(now/this.ttlMs);
+    return this.db.transaction(() => {
+      const previous=this.db.prepare("SELECT operation,input_hash,result_json FROM storage_commands WHERE request_id=?").get(requestKey);
+      if(previous){
+        if(previous.operation!==countryKind || previous.input_hash!==requestHash)throw new AppError("Identidad de solicitud reutilizada.",409,"STORAGE_IDEMPOTENCY_CONFLICT");
+        const {jobId}=JSON.parse(previous.result_json);
+        return this.countryReceipt(jobId,true);
+      }
+
+      const revisions=this.countryRevisions(stableHash(captured));
+      const key=stableHash([scope,cutBucket,revisions]);
+      let job=this.db.prepare("SELECT job_id,status FROM analysis_jobs WHERE calculation_key=?").get(key);
+      const reused=Boolean(job);
+      if(!job){
+        const active=this.db.prepare("SELECT 1 FROM analysis_jobs WHERE scope_key=? AND status IN ('queued','running')").get(scope);
+        if(active)throw new AppError("Cálculo en curso para una revisión anterior.",409,"ANALYSIS_REVISION_BUSY");
+        this.ensureQueueCapacity();
+        const jobId=randomUUID();
+        this.db.prepare(`INSERT INTO analysis_jobs(job_id,scope_key,calculation_key,method_version,status,as_of,created_at,updated_at,input_json)
+          VALUES(?,?,?,?,'queued',?,?,?,?)`).run(jobId,scope,key,COUNTRY_CAPABILITY,at,at,at,
+          JSON.stringify({capability:COUNTRY_CAPABILITY,options,context:captured,revisions,cutBucket}));
+        job={job_id:jobId,status:"queued"};
+      }
+      this.db.prepare("INSERT INTO storage_commands VALUES(?,?,?,?,?)").run(requestKey,countryKind,requestHash,
+        JSON.stringify({jobId:job.job_id}),new Date(this.now()).toISOString());
+      return this.countryReceipt(job.job_id,reused);
+    }).immediate();
+  }
+
+  countryReceipt(jobId,reused) {
+    const job=this.db.prepare("SELECT job_id,as_of,status,analysis_id,input_json,error_code FROM analysis_jobs WHERE job_id=? AND method_version=?").get(jobId,COUNTRY_CAPABILITY);
+    if(!job)throw new AppError("Trabajo desconocido.",404,"ANALYSIS_JOB_UNKNOWN");
+    return {capability:COUNTRY_CAPABILITY,jobId,asOf:job.as_of,status:job.status,reused,analysisId:job.analysis_id,
+      requestedRevision:JSON.parse(job.input_json).revisions,errorCode:job.error_code,
+      dispatchJobId:job.status==="queued"?jobId:null};
+  }
+
+  ensureQueueCapacity() {
+    const {n}=this.db.prepare("SELECT count(*) AS n FROM analysis_jobs WHERE status IN ('queued','running')").get();
+    if(n>=64)throw new AppError("Cola de análisis completa.",503,"ANALYSIS_BACKPRESSURE");
   }
 
   readStored({options,contextHash,countryOnly=false}) {
@@ -77,7 +174,10 @@ export class AdvancedSnapshots {
   }
 
   peek(options={}) {
-    const scope=advancedScope(options);
+    return this.peekScope(advancedScope(options));
+  }
+
+  peekScope(scope) {
     const latest=this.db.prepare('SELECT analysis_id AS revision,as_of AS asOf FROM analysis_latest WHERE scope_key=?').get(scope);
     const job=this.db.prepare("SELECT job_id AS jobId,status,error_code AS errorCode,created_at AS queuedAt,input_json FROM analysis_jobs WHERE scope_key=? AND status IN ('queued','running') ORDER BY created_at LIMIT 1").get(scope);
     return {revision:latest?.revision||null,asOf:latest?.asOf||null,lifecycle:{status:job?(latest?'refreshing':'preparing'):latest?'ready':'preparing',scope,phase:job?.status||null,requestedRevision:job?JSON.parse(job.input_json).revisions:null,availableRevision:latest?.revision||null,queuedAt:job?.queuedAt||null,waitAgeMs:job?.status==='queued'?Math.max(0,this.now()-Date.parse(job.queuedAt)):null,snapshotAvailable:Boolean(latest),jobId:job?.jobId||null,jobStatus:job?.status||null,retryAfterMs:job?2000:null,reason:!latest&&!job?'not-calculated':null}};
@@ -125,7 +225,7 @@ export class AdvancedSnapshots {
       const stale=!snapshot || now-Date.parse(latest.as_of)>=this.ttlMs || stableHash(snapshot.inputRevisions)!==stableHash(revisions);
       let job=active || (sameFailure && !options.force ? failed : null) || this.db.prepare("SELECT * FROM analysis_jobs WHERE calculation_key=?").get(calculationKey);
       if(!job && (stale || options.force)) {
-        if(this.db.prepare("SELECT count(*) AS n FROM analysis_jobs WHERE status IN ('queued','running')").get().n>=64)throw new AppError('Cola de análisis completa.',503,'ANALYSIS_BACKPRESSURE');
+        this.ensureQueueCapacity();
         const id=randomUUID();
         this.db.prepare("INSERT INTO analysis_jobs(job_id,scope_key,calculation_key,method_version,status,as_of,created_at,updated_at,input_json) VALUES(?,?,?,?,'queued',?,?,?,?)").run(id,scope,calculationKey,ADVANCED_INTELLIGENCE_METHODOLOGY.version,at,at,at,JSON.stringify({options:filters,context:captured,revisions}));
         job=this.db.prepare("SELECT * FROM analysis_jobs WHERE job_id=?").get(id);
@@ -168,9 +268,15 @@ export class AdvancedSnapshots {
       }
       this.assertOwner(job,{owner,fence});
       if(job.status!=='running')throw new AppError('Trabajo no publicable.',409,'ANALYSIS_JOB_STATE');
-      if(result.methodology?.version!==job.method_version || result.inputsAsOf!==job.as_of)throw new AppError('Resultado incompatible.',409,'ANALYSIS_RESULT_MISMATCH');
-      const id=this.runtime.recordAnalysis('advanced.getSnapshot',JSON.parse(job.input_json).options,result);
-      this.db.prepare("INSERT INTO analysis_latest VALUES(?,?,?,?) ON CONFLICT(scope_key) DO UPDATE SET analysis_id=excluded.analysis_id,as_of=excluded.as_of,calculation_key=excluded.calculation_key WHERE excluded.as_of>analysis_latest.as_of").run(job.scope_key,id,job.as_of,job.calculation_key);
+      const input=JSON.parse(job.input_json);
+      const country=input.capability===COUNTRY_CAPABILITY;
+      const version=country?result.capability:result.methodology?.version;
+      if(version!==job.method_version || result.inputsAsOf!==job.as_of ||
+          country && stableHash(result.inputRevisions)!==stableHash(input.revisions)) {
+        throw new AppError('Resultado incompatible.',409,'ANALYSIS_RESULT_MISMATCH');
+      }
+      const id=this.runtime.recordAnalysis(country?countryKind:'advanced.getSnapshot',input.options,result);
+      this.db.prepare("INSERT INTO analysis_latest VALUES(?,?,?,?) ON CONFLICT(scope_key) DO UPDATE SET analysis_id=excluded.analysis_id,as_of=excluded.as_of,calculation_key=excluded.calculation_key WHERE excluded.as_of>analysis_latest.as_of OR (?=1 AND excluded.as_of=analysis_latest.as_of)").run(job.scope_key,id,job.as_of,job.calculation_key,country?1:0);
       this.db.prepare("UPDATE analysis_jobs SET status='complete',analysis_id=?,updated_at=?,error_code=NULL WHERE job_id=?").run(id,new Date(this.now()).toISOString(),jobId);
       return {persisted:true,analysisId:id};
     }).immediate();
@@ -182,9 +288,12 @@ export class AdvancedSnapshots {
 // completed results cross workers; article inputs stay in the reader worker.
 export class AdvancedCoordinator {
   constructor(manager) {this.manager=manager;this.owner=randomUUID();this.tasks=new Map();this.accepting=true;}
-  async get(input) {
+  get(input) {
+    return this.admit('snapshot.prepare',{options:input.args?.[0] || {},context:input.context});
+  }
+  async admit(operation, input) {
     if(!this.accepting)throw new AppError('Cierre en curso.',503,'STORAGE_NOT_READY');
-    const value=await this.manager.localRequest('snapshot.prepare',{options:input.args?.[0] || {},context:input.context});
+    const value=await this.manager.localRequest(operation,input);
     const {dispatchJobId,...response}=value;
     if(dispatchJobId)this.dispatch(dispatchJobId);
     return response;
@@ -196,7 +305,12 @@ export class AdvancedCoordinator {
       job=await this.manager.localRequest('snapshot.claim',{jobId,owner:this.owner});
       if(!job)return;
       timer=setInterval(()=>this.manager.localRequest('snapshot.renew',{jobId,owner:job.owner,fence:job.fence}).catch(()=>{}),20000);timer.unref();
-      await this.manager.analysisManager.localRequest('domain.call',{service:'advanced',method:'getSnapshot',args:[{...job.options,force:true,asOf:job.asOf}],context:job.context,analysisJob:job});
+      if(job.capability===COUNTRY_CAPABILITY) {
+        await this.manager.analysisManager.localRequest('snapshot.countryCalculate',job);
+      } else {
+        await this.manager.analysisManager.localRequest('domain.call',{service:'advanced',method:'getSnapshot',
+          args:[{...job.options,force:true,asOf:job.asOf}],context:job.context,analysisJob:job});
+      }
     })().catch(async reason=>{
       if(job)try{await this.manager.localRequest('snapshot.fail',{jobId,owner:job.owner,fence:job.fence,code:reason.code || 'ANALYSIS_FAILED'});}catch{/* recovered durably */}
     }).finally(()=>{clearInterval(timer);this.tasks.delete(jobId);});

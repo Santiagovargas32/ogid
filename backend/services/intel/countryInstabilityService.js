@@ -118,3 +118,13 @@ export function computeCountryInstability({
     ranking
   };
 }
+
+export function projectCountryInstability({snapshot, articles, countries, windowHours, now}) {
+  const result = computeCountryInstability({snapshot,articles,windowHours,now});
+  const requested = new Set(countries);
+  const ranking = requested.size ? result.ranking.filter(row => requested.has(row.iso2)) : result.ranking;
+  const top = ranking.slice(0,5);
+  return {...result,ranking,countries:Object.fromEntries(ranking.map(row=>[row.iso2,row])),
+    averageTopCii:Number((top.reduce((sum,row)=>sum+row.cii,0)/Math.max(1,top.length)).toFixed(2)),
+    sampleSize:articles.length};
+}

@@ -93,7 +93,7 @@ function requiredSample(definition) {
   const sample=def=>Array.isArray(def.type)?sample({...def,type:def.type[0]}):def.type==='null'?null:def.type==='object'?requiredSample(def):def.type==='array'?Array.from({length:def.minItems??0},()=>sample(def.items)):def.type==='boolean'?true:def.format==='date-time'?'2026-10-06T12:00:00Z':def.type==='integer'?def.minimum||1:def.enum?.[0]??(def.pattern?.includes('{64}')?'a'.repeat(64):'fixture-id');
   return Object.fromEntries((definition.required || []).map(key => {
     const def = definition.properties[key];
-    const value = key==='q'?'NVDA':key==='currency'?'USD':sample(def);
+    const value = key==='q'?'NVDA':key==='currency'?'USD':key==='requestId'?'fixture-request-0001':sample(def);
     return [key, value];
   }));
 }

@@ -20,7 +20,7 @@ import {ResourceAdmission,pressureError,pressureAllows} from './resourceAdmissio
 import {MarketProjectionCoordinator} from './marketProjections.js';
 const error = code => Object.assign(new Error(code), { code, statusCode: 503 });
 const commandLabel = value => typeof value === "string" ? value.slice(0,128) : null;
-const OPERATIONS = new Set(["agent.call", "agent.snapshot", "agent.read", "storage.status", "storage.verify", "storage.checkpoint", "pipeline.record", "domain.configure", "domain.registry", "domain.indexPage", "domain.call", "scenarios.prepare", "storage.import", "runtime.save", "runtime.load", "rss.fetch", "news.collect", "news.supplemental", "analysis.persist", "snapshot.prepare", "snapshot.claim", "snapshot.fail", "snapshot.pending", "snapshot.renew","snapshot.recover","market.persist.admit","market.persist.page","market.persist.pending","market.persist.status"]);
+const OPERATIONS = new Set(["agent.call", "agent.snapshot", "agent.read", "storage.status", "storage.verify", "storage.checkpoint", "pipeline.record", "domain.configure", "domain.registry", "domain.indexPage", "domain.call", "scenarios.prepare", "storage.import", "runtime.save", "runtime.load", "rss.fetch", "news.collect", "news.supplemental", "analysis.persist", "snapshot.prepare", "snapshot.countryPrepare", "snapshot.countryCalculate", "snapshot.claim", "snapshot.fail", "snapshot.pending", "snapshot.renew","snapshot.recover","market.persist.admit","market.persist.page","market.persist.pending","market.persist.status"]);
 const ISOLATED_NEWS_METHODS = new Set(["getProjection","getFeed","getLiveFeed","search","getItem","getHistory","coverage","sourceAssessments","sourceAssessment","sourceCoverage","comparisons","comparison","comparisonClaim","comparisonChanges"]);
 const CPU_SERVICES = new Set(["market","technical","indicators","conditions","advanced","map","portfolio","scenarios","forecasts","coupling","signals"]);
 for(const method of ['pending','status','calculate','fail','reconcile'])OPERATIONS.add(`market.project.${method}`);
@@ -188,6 +188,10 @@ export class StorageManager extends EventEmitter {
     if(this.queryManager && operation==="agent.call" && AGENT_READER_METHODS.has(input.method))return this.queryManager.coalescedRead("agent.read",input,{requestId,timeoutMs:storageCommandTimeout(this.options,"agent.read"),queueTimeoutMs});
     if(this.queryManager && storageOperationContract(operation,input).role==='queries')return this.queryManager.coalescedRead(operation,input,{requestId,timeoutMs,queueTimeoutMs,signal});
     if (this.advancedCoordinator && operation === "domain.call" && input.service === "advanced" && input.method === "getSnapshot") return this.advancedCoordinator.get(input);
+    if(operation==="snapshot.countryPrepare") {
+      if(!this.advancedCoordinator) return Promise.reject(error("STORAGE_ANALYSIS_UNAVAILABLE"));
+      return this.advancedCoordinator.admit(operation,input);
+    }
     if(this.scenarioContinuation && operation === "domain.call" && input.service === "scenarios") {
       if(input.method==="refresh") return this.scenarioContinuation.run(input.args?.[0] || {}, {requestId,
         timeoutMs:Math.min(timeoutMs,storageCommandTimeout(this.options,"scenarios.prepare")),queueTimeoutMs});
@@ -300,7 +304,7 @@ export class StorageManager extends EventEmitter {
     }
     return new Promise((resolve, reject) => {
       const slow = ["rss.fetch", "news.collect", "news.supplemental"].includes(operation) || (operation === "domain.call" && (["rss","advanced","map"].includes(input.service) || ["run","import"].includes(input.method)));
-      const cpu = operation === "scenarios.prepare" || (operation === "domain.call" && (CPU_SERVICES.has(input.service) || (input.service === "news" && ISOLATED_NEWS_METHODS.has(input.method))));
+      const cpu = operation === "snapshot.countryCalculate" || operation === "scenarios.prepare" || (operation === "domain.call" && (CPU_SERVICES.has(input.service) || (input.service === "news" && ISOLATED_NEWS_METHODS.has(input.method))));
       const entry = { id: randomUUID(), encoded, bytes, resolve, reject, slow, cpu,capture:operation==='agent.snapshot',resourceClass,heavy:resourceClass==='heavy',workClass,control,pureRead:this.options.analysisWorker && isPureRead(operation,input),workflow:isAcquisitionWorkflow(operation,input),queuedAt:Date.now(),timeoutMs,queueTimeoutMs,diagnostic:{...diagnostic,workClass,resourceClass} };
       entry.timer = setTimeout(() => this.expire(entry), queueTimeoutMs);
       this.pendingBytes += bytes; this.queue.push(entry); this.pump();
@@ -427,7 +431,7 @@ export class StorageManager extends EventEmitter {
     else {this.metrics.lastSuccessAt=new Date().toISOString();this.metrics.lastOutputBytes=message.outputBytes ?? null;
       if(!this.options.analysisWorker&&(entry.diagnostic.operation==='market.persist.page'||entry.diagnostic.operation==='domain.call'&&entry.diagnostic.service==='candles'&&['append','upsert'].includes(entry.diagnostic.method))&&(message.result?.inserted||message.result?.updated))this.marketProjections?.schedule(0);
       this.activeErrors.delete(operationKey);
-      if(['domain.call','agent.snapshot','scenarios.prepare'].includes(entry.diagnostic.operation))this.emit('productive');
+      if(['domain.call','agent.snapshot','scenarios.prepare','snapshot.countryCalculate'].includes(entry.diagnostic.operation))this.emit('productive');
       this.metrics.lastQueueMs = (entry.startedAt || Date.now()) - entry.queuedAt; this.metrics.lastExecutionMs=message.durationMs;this.metrics.lastTotalMs=Date.now()-entry.queuedAt;this.metrics.lastCpuMs=message.cpuMs ?? null; this.metadata = message.status; this.metrics.completed++; this.metrics.lastDurationMs = message.durationMs; entry.resolve(message.result); }
     this.checkpoint?.observe(message.status?.walBytes);
     this.pump();

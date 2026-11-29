@@ -1,6 +1,6 @@
 // Registro compartido: contratos de transporte, permisos e inventario API→MCP.
 // Sin imports de runtime ni secretos. Los parámetros son valores tipados; nunca URLs/rutas libres.
-export const OPERATIONS_VERSION = "1.19.1";
+export const OPERATIONS_VERSION = "1.20.0";
 import {AGENT_PROPOSAL_TRANSPORT,isProposalTool} from './agentProposalTransport.js';
 import {DOSSIER_PROPOSE,DOSSIER_REVIEW} from '../services/news/sourceDossierSchema.js';
 import {SOURCE_IMPORT_PROPERTIES,SOURCE_IMPORT_REQUIRED} from '../services/news/sourceAssessmentSchema.js';
@@ -32,6 +32,7 @@ const limit = int(1, 100);
 const refs = { symbols: array(str(64)), instrumentIds: array(str()) };
 const intel = { countries: array({ type: "string", pattern: "^(ALL|[A-Z]{2})$" }), sources: array(str(40)), limit, order: choice("critical", "recent"), q: str(200), page: int(1,10000), windowHours: int(1,720), includeOlder: { type: "boolean" } };
 const advanced = { countries, windowHours: int(6, 168), maxEvents: int(50, 1000), activeWindowHours: int(1, 48), baselineDays: { type: "integer", enum: [7, 30] } };
+const countryCalculation = {countries,windowHours:int(6,168)};
 const awareness = { domain: array(choice("financial", "macro", "market", "corporate", "regulatory", "geopolitical", "security")), kinds: array(choice("macro_scheduled", "macro_release", "market_moving_news", "regulatory_filing", "official_security_release", "maritime_alert")), status: array(choice("scheduled", "live", "released", "updated", "cancelled")), countries, instrumentIds: refs.instrumentIds, from: date, to: date, limit };
 const candles = { instrumentId: str(), interval: choice("1day", "1h", "30min", "15min", "5min"), from: date, to: date, limit, adjusted: choice("splits", "none"), source: choice("stored", "yahoo") };
 const impact = { tickers: array(str(64)), countries, windowMin: int(10, 1440), couplingInterval: choice("1day", "1h", "30min", "15min", "5min"), couplingWindows: array(int(15, 1440), 4), benchmarkInstrumentId: str() };
@@ -92,6 +93,8 @@ export const OGID_OPERATIONS = Object.freeze([
   ...["snapshot", "hotspots", "risks", "news", "insights"].map(name => op(`intel.${name}`, "GET", `/api/intel/${name}`, intel, { projection: name === "news" ? "news" : "public", ...(name === "news" ? { tool: "ogid_get_news" } : {}) })),
   op("awareness", "GET", "/api/intel/awareness-snapshot", awareness, { tool: "ogid_get_awareness", projection: "awareness", retention: "backend retention policy (365-day default); public admission only" }),
   ...["advanced-snapshot", "hotspots-v2", "anomalies", "country-instability"].map(name => op(`intel.${name}`, "GET", `/api/intel/${name}`, advanced, { fixed: { stored: true }, effects: "stored snapshot read; reports unavailable or stale inputs without scheduling a calculation" })),
+  op("intel.country-instability.result","GET","/api/intel/country-instability/result",countryCalculation,
+    {effects:"stored capability result only; no scheduling, refresh, or provider calls"}),
   op("country-instability.alias", "GET", "/api/country-instability", advanced, { fixed: { stored: true }, effects: "stored country projection; reports unavailable or stale inputs without scheduling a calculation" }),
   op("news.aggregate", "GET", "/api/news/aggregate", { countries, topic: str(64), threat: choice("critical", "elevated", "monitoring", "low"), limit }, { fixed: { stored: true }, projection: "aggregate" }),
   op("news.search", "GET", "/api/news/search", NEWS_SEARCH_PARAMS, { tool: "ogid_search_news", retention: "30 days of permitted metadata, starting on activation", projection: "archive" }),
@@ -137,6 +140,9 @@ export const OGID_OPERATIONS = Object.freeze([
   op("diagnostics", "GET", "/api/diagnostics", {}, { projection: "diagnostics", effects: "sanitized counts; excludes private admin payloads" }),
   op("portfolio.context", "GET", "/api/portfolio/context", PORTFOLIO_PARAMS, { required: ["mode"], tool: "ogid_get_portfolio_context", effects: "stored/local-calculation; persists observed alert candidates, never delivery" }),
   op("market.instruments.search", "GET", "/api/market/instruments/search", { q: str(80), limit: int(1, 20) }, { ...costly, required: ["q"] }),
+  op("intel.country-instability.request","POST","/api/intel/country-instability/requests",{},
+    {...mutation("intel:refresh"),body:{...countryCalculation,requestId:{type:"string",pattern:"^[A-Za-z0-9._:-]{12,80}$"}},
+      bodyRequired:["requestId"],effects:"explicit versioned country calculation, durable request receipt",cost:"stored corpus and country projection; no provider"}),
   op("intel.refresh", "POST", "/api/intel/refresh", { countries }, { ...mutation("intel:refresh"), body: { countries, reason: str(64) } }),
   op("market.watchlist.update", "PUT", "/api/market/watchlist", {}, { ...mutation("watchlist:write"), body: { instrumentIds: { ...refs.instrumentIds, minItems: 0 } }, bodyRequired: ["instrumentIds"] }),
   op("market.candles.backfill", "POST", "/api/market/candles/backfill", {}, { ...mutation("candles:backfill"), body: { instrumentIds: array(str(), 20), days: int(1, 30), adjusted: candles.adjusted }, bodyRequired: ["instrumentIds"], cost: "provider quota" }),

@@ -2,7 +2,7 @@ import {classifyRssArticle} from '../news/rssClassifier.js';
 import {extractNewsCountries} from '../news/newsClassification.js';
 import { canonicalizeArticleUrl } from "../news/articleIdentity.js";
 import { BASELINE_COUNTRIES } from "../../utils/countryCatalog.js";
-import { computeCountryInstability, COUNTRY_INSTABILITY_METHODOLOGY } from "./countryInstabilityService.js";
+import { projectCountryInstability, COUNTRY_INSTABILITY_METHODOLOGY } from "./countryInstabilityService.js";
 import { computeHotspotEscalation, HOTSPOT_ESCALATION_METHODOLOGY } from "./hotspotEscalationService.js";
 import { GEO_CONVERGENCE_METHODOLOGY } from "./geoEventIndex.js";
 import { normalizeOsintEvents, OSINT_FUSION_METHODOLOGY } from "./osintFusion.js";
@@ -173,6 +173,50 @@ function countRecord(values = []) {
     counts[key] = (counts[key] || 0) + 1;
     return counts;
   }, {});
+}
+
+function advancedNewsQuality(snapshot, aggregate, selectedCount) {
+  const selected = snapshot.meta?.dataQuality?.news || {};
+  const selectedProvider = selected.provider || snapshot.meta?.sourceMeta?.provider || "selected-news";
+  const aggregateProvider = aggregate.meta?.provider || "rss-aggregate";
+  return {
+    mode:selected.mode || "unknown", modeScope:"selected-news-pipeline",
+    provider:[...new Set([selectedProvider,aggregateProvider])].join("+"),
+    reason:selected.reason || (selected.mode?null:"selected-news-quality-not-captured"),
+    pipelineMode:aggregate.meta?.pipelineMode || null,
+    sourceGeneratedAt:aggregate.generatedAt || null,
+    providers:[
+      {role:"selected-news-pipeline", provider:selectedProvider, mode:selected.mode || "unknown",
+        sampleSize:selectedCount, generatedAt:snapshot.meta?.lastRefreshAt || null},
+      {role:"rss-aggregate", provider:aggregateProvider, mode:"aggregate",
+        pipelineMode:aggregate.meta?.pipelineMode || null, sampleSize:(aggregate.items || []).length,
+        generatedAt:aggregate.generatedAt || null}
+    ]
+  };
+}
+
+export function countryInstabilitySnapshot({snapshot, articles, coverage, options, asOf}) {
+  const {countries,windowHours} = options;
+  const now = Date.parse(asOf);
+  const corpus = buildAdvancedCorpus({signalCorpus:articles,countries,windowHours,now});
+  const {windowHours:countryWindowHours,...countryInstability} =
+    projectCountryInstability({snapshot,articles:corpus.articles,countries,windowHours,now});
+  const missingDependencies = [];
+  if(!corpus.articles.length)missingDependencies.push("news-evidence");
+  if(!Object.keys(snapshot.countries || {}).length)missingDependencies.push("country-risk");
+  return {
+    schemaVersion:"country-instability-snapshot-v1",
+    generatedAt:asOf,
+    methodology:COUNTRY_INSTABILITY_METHODOLOGY,
+    filters:{countries},
+    window:{from:new Date(now-windowHours*3600000).toISOString(),to:asOf,hours:countryWindowHours},
+    corpus:{...corpus.stats,scoringUsesCompleteWindow:!coverage.analysisTruncated,
+      coverageScope:"eligible-stored-revisions",analysisTruncated:coverage.analysisTruncated},
+    quality:{...advancedNewsQuality(snapshot,{generatedAt:asOf,items:[],meta:{provider:"sqlite"}},articles.length),
+      partial:coverage.analysisTruncated===true || coverage.legacyAvailabilityCount>0 || missingDependencies.length>0,
+      missingDependencies},
+    countryInstability
+  };
 }
 
 export function buildSeveritySummary(articles = []) {
@@ -417,52 +461,18 @@ export class AdvancedIntelligenceService {
     const scoredEvents = countrySet.size
       ? allEvents.filter((event) => countrySet.has(event.country))
       : allEvents;
-    const countryInstability = computeCountryInstability({
-      snapshot: stateSnapshot,
-      articles: corpus.articles,
-      windowHours,
-      now: nowMs
+    const {windowHours:countryWindowHours, ...countryInstability} = projectCountryInstability({
+      snapshot:stateSnapshot, articles:corpus.articles, countries, windowHours, now:nowMs
     });
-    const ranking = countrySet.size ? countryInstability.ranking.filter((item) => countrySet.has(item.iso2)) : countryInstability.ranking;
-    const countryMap = Object.fromEntries(ranking.map((item) => [item.iso2, item]));
-    const filteredInstability = { ...countryInstability, ranking, countries: countryMap };
     const hotspots = computeHotspotEscalation({
       fusedEvents: scoredEvents,
-      countryInstability: filteredInstability,
+      countryInstability: {...countryInstability,windowHours:countryWindowHours},
       gridSize: 1,
       windowHours,
       now: nowMs
     });
-    const topCii = ranking.slice(0, 5);
-    const selectedNewsQuality = stateSnapshot.meta?.dataQuality?.news || {};
-    const selectedProvider = selectedNewsQuality.provider || stateSnapshot.meta?.sourceMeta?.provider || "selected-news";
-    const aggregateProvider = aggregateNews.meta?.provider || "rss-aggregate";
-    const quality = {
-      mode: selectedNewsQuality.mode || "unknown",
-      modeScope: "selected-news-pipeline",
-      provider: [...new Set([selectedProvider, aggregateProvider])].join("+"),
-      reason: selectedNewsQuality.reason || (selectedNewsQuality.mode?null:'selected-news-quality-not-captured'),
-      pipelineMode: aggregateNews.meta?.pipelineMode || null,
-      sourceGeneratedAt: aggregateNews.generatedAt || null,
-      providers: [
-        {
-          role: "selected-news-pipeline",
-          provider: selectedProvider,
-          mode: selectedNewsQuality.mode || "unknown",
-          sampleSize: signalCorpus.length,
-          generatedAt: stateSnapshot.meta?.lastRefreshAt || null
-        },
-        {
-          role: "rss-aggregate",
-          provider: aggregateProvider,
-          mode: "aggregate",
-          pipelineMode: aggregateNews.meta?.pipelineMode || null,
-          sampleSize: (aggregateNews.items || []).length,
-          generatedAt: aggregateNews.generatedAt || null
-        }
-      ]
-    };
     const generatedAt = new Date(nowMs).toISOString();
+    const quality = advancedNewsQuality(stateSnapshot,aggregateNews,signalCorpus.length);
     const anomalyResult = this.signalCorrelator.getAnomalies({ activeWindowHours, baselineDays, countries });
     const anomalies = {
       ...anomalyResult,
@@ -496,14 +506,7 @@ export class AdvancedIntelligenceService {
       quality,
       marketAwareness: buildMarketAwarenessProjection(stateSnapshot.awareness, generatedAt),
       worldBrief: buildWorldBrief(hotspots, corpus.articles, windowHours),
-      countryInstability: {
-        generatedAt,
-        ranking,
-        countries: countryMap,
-        averageTopCii: Number((topCii.reduce((sum, item) => sum + Number(item.cii || 0), 0) / Math.max(1, topCii.length)).toFixed(2)),
-        sampleSize: corpus.articles.length,
-        methodology: COUNTRY_INSTABILITY_METHODOLOGY
-      },
+      countryInstability,
       severity: buildSeveritySummary(corpus.articles),
       frequentTerms: buildFrequentTerms(corpus.articles, { previousArticles, windowHours, now: nowMs }),
       hotspots,

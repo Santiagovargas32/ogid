@@ -1,5 +1,8 @@
 import { parseCountries, parsePositiveInt } from "../utils/filters.js";
 import { AppError } from "../utils/error.js";
+import { BASELINE_COUNTRIES } from "../utils/countryCatalog.js";
+import { getOperation, parseOperationQuery } from "../contracts/ogidOperations.js";
+import { operatorBody } from "./researchController.js";
 
 function mapResponse(data) {
   return {
@@ -84,6 +87,36 @@ export async function getCountryInstability(req, res) {
       methodology: result.methodology
     })
   );
+}
+
+const countryCatalog = new Set(BASELINE_COUNTRIES.map(row=>row.iso2));
+function countryCapabilityOptions({countries=[],windowHours=24}) {
+  if(countries.some(country=>!countryCatalog.has(country))) {
+    throw new AppError("País no disponible para la metodología.",400,"UNSUPPORTED_COUNTRY");
+  }
+  return {countries:[...countries].sort(),windowHours};
+}
+
+export async function getCountryCalculationResult(req,res) {
+  let query;
+  try {
+    query=parseOperationQuery(req.query,getOperation("intel.country-instability.result"));
+  } catch {
+    throw new AppError("Filtros de país inválidos.",400,"INVALID_COUNTRY_FILTERS");
+  }
+  const options=countryCapabilityOptions(query);
+  const service=res.app.locals.advancedIntelligenceService;
+  if(!service.getCountryResult)throw new AppError("Almacenamiento de análisis no disponible.",503,"ANALYSIS_STORAGE_UNAVAILABLE");
+  res.json(mapResponse(await service.getCountryResult(options)));
+}
+
+export async function requestCountryCalculation(req,res) {
+  const {requestId,...input}=operatorBody(req,"intel.country-instability.request");
+  const options=countryCapabilityOptions(input);
+  const service=res.app.locals.advancedIntelligenceService;
+  if(!service.requestCountry)throw new AppError("Almacenamiento de análisis no disponible.",503,"ANALYSIS_STORAGE_UNAVAILABLE");
+  const result=await service.requestCountry({requestId,...options});
+  res.status(["queued","running"].includes(result.status)?202:200).json(mapResponse(result));
 }
 
 export async function getHotspotsV2(req, res) {

@@ -1,6 +1,6 @@
 {
-  "contractVersion": "1.19.1",
-  "routes": 108,
+  "contractVersion": "1.20.0",
+  "routes": 110,
   "operations": [
     {
       "profile": "operator",
@@ -3769,6 +3769,44 @@
       "tool": "ogid_query"
     },
     {
+      "effects": "stored capability result only; no scheduling, refresh, or provider calls",
+      "id": "intel.country-instability.result",
+      "method": "GET",
+      "path": "/api/intel/country-instability/result",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "countries": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z]{2}$"
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "uniqueItems": true
+          },
+          "windowHours": {
+            "type": "integer",
+            "minimum": 6,
+            "maximum": 168
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "cost": "no-provider",
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_query"
+    },
+    {
       "fixed": {
         "stored": true
       },
@@ -6236,6 +6274,58 @@
         "additionalProperties": false
       },
       "body": null,
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_operator"
+    },
+    {
+      "profile": "operator",
+      "scope": "intel:refresh",
+      "effects": "explicit versioned country calculation, durable request receipt",
+      "cost": "stored corpus and country projection; no provider",
+      "body": {
+        "type": "object",
+        "properties": {
+          "countries": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z]{2}$"
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "uniqueItems": true
+          },
+          "windowHours": {
+            "type": "integer",
+            "minimum": 6,
+            "maximum": 168
+          },
+          "requestId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{12,80}$"
+          }
+        },
+        "required": [
+          "requestId"
+        ],
+        "additionalProperties": false
+      },
+      "bodyRequired": [
+        "requestId"
+      ],
+      "id": "intel.country-instability.request",
+      "method": "POST",
+      "path": "/api/intel/country-instability/requests",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
       "fixed": {},
       "retention": "current snapshot; consult response coverage",
       "provenance": "OGID runtime; source metadata",
