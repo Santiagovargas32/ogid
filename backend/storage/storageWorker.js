@@ -130,7 +130,8 @@ function execute(operation, input, requestId, commandId) {
   if(operation === "analysis.persist")return runtime.persistDerived(input);
   if(operation === "scenarios.prepare") {
     if(!workerData.analysisWorker)fail("STORAGE_INVALID_COMMAND");
-    return runtime.services.scenarios.prepare(input);
+    // Candles, evidence and technical inputs must come from one SQLite read view.
+    return database.transaction(() => runtime.services.scenarios.prepare(input)).deferred();
   }
   if(operation === "domain.indexPage") return runtime.indexPage(input);
   if(operation === "domain.registry") return runtime.registry(input.instruments);

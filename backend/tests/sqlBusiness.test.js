@@ -577,3 +577,31 @@ test("RSS deadline includes a slow body and preserves independent successful fee
   try{const base=`http://127.0.0.1:${server.address().port}`,start=performance.now();const result=await f.manager.request("rss.fetch",{feeds:[{url:base+"/slow"},{url:base+"/good"}],timeoutMs:80});assert.equal(result.articles.length,1);assert.ok(performance.now()-start<1200);assert.ok(result.sourceMeta.feedStatus.some(s=>s.status==="error"));}
   finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await f.close();}
 });
+
+test("scenario preparation on the analysis worker freezes the cut for each instrument and the writer", async()=>{
+  const f = await fixture();
+  try {
+    const instrumentIds = [instrumentId,"us-equity-nvidia"];
+    const prepared = await f.manager.analysisManager.request("scenarios.prepare",{instrumentIds});
+    assert.deepEqual(prepared.contexts.map(row=>row.ctx.instrumentId), instrumentIds);
+    for (const {ctx} of prepared.contexts) assert.equal(ctx.queriedAt, prepared.at);
+    assert.equal(prepared.policy.methodVersion, "scenario-signals-v1");
+
+    const apply = () => f.manager.localRequest("domain.call", {service:"scenarios",method:"refresh",
+      args:[{instrumentIds}],preparedScenarios:prepared});
+    const first = await apply();
+    assert.equal(first.asOf, prepared.at);
+    assert.equal(first.changes, 6);
+    const replay = await apply();
+    assert.equal(replay.changes, 0);
+    assert.equal(replay.latestSequence, first.latestSequence);
+    const result = await f.call("scenarios","list",{instrumentIds});
+    assert.equal(result.total, 6);
+    for (const row of result.scenarios) {
+      assert.equal(row.generatedAt, prepared.at);
+      assert.equal(row.probability, null);
+    }
+  } finally {
+    await f.close();
+  }
+});

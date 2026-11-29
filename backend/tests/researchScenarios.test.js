@@ -50,3 +50,46 @@ test("anomalies use closed observations and exclude a future open candle",()=>{
  const alerts=new MaterialAlertStore();const ctx=context(100);const candles=[{open:98,close:98,closeTime:"2026-10-07T20:00:00Z"},{open:99,close:100,closeTime:"2026-10-08T20:00:00Z"},{open:100,close:999,closeTime:"2026-10-09T20:00:00Z"}];
  const service=new ScenarioService({alerts,technicalContext:{get:()=>ctx},eventLedger:{search:()=>({events:[]})},candleStore:{query:()=>candles}});service.refresh({instrumentIds:[id]});assert.ok(!Object.values(alerts.research.signals).some(s=>s.type==="return-anomaly"||s.type==="gap-anomaly"));
 });
+
+test("queued scenario evaluation keeps the prepared week, horizon, eligibility and cooldown", () => {
+  const cut = Date.parse("2026-11-22T23:59:59.900Z");
+  let clock = cut;
+  const alerts = new MaterialAlertStore({now:()=>clock});
+  const input = context(105, "sunday", "2026-11-20T21:00:00Z");
+  input.indicators.relativeVolume.value = 3;
+  const service = new ScenarioService({
+    alerts, now:()=>clock,
+    technicalContext:{get:(_options, at)=>{
+      assert.equal(at,new Date(cut).toISOString());
+      return input;
+    }},
+    eventLedger:{search:({from,to})=>{
+      assert.equal(Date.parse(from),cut-7*86400000);
+      assert.equal(Date.parse(to),cut);
+      return {events:[]};
+    }},
+    candleStore:{query:({to})=>{
+      assert.equal(to, input.lastClosedCandleAt);
+      return [];
+    }}
+  });
+  const prepared = service.prepare({instrumentIds:[id]});
+  const reference = service.applyPrepared(prepared);
+  const expected = structuredClone(alerts.research.scenarios);
+  const delayedAlerts = new MaterialAlertStore({now:()=>clock});
+  const delayed = new ScenarioService({alerts:delayedAlerts, now:()=>clock, eventLedger:{},
+    policy:{expiryMs:86400000,cooldownMs:1000,breakoutAtr:4}});
+  clock += 8 * 86400000;
+  assert.deepEqual(delayed.applyPrepared(structuredClone(prepared)), reference);
+  assert.deepEqual(delayedAlerts.research.scenarios, expected);
+  assert.equal(delayed.applyPrepared(structuredClone(prepared)).changes, 0);
+  assert.equal(Object.values(delayedAlerts.research.scenarios)[0].expiresAt,
+    new Date(cut + service.policy.expiryMs).toISOString());
+
+  const historicalSignal = Object.values(delayedAlerts.research.signals).find(s=>s.type==="volume-anomaly");
+  assert.ok(historicalSignal);
+  delayedAlerts.researchTransaction(state=>{
+    Object.assign(state.signals[historicalSignal.signalId],{active:false,lastTransitionAt:new Date(cut-60000).toISOString()});
+  });
+  assert.equal(delayed.applyPrepared(prepared).changes, 0);
+});

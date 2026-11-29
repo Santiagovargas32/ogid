@@ -60,11 +60,11 @@ function relativeVolume(bars,instrument,interval) {
 }
 export class TechnicalContextService {
   constructor({store,imports=null,now=()=>new Date()}={}){this.store=store;this.imports=imports;this.now=now;this.cache=new Map();this.metrics={calculations:0,cacheHits:0};}
-  get({instrumentId,interval="1day",adjusted="splits",package:packageId="standard-v1",benchmarkInstrumentId,limit=500,datasetId=null,anchor='live'}={}) {
+  get({instrumentId,interval="1day",adjusted="splits",package:packageId="standard-v1",benchmarkInstrumentId,limit=500,datasetId=null,anchor='live'}={}, calculatedAt=this.now().toISOString()) {
     const instrument=getInstrumentById(instrumentId);if(!instrument||instrument.verificationStatus!=="verified")throw new AppError("Instrumento no verificado.",400,"UNRESOLVED_INSTRUMENT");
     if(packageId!=="standard-v1"||!["1day","1wk","1h","30min","15min","5min"].includes(interval)||!["splits","none"].includes(adjusted)||!['live','last-close'].includes(anchor))throw new AppError("Paquete técnico inválido.",400,"INVALID_TECHNICAL_PARAMETERS");
     if(datasetId&&(!this.imports||!["1day","1wk"].includes(interval)||benchmarkInstrumentId))throw new AppError("Dataset importado admite técnica diaria/semanal sin benchmark externo.",400,"HISTORY_DATASET_MISMATCH");
-    const calculatedAt=this.now().toISOString(),publicationPolicy=providerPublicationPolicy(instrument),sessionCut=anchor==='last-close'?lastPublicableSessionClose(instrument,calculatedAt).expectedLatestCandleAt:null;
+    const publicationPolicy=providerPublicationPolicy(instrument),sessionCut=anchor==='last-close'?lastPublicableSessionClose(instrument,calculatedAt).expectedLatestCandleAt:null;
     if(anchor==='last-close'&&!sessionCut)throw new AppError('Cierre de sesión no acreditado.',409,'SESSION_CLOSE_UNKNOWN');
     const asOf=sessionCut||calculatedAt,expectedAsOf=sessionCut?new Date(Date.parse(sessionCut)+publicationPolicy.delayMs+publicationPolicy.graceMs).toISOString():asOf,lineages=[];const query=(id)=>{const args={instrumentId:id,interval:interval==="1wk"?"1day":interval,adjustmentMode:adjusted,limit:interval==="1wk"?Math.min(10000,limit*7):limit};if(!datasetId){const resolved=resolveClosedSeries(this.store,{instrument:getInstrumentById(id),interval:args.interval,adjustmentMode:adjusted,limit:args.limit,asOf});lineages.push(resolved);return resolved.candles;}return this.imports.candles({datasetId,...args}).filter(c=>Date.parse(c.closeTime)<=Date.parse(asOf));};
     const daily=query(instrumentId);const bars=interval==="1wk"?aggregateWeekly(daily,instrument,asOf).slice(-limit):daily;
