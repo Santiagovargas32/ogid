@@ -3,6 +3,7 @@ import {stableHash} from '../utils/stableHash.js';
 import {AppError} from '../utils/error.js';
 import {validateMeasurement} from '../services/intel/signalCorrelator.js';
 import {CycleContinuations} from './cycleContinuations.js';
+import {storeNewsContext} from './sqlNewsArchive.js';
 
 const domains = ['news','market'];
 const phase = 'signal-measurement';
@@ -13,12 +14,17 @@ function mismatch() {
   throw new AppError('Medición de señales incompatible.',409,'CONTINUATION_EFFECT_MISMATCH');
 }
 
-export function stageSignal(runtime, {jobId,domain,measurement,sourceFrame=null}) {
+export function stageSignal(runtime, {jobId,domain,measurement,sourceFrame=null,newsContext=null}) {
   validateMeasurement(measurement);
-  if (!domains.includes(domain) || !measurement.cutAt ||
-      sourceFrame && (domain !== 'news' || sourceFrame.cutAt !== measurement.cutAt ||
-        !Number.isSafeInteger(sourceFrame.archiveRevision) || sourceFrame.archiveRevision < 0 ||
-        !/^[a-f0-9]{64}$/.test(sourceFrame.inputHash) || Object.keys(sourceFrame).length!==3)) mismatch();
+  if (!domains.includes(domain) || !measurement.cutAt) mismatch();
+  if (sourceFrame && (domain !== 'news' || sourceFrame.cutAt !== measurement.cutAt ||
+      !Number.isSafeInteger(sourceFrame.archiveRevision) || sourceFrame.archiveRevision < 0 ||
+      !/^[a-f0-9]{64}$/.test(sourceFrame.inputHash) ||
+      Object.keys(sourceFrame).length !== (newsContext ? 4 : 3))) mismatch();
+  if (Boolean(newsContext)!==Boolean(sourceFrame?.contextHash) ||
+      newsContext && (newsContext.observedAt!==measurement.cutAt || newsContext.dataAsOf!==measurement.cutAt ||
+        newsContext.bucket!==measurement.cutAt.slice(0,13) ||
+        stableHash(newsContext)!==sourceFrame.contextHash)) mismatch();
   const {db} = runtime;
   const ledger = new CycleContinuations(db);
   const input = {version:1, domain, cutAt:measurement.cutAt, measurementHash:stableHash(measurement),
@@ -26,7 +32,10 @@ export function stageSignal(runtime, {jobId,domain,measurement,sourceFrame=null}
   return db.transaction(() => {
     const exists = db.prepare('SELECT 1 FROM acquisition_jobs WHERE job_id=?').get(jobId);
     const job = ledger.admit({jobId, scope:scope(domain), phase, input});
-    if (!exists) runtime.save(staging(domain),{jobId,measurement});
+    if (!exists) {
+      if(newsContext)storeNewsContext(db,newsContext);
+      runtime.save(staging(domain),{jobId,measurement});
+    }
     return job;
   }).immediate();
 }
@@ -95,13 +104,13 @@ export class SignalContinuation {
     return this.schedule(domain,capture(),null,true);
   }
 
-  admitNews(measurement, sourceFrame) {
-    return this.schedule('news',measurement,sourceFrame,false);
+  admitNews(measurement, sourceFrame, newsContext) {
+    return this.schedule('news',measurement,sourceFrame,false,newsContext);
   }
 
-  async schedule(domain,measurement,sourceFrame,confirm) {
+  async schedule(domain,measurement,sourceFrame,confirm,newsContext=null) {
     const inputs = sourceFrame ? [phase,domain,measurement,sourceFrame] : [phase,domain,measurement];
-    const intent = {jobId:'signal-' + stableHash(inputs),domain,measurement,sourceFrame};
+    const intent = {jobId:'signal-' + stableHash(inputs),domain,measurement,sourceFrame,...(newsContext ? {newsContext} : {})};
     const active = this.active.get(domain);
     if (active) {
       if (active.jobId === intent.jobId && active.confirm===confirm) return active.task;

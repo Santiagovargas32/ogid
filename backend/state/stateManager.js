@@ -493,6 +493,12 @@ class StateManager {
     return this.getAdminIntelRawNews();
   }
 
+  intelDataQuality({newsMode,newsMeta,market=this.state.market}) {
+    return buildDataQuality({newsMode,newsMeta,
+      marketMode:market?.sourceMode || this.state.market?.sourceMode || "fallback",
+      marketMeta:market?.sourceMeta || this.state.market?.sourceMeta || {provider:"unknown"}});
+  }
+
   updateIntel({
     news,
     countries,
@@ -520,9 +526,6 @@ class StateManager {
 
     const resolvedNewsMode = newsSourceMode || sourceMode || this.state.meta.sourceMode || "fallback";
     const resolvedNewsMeta = newsSourceMeta || sourceMeta || this.state.meta.sourceMeta || { provider: "unknown" };
-    const resolvedMarketMode = nextMarket?.sourceMode || this.state.market?.sourceMode || "fallback";
-    const resolvedMarketMeta = nextMarket?.sourceMeta || this.state.market?.sourceMeta || { provider: "unknown" };
-
     const distribution = calculateDistribution(nextCountries);
     const nextTimeseries = [
       ...this.state.timeseries,
@@ -560,12 +563,7 @@ class StateManager {
         watchlistCountries: watchlistCountries || this.state.meta.watchlistCountries,
         sourceMode: resolvedNewsMode,
         sourceMeta: resolvedNewsMeta,
-        dataQuality: buildDataQuality({
-          newsMode: resolvedNewsMode,
-          newsMeta: resolvedNewsMeta,
-          marketMode: resolvedMarketMode,
-          marketMeta: resolvedMarketMeta
-        })
+        dataQuality: this.intelDataQuality({newsMode:resolvedNewsMode,newsMeta:resolvedNewsMeta,market:nextMarket})
       }
     };
 

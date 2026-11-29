@@ -625,6 +625,7 @@ class RefreshOrchestratorService {
         inputMode
       });
 
+      const nextNewsMode=storedProjection?.sourceMode || newsResult.sourceMode;
       let aggregateNews, admittedSignal, refreshedAt;
       if(!options.skipSecondary && this.signalContinuation && storedProjection) {
         this.newsCycleTelemetry.stage="rss-aggregate";
@@ -633,12 +634,18 @@ class RefreshOrchestratorService {
         const market=this.stateManager.state.market;
         const measurement=prepareSignalMeasurement({signalCorpus,impact,predictions,market,
           meta:{lastRefreshAt:refreshedAt}},aggregateNews || {items:[]});
+        const context=projectNewsContext({
+          meta:{lastRefreshAt:refreshedAt,dataQuality:this.stateManager.intelDataQuality({
+            newsMode:nextNewsMode,newsMeta:newsSourceMeta,market})},
+          countries:riskResult.countries,impact
+        },refreshedAt);
         const sourceFrame={cutAt:measurement.cutAt,archiveRevision:storedProjection.meta.revision,
           inputHash:stableHash([storedProjection.meta.asOf,storedProjection.meta.analyticalInput,
-            storedProjection.meta.revision,market?.revision ?? null,measurement])};
+            storedProjection.meta.revision,market?.revision ?? null,measurement]),
+          contextHash:stableHash(context)};
         this.newsCycleTelemetry.stage="signal-admission";
         admittedSignal=yield {phase:'signal-admission',kind:'commit',
-          work:()=>this.signalContinuation.admitNews(measurement,sourceFrame)};
+          work:()=>this.signalContinuation.admitNews(measurement,sourceFrame,context)};
       }
 
       const snapshot = this.stateManager.updateIntel({
@@ -651,7 +658,7 @@ class RefreshOrchestratorService {
         impact,
         signalCorpus,
         marketSignalCorpus,
-        newsSourceMode: storedProjection?.sourceMode || newsResult.sourceMode,
+        newsSourceMode: nextNewsMode,
         newsSourceMeta,
         watchlistCountries: this.config.watchlistCountries
       });
@@ -660,9 +667,11 @@ class RefreshOrchestratorService {
       if(options.skipSecondary) { this.newsCycleTelemetry={...this.newsCycleTelemetry,lastCompletedAt:new Date().toISOString(),lastDurationMs:Date.now()-startedAt,lastStatus:"ok",stage:"completed"}; return snapshot; }
 
       this.newsCycleTelemetry.stage="rss-aggregate";
-      if (!admittedSignal) aggregateNews = yield {phase:'feed',work:()=>this.resolveAggregateNewsSnapshot()};
-      this.newsCycleTelemetry.stage="context";
-      (yield {phase:'context',work:()=>this.newsArchive?.recordContext(snapshot)});
+      if (!admittedSignal) {
+        aggregateNews = yield {phase:'feed',work:()=>this.resolveAggregateNewsSnapshot()};
+        this.newsCycleTelemetry.stage="context";
+        (yield {phase:'context',work:()=>this.newsArchive?.recordContext(snapshot)});
+      }
       this.newsCycleTelemetry.stage="scenarios";
       (yield {phase:'research',work:()=>this.researchCycle?.(snapshot)});
       (yield {phase:'flush',kind:'commit',work:()=>this.storageFlush?.()});
