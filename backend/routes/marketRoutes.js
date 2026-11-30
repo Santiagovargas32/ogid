@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { backfillCandles, getAnalytics, getCandleMetrics, getCandles, getConditions, getImpact, getProviderStatus, getQuotes, getTechnicalIndicators, getWatchlist, searchInstruments, updateWatchlist } from "../controllers/marketController.js";
+import { backfillCandles, getAnalytics, getCandleMetrics, getCandles, getConditions, getStoredMarketConditions, requestMarketConditions, getImpact, getProviderStatus, getQuotes, getTechnicalIndicators, getWatchlist, searchInstruments, updateWatchlist } from "../controllers/marketController.js";
 import { getTechnicalContext, getHistoryJob, createHistoryJob, runHistoryJob, resolveInstruments } from "../controllers/researchController.js";
 import { historyDatasets } from "../controllers/historyAdminController.js";
 
@@ -23,5 +23,7 @@ router.post("/candles/backfill", backfillCandles);
 router.get("/impact", getImpact);
 router.get("/analytics", getAnalytics);
 router.get("/conditions", getConditions);
+router.get("/conditions/result", getStoredMarketConditions);
+router.post("/conditions/requests", requestMarketConditions);
 
 export default router;

@@ -1,3 +1,4 @@
+import {calculateFrozenMarketConditions} from './marketConditionsCapability.js';
 import {beginEventIndex,eventIndexPage,eventIndexStatus,cleanEventIndex} from "./eventIndex.js";
 import { AdminHistoryProjection } from './adminHistoryProjection.js';
 import {RUNTIME_POLICY} from '../config/runtimePolicy.js';
@@ -226,6 +227,7 @@ export class BusinessRuntime {
     if(kind==='provider-quota')return (this.quotaSnapshot ||= new ProviderQuotaSnapshot(this.db)).load();
     if(kind==='advanced-stored')return this.advancedSnapshots.readStored(options);
     if(kind==='country-stored')return this.advancedSnapshots.readCountry(options);
+    if(kind==='conditions-stored')return this.advancedSnapshots.readMarketConditions(options);
     if(kind==='advanced-job')return this.advancedSnapshots.status(options.jobId);
     if(kind==='dashboard-analysis')return this.advancedSnapshots.peek(options);
     if(kind==="maintenance-inputs")return this.db.transaction(()=>({
@@ -291,6 +293,12 @@ export class BusinessRuntime {
       target.recordMeasurement(measurement);
       return 'recorded';
     }).immediate();
+  }
+
+  async calculateConditions(job) {
+    const result=await calculateFrozenMarketConditions(this,job);
+    await this.rpc("analysis.persist",{type:"advanced",jobId:job.jobId,owner:job.owner,fence:job.fence,result});
+    return {confirmed:true};
   }
 
   async calculateCountry(job) {

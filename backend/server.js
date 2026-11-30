@@ -930,7 +930,8 @@ export function createAppServer(overrides = {}) {
     }
   };
 
-  businessContext = () => ({snapshot:stateManager.getAnalysisSnapshot(),newsFromStorage:true,awareness:awarenessService.getSnapshot({limit:100},{publicView:true}),selectedInstrumentIds:marketWatchlistService.selectedInstrumentIds,intradayMetrics:intradayCandleService.getMetrics()});
+  businessContext = () => ({snapshot:stateManager.getAnalysisSnapshot(),newsFromStorage:true,awareness:awarenessService.getSnapshot({limit:100},{publicView:true}),selectedInstrumentIds:marketWatchlistService.selectedInstrumentIds,intradayMetrics:intradayCandleService.getMetrics(),
+    intradayCandlesEnabled:config.market.intradayCandles.enabled});
   const sourceAcquisition=overrides.sourceAcquisition||new SourceAcquisition();
   storageManager.rpcHandler = (operation,input) => {
     if(operation==='source.acquire')return sourceAcquisition.run(input);

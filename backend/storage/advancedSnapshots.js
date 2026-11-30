@@ -3,6 +3,7 @@ import { stableHash } from "../utils/stableHash.js";
 import { ADVANCED_INTELLIGENCE_METHODOLOGY } from "../services/intel/advancedIntelligenceService.js";
 import { readMeta } from "./sqlRepositories.js";
 import { AppError } from "../utils/error.js";
+import {CONDITIONS_CAPABILITY,captureMarketConditionsContext} from "./marketConditionsCapability.js";
 
 export function advancedOptions(input = {}) {
   const windowHours = Math.max(1, Math.min(168, Number(input.windowHours) || 24));
@@ -22,8 +23,12 @@ export function captureAdvancedContext(context = {}) {
 }
 
 export const COUNTRY_CAPABILITY = "country-instability-v1";
-const countryKind = "country-instability.calculate";
-const countryScope = options => stableHash([COUNTRY_CAPABILITY, options]);
+const explicitCapabilities = {
+  [COUNTRY_CAPABILITY]: {kind:"country-instability.calculate",requestPrefix:"country-",
+    schemaVersion:"country-instability-snapshot-v1",capture:captureCountryContext,scope:options=>options},
+  [CONDITIONS_CAPABILITY]: {kind:"conditions.explicitSnapshot",requestPrefix:"conditions-",
+    schemaVersion:"market-conditions-snapshot-v1",capture:captureMarketConditionsContext,scope:options=>options}
+};
 
 export function captureCountryContext(context = {}, {countries = []} = {}) {
   const snapshot = context.snapshot || {};
@@ -53,15 +58,27 @@ export class AdvancedSnapshots {
     };
   }
 
-  readCountry({options,contextHash}) {
+  explicitRevisions(capability,contextHash){
+    const base=this.countryRevisions(contextHash);
+    if(capability===CONDITIONS_CAPABILITY){
+      base.candleWatermark=this.db.prepare('SELECT coalesce(max(rowid),0) FROM candle_revisions').pluck().get();
+    }
+    return base;
+  }
+
+  readCountry(input){return this.readExplicit(COUNTRY_CAPABILITY,input);}
+  readMarketConditions(input){return this.readExplicit(CONDITIONS_CAPABILITY,input);}
+  readExplicit(capability,{options,contextHash}) {
+    const contract=explicitCapabilities[capability];
+    const scope=stableHash([capability,contract.scope(options)]);
     return this.db.transaction(() => {
-      const state=this.peekScope(countryScope(options));
+      const state=this.peekScope(scope);
       const {revision,asOf,lifecycle}=state;
-      const row=revision && this.db.prepare("SELECT payload_json FROM analysis_runs WHERE analysis_id=? AND kind=?").get(revision,countryKind);
+      const row=revision && this.db.prepare("SELECT payload_json FROM analysis_runs WHERE analysis_id=? AND kind=?").get(revision,contract.kind);
       if(revision && !row) throw new AppError("Resultado almacenado no disponible.",503,"ANALYSIS_RESULT_MISSING");
       const payload=row?JSON.parse(row.payload_json):null;
       if(payload)delete payload.inputManifest;
-      const requiredRevision=this.countryRevisions(contextHash);
+      const requiredRevision=this.explicitRevisions(capability,contextHash);
       const calculatedRevision=payload?.inputRevisions ?? null;
       const stale=!payload || this.now()-Date.parse(asOf)>=this.ttlMs ||
         stableHash(requiredRevision)!==stableHash(calculatedRevision);
@@ -75,30 +92,33 @@ export class AdvancedSnapshots {
             requestedRevision:requiredRevision,errorCode:failure.error_code});
         }
       }
-      return {...(payload ?? {schemaVersion:"country-instability-snapshot-v1",generatedAt:null,filters:{countries:options.countries}}),
-        capability:COUNTRY_CAPABILITY,lifecycle:{...lifecycle,asOf,stale,requiredRevision,calculatedRevision}};
+      return {...(payload ?? {schemaVersion:contract.schemaVersion,generatedAt:null,filters:options}),
+        capability,lifecycle:{...lifecycle,asOf,stale,requiredRevision,calculatedRevision}};
     }).deferred();
   }
 
-  prepareCountry({options,context,requestId}) {
+  prepareCountry(input){return this.prepareExplicit(COUNTRY_CAPABILITY,input);}
+  prepareMarketConditions(input){return this.prepareExplicit(CONDITIONS_CAPABILITY,input);}
+  prepareExplicit(capability,{options,context,requestId}) {
+    const contract=explicitCapabilities[capability];
     if(typeof requestId!=="string" || !/^[A-Za-z0-9._:-]{12,80}$/.test(requestId)) {
-      throw new AppError("Identidad de solicitud inválida.",400,"INVALID_COUNTRY_REQUEST");
+      throw new AppError("Identidad de solicitud inválida.",400,capability===COUNTRY_CAPABILITY?"INVALID_COUNTRY_REQUEST":"INVALID_MARKET_REQUEST");
     }
-    const scope=countryScope(options);
-    const captured=captureCountryContext(context,options);
-    const requestKey="country-"+requestId;
-    const requestHash=stableHash([COUNTRY_CAPABILITY,options]);
+    const scope=stableHash([capability,contract.scope(options)]);
+    const requestKey=contract.requestPrefix+requestId;
+    const requestHash=stableHash([capability,options]);
     const now=this.now(), at=new Date(now).toISOString();
     const cutBucket=Math.floor(now/this.ttlMs);
     return this.db.transaction(() => {
       const previous=this.db.prepare("SELECT operation,input_hash,result_json FROM storage_commands WHERE request_id=?").get(requestKey);
       if(previous){
-        if(previous.operation!==countryKind || previous.input_hash!==requestHash)throw new AppError("Identidad de solicitud reutilizada.",409,"STORAGE_IDEMPOTENCY_CONFLICT");
+        if(previous.operation!==contract.kind || previous.input_hash!==requestHash)throw new AppError("Identidad de solicitud reutilizada.",409,"STORAGE_IDEMPOTENCY_CONFLICT");
         const {jobId}=JSON.parse(previous.result_json);
-        return this.countryReceipt(jobId,true);
+        return this.explicitReceipt(capability,jobId,true);
       }
 
-      const revisions=this.countryRevisions(stableHash(captured));
+      const captured=contract.capture(context,options);
+      const revisions=this.explicitRevisions(capability,stableHash(captured));
       const key=stableHash([scope,cutBucket,revisions]);
       let job=this.db.prepare("SELECT job_id,status FROM analysis_jobs WHERE calculation_key=?").get(key);
       const reused=Boolean(job);
@@ -108,20 +128,20 @@ export class AdvancedSnapshots {
         this.ensureQueueCapacity();
         const jobId=randomUUID();
         this.db.prepare(`INSERT INTO analysis_jobs(job_id,scope_key,calculation_key,method_version,status,as_of,created_at,updated_at,input_json)
-          VALUES(?,?,?,?,'queued',?,?,?,?)`).run(jobId,scope,key,COUNTRY_CAPABILITY,at,at,at,
-          JSON.stringify({capability:COUNTRY_CAPABILITY,options,context:captured,revisions,cutBucket}));
+          VALUES(?,?,?,?,'queued',?,?,?,?)`).run(jobId,scope,key,capability,at,at,at,
+          JSON.stringify({capability,options,context:captured,revisions,cutBucket}));
         job={job_id:jobId,status:"queued"};
       }
-      this.db.prepare("INSERT INTO storage_commands VALUES(?,?,?,?,?)").run(requestKey,countryKind,requestHash,
+      this.db.prepare("INSERT INTO storage_commands VALUES(?,?,?,?,?)").run(requestKey,contract.kind,requestHash,
         JSON.stringify({jobId:job.job_id}),new Date(this.now()).toISOString());
-      return this.countryReceipt(job.job_id,reused);
+      return this.explicitReceipt(capability,job.job_id,reused);
     }).immediate();
   }
 
-  countryReceipt(jobId,reused) {
-    const job=this.db.prepare("SELECT job_id,as_of,status,analysis_id,input_json,error_code FROM analysis_jobs WHERE job_id=? AND method_version=?").get(jobId,COUNTRY_CAPABILITY);
+  explicitReceipt(capability,jobId,reused) {
+    const job=this.db.prepare("SELECT job_id,as_of,status,analysis_id,input_json,error_code FROM analysis_jobs WHERE job_id=? AND method_version=?").get(jobId,capability);
     if(!job)throw new AppError("Trabajo desconocido.",404,"ANALYSIS_JOB_UNKNOWN");
-    return {capability:COUNTRY_CAPABILITY,jobId,asOf:job.as_of,status:job.status,reused,analysisId:job.analysis_id,
+    return {capability,jobId,asOf:job.as_of,status:job.status,reused,analysisId:job.analysis_id,
       requestedRevision:JSON.parse(job.input_json).revisions,errorCode:job.error_code,
       dispatchJobId:job.status==="queued"?jobId:null};
   }
@@ -269,14 +289,14 @@ export class AdvancedSnapshots {
       this.assertOwner(job,{owner,fence});
       if(job.status!=='running')throw new AppError('Trabajo no publicable.',409,'ANALYSIS_JOB_STATE');
       const input=JSON.parse(job.input_json);
-      const country=input.capability===COUNTRY_CAPABILITY;
-      const version=country?result.capability:result.methodology?.version;
+      const contract=Object.hasOwn(explicitCapabilities,input.capability) ? explicitCapabilities[input.capability] : null;
+      const version=contract?result.capability:result.methodology?.version;
       if(version!==job.method_version || result.inputsAsOf!==job.as_of ||
-          country && stableHash(result.inputRevisions)!==stableHash(input.revisions)) {
+          contract && stableHash(result.inputRevisions)!==stableHash(input.revisions)) {
         throw new AppError('Resultado incompatible.',409,'ANALYSIS_RESULT_MISMATCH');
       }
-      const id=this.runtime.recordAnalysis(country?countryKind:'advanced.getSnapshot',input.options,result);
-      this.db.prepare("INSERT INTO analysis_latest VALUES(?,?,?,?) ON CONFLICT(scope_key) DO UPDATE SET analysis_id=excluded.analysis_id,as_of=excluded.as_of,calculation_key=excluded.calculation_key WHERE excluded.as_of>analysis_latest.as_of OR (?=1 AND excluded.as_of=analysis_latest.as_of)").run(job.scope_key,id,job.as_of,job.calculation_key,country?1:0);
+      const id=this.runtime.recordAnalysis(contract?.kind ?? 'advanced.getSnapshot',input.options,result);
+      this.db.prepare("INSERT INTO analysis_latest VALUES(?,?,?,?) ON CONFLICT(scope_key) DO UPDATE SET analysis_id=excluded.analysis_id,as_of=excluded.as_of,calculation_key=excluded.calculation_key WHERE excluded.as_of>analysis_latest.as_of OR (?=1 AND excluded.as_of=analysis_latest.as_of)").run(job.scope_key,id,job.as_of,job.calculation_key,contract?1:0);
       this.db.prepare("UPDATE analysis_jobs SET status='complete',analysis_id=?,updated_at=?,error_code=NULL WHERE job_id=?").run(id,new Date(this.now()).toISOString(),jobId);
       return {persisted:true,analysisId:id};
     }).immediate();
@@ -307,6 +327,8 @@ export class AdvancedCoordinator {
       timer=setInterval(()=>this.manager.localRequest('snapshot.renew',{jobId,owner:job.owner,fence:job.fence}).catch(()=>{}),20000);timer.unref();
       if(job.capability===COUNTRY_CAPABILITY) {
         await this.manager.analysisManager.localRequest('snapshot.countryCalculate',job);
+      } else if(job.capability===CONDITIONS_CAPABILITY){
+        await this.manager.analysisManager.localRequest('snapshot.marketConditionsCalculate',job);
       } else {
         await this.manager.analysisManager.localRequest('domain.call',{service:'advanced',method:'getSnapshot',
           args:[{...job.options,force:true,asOf:job.asOf}],context:job.context,analysisJob:job});

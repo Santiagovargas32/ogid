@@ -1,4 +1,5 @@
 import {captureAdvancedContext,captureCountryContext} from './advancedSnapshots.js';
+import {captureMarketConditionsContext} from './marketConditionsCapability.js';
 import {stableHash} from '../utils/stableHash.js';
 import { RUNTIME_POLICY } from "../config/runtimePolicy.js";
 import { workerRssStatus } from "../services/news/rssDiagnostics.js";
@@ -49,12 +50,19 @@ export function createBusinessAdapters(manager, {rootDir,enabled=true,rssEnabled
     },
     async stop(){rss.running=false;clearTimeout(rss.timer);await rss.task;}
   };
+  const conditions={...proxy("conditions",["getSnapshot"],{context:true}),
+    readStored:options=>{
+      const captured=captureMarketConditionsContext(context(),options);
+      return manager.request("runtime.load",{kind:"conditions-stored",options:{options,contextHash:stableHash(captured)}});
+    },
+    requestCalculation:({requestId,...options})=>manager.request("snapshot.marketConditionsPrepare",
+      {requestId,options,context:captureMarketConditionsContext(context())})};
   return {call,news,candles,rss,situations:proxy('situations',['list','detail','revisions','changes','status','review']),
     store:proxy("store",["view","getRow"]),events:proxy("events",["ingest","search","replayAwareness"]),alerts:proxy("alerts",["acknowledge","delta","getChange","acknowledgeChanges","recoverCheckpoint"]),
     sources:proxy("sources",["status","run","holdings","stop"]),history:proxy("history",["create","get","run","coverage","coverageState","coverageStates","ensureCatchup","repairPlan","cancel"]),imports:proxy("imports",["datasets","datasetsPage","import"]),
     technical:proxy("technical",["get"]),indicators:proxy("indicators",["calculate"]),coupling:proxy("coupling",["calculate"]),scenarios:proxy("scenarios",["refresh","list","remove"]),
     forecasts:proxy("forecasts",["evaluate","record"]),portfolio:proxy("portfolio",["getContext"],{context:true}),
-    conditions:proxy("conditions",["getSnapshot"],{context:true}),map,
+    conditions,map,
     advanced:{...proxy("advanced",["getSnapshot"],{context:true}),
       getStoredSnapshot:(options,countryOnly)=>manager.request('runtime.load',{kind:'advanced-stored',
         options:{options,countryOnly,contextHash:stableHash(captureAdvancedContext(context()))}}),

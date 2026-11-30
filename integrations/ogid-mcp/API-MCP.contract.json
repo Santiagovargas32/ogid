@@ -1,6 +1,6 @@
 {
-  "contractVersion": "1.20.0",
-  "routes": 110,
+  "contractVersion": "1.21.0",
+  "routes": 112,
   "operations": [
     {
       "profile": "operator",
@@ -5888,6 +5888,128 @@
       "quality": "preserve mode, dates, stale/synthetic and missing values",
       "projection": "public",
       "tool": "ogid_query"
+    },
+    {
+      "effects": "stored global or instrument outlook; read-only",
+      "id": "market.conditions.result",
+      "method": "GET",
+      "path": "/api/market/conditions/result",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "windowMin": {
+            "type": "integer",
+            "enum": [
+              15,
+              60,
+              240,
+              1440
+            ]
+          },
+          "countries": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z]{2}$"
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "uniqueItems": true
+          },
+          "anchor": {
+            "type": "string",
+            "enum": [
+              "live",
+              "last-close"
+            ]
+          },
+          "instrumentId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "cost": "no-provider",
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_query"
+    },
+    {
+      "profile": "operator",
+      "scope": "intel:refresh",
+      "effects": "explicit deterministic outlook over frozen stored inputs",
+      "cost": "stored news and candle revisions; no provider",
+      "body": {
+        "type": "object",
+        "properties": {
+          "windowMin": {
+            "type": "integer",
+            "enum": [
+              15,
+              60,
+              240,
+              1440
+            ]
+          },
+          "countries": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z]{2}$"
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "uniqueItems": true
+          },
+          "anchor": {
+            "type": "string",
+            "enum": [
+              "live",
+              "last-close"
+            ]
+          },
+          "instrumentId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "requestId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{12,80}$"
+          }
+        },
+        "required": [
+          "requestId"
+        ],
+        "additionalProperties": false
+      },
+      "bodyRequired": [
+        "requestId"
+      ],
+      "id": "market.conditions.request",
+      "method": "POST",
+      "path": "/api/market/conditions/requests",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_operator"
     },
     {
       "id": "map.config",

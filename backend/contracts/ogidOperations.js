@@ -1,6 +1,6 @@
 // Registro compartido: contratos de transporte, permisos e inventario API→MCP.
 // Sin imports de runtime ni secretos. Los parámetros son valores tipados; nunca URLs/rutas libres.
-export const OPERATIONS_VERSION = "1.20.0";
+export const OPERATIONS_VERSION = "1.21.0";
 import {AGENT_PROPOSAL_TRANSPORT,isProposalTool} from './agentProposalTransport.js';
 import {DOSSIER_PROPOSE,DOSSIER_REVIEW} from '../services/news/sourceDossierSchema.js';
 import {SOURCE_IMPORT_PROPERTIES,SOURCE_IMPORT_REQUIRED} from '../services/news/sourceAssessmentSchema.js';
@@ -33,6 +33,10 @@ const refs = { symbols: array(str(64)), instrumentIds: array(str()) };
 const intel = { countries: array({ type: "string", pattern: "^(ALL|[A-Z]{2})$" }), sources: array(str(40)), limit, order: choice("critical", "recent"), q: str(200), page: int(1,10000), windowHours: int(1,720), includeOlder: { type: "boolean" } };
 const advanced = { countries, windowHours: int(6, 168), maxEvents: int(50, 1000), activeWindowHours: int(1, 48), baselineDays: { type: "integer", enum: [7, 30] } };
 const countryCalculation = {countries,windowHours:int(6,168)};
+const marketConditionsCalculation = {
+  windowMin:{type:"integer",enum:[15,60,240,1440]},countries,anchor:choice("live","last-close")
+};
+const marketConditionsScope = {...marketConditionsCalculation,instrumentId:str(128)};
 const awareness = { domain: array(choice("financial", "macro", "market", "corporate", "regulatory", "geopolitical", "security")), kinds: array(choice("macro_scheduled", "macro_release", "market_moving_news", "regulatory_filing", "official_security_release", "maritime_alert")), status: array(choice("scheduled", "live", "released", "updated", "cancelled")), countries, instrumentIds: refs.instrumentIds, from: date, to: date, limit };
 const candles = { instrumentId: str(), interval: choice("1day", "1h", "30min", "15min", "5min"), from: date, to: date, limit, adjusted: choice("splits", "none"), source: choice("stored", "yahoo") };
 const impact = { tickers: array(str(64)), countries, windowMin: int(10, 1440), couplingInterval: choice("1day", "1h", "30min", "15min", "5min"), couplingWindows: array(int(15, 1440), 4), benchmarkInstrumentId: str() };
@@ -131,7 +135,12 @@ export const OGID_OPERATIONS = Object.freeze([
   op("market.history.run", "POST", "/api/market/history/run", {}, {...mutation("candles:backfill"),body:{jobId:str(),maxRequests:int(1,4)},bodyRequired:["jobId"],cost:"max 4 Yahoo requests per run; provider limits"}),
   op("research.sources.run", "POST", "/api/research/sources/run", {}, {...mutation("sources:ingest"),body:{sourceIds:array(str(100),4),maxRequests:int(1,4)},bodyRequired:["sourceIds"],cost:"configured public sources only; max 4 requests"}),
   ...["impact", "analytics"].map(name => op(`market.${name}`, "GET", `/api/market/${name}`, impact)),
-  op("market.conditions", "GET", "/api/market/conditions", { windowMin: { type: "integer", enum: [15, 60, 240, 1440] }, countries,anchor:choice('live','last-close') }),
+  op("market.conditions", "GET", "/api/market/conditions", marketConditionsCalculation),
+  op("market.conditions.result", "GET", "/api/market/conditions/result", marketConditionsScope,
+    {effects:"stored global or instrument outlook; read-only"}),
+  op("market.conditions.request", "POST", "/api/market/conditions/requests", {},
+    {...mutation("intel:refresh"),body:{...marketConditionsScope,requestId:{type:"string",pattern:"^[A-Za-z0-9._:-]{12,80}$"}},
+      bodyRequired:["requestId"],effects:"explicit deterministic outlook over frozen stored inputs",cost:"stored news and candle revisions; no provider"}),
   ...["config", "presets", "themes"].map(name => op(`map.${name}`, "GET", `/api/map/${name}`)),
   op("map.layers", "GET", "/api/map/layers", layers, { fixed: { stored: true }, effects: "stored/local-calculation; explicit force preserves refresh contract" }),
   op("media.streams", "GET", "/api/media/streams", { ids: array(str(80), 50) }, { fixed: { stored: true, resolve: "none" } }),

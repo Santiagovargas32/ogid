@@ -120,11 +120,13 @@ function execute(operation, input, requestId, commandId) {
     runtime.candleWriteJobs ||= new CandleWriteJobs(runtime);return runtime.candleWriteJobs[operation.split(".").at(-1)](input);
   }
   if(operation==="snapshot.countryCalculate")return runtime.calculateCountry(input);
+  if(operation==="snapshot.marketConditionsCalculate")return runtime.calculateConditions(input);
   if(operation.startsWith("snapshot.")) {
     if(workerData.analysisWorker)fail("STORAGE_READ_ONLY");
     const method=operation.slice(9);
     if(method==="prepare")return runtime.advancedSnapshots.prepare(input);
     if(method==="countryPrepare")return runtime.advancedSnapshots.prepareCountry(input);
+    if(method==="marketConditionsPrepare")return runtime.advancedSnapshots.prepareMarketConditions(input);
     if(method==="claim")return runtime.advancedSnapshots.claim(input);
     if(method==="renew")return runtime.advancedSnapshots.renew(input);
     if(method==="recover")return runtime.advancedSnapshots.recoverExpired();

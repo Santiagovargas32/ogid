@@ -10,6 +10,10 @@ import { MarketDataValidationError } from "../services/marketData/normalizer.js"
 import { isRetryableYahooError, isYahooRateLimitError, SlidingWindowRateLimiter, yahooRetryAfterMs } from "../services/marketData/rateLimit.js";
 import { normalizeNewsQueryPacks } from "../services/news/newsQueryPackService.js";
 import { MARKET_CONDITIONS_WINDOWS } from "../services/market/marketConditionsService.js";
+import { AppError } from "../utils/error.js";
+import { getOperation,parseOperationQuery } from "../contracts/ogidOperations.js";
+import { operatorBody } from "./researchController.js";
+import { CONDITIONS_CAPABILITY } from "../storage/marketConditionsCapability.js";
 import { createLogger } from "../utils/logger.js";
 
 const log = createLogger("backend/controllers/marketController");
@@ -358,6 +362,34 @@ export async function getConditions(req, res, next) {
   } catch (error) {
     return next(error);
   }
+}
+
+function marketConditionsOptions({windowMin=240,anchor="live",countries,instrumentId}, res){
+  return {windowMin,anchor,countries:[...new Set(countries ?? res.app.locals.config.watchlistCountries ?? [])].sort(),
+    ...(instrumentId ? {instrumentId} : {})};
+}
+
+export async function getStoredMarketConditions(req,res) {
+  let input;
+  try{input=parseOperationQuery(req.query,getOperation("market.conditions.result"));}
+  catch{throw new AppError("Filtros de mercado inválidos.",400,"INVALID_MARKET_CONDITIONS_FILTERS");}
+  const service=res.app.locals.marketConditionsService;
+  const options=marketConditionsOptions(input,res);
+  if(!service.readStored){
+    return res.json(mapResponse({schemaVersion:"market-conditions-snapshot-v1",capability:CONDITIONS_CAPABILITY,
+      generatedAt:null,filters:options,lifecycle:{status:"unavailable",reason:"storage-unavailable",
+        errorCode:"ANALYSIS_STORAGE_UNAVAILABLE",snapshotAvailable:false,asOf:null,stale:true,
+        requiredRevision:null,calculatedRevision:null}}));
+  }
+  return res.json(mapResponse(await service.readStored(options)));
+}
+
+export async function requestMarketConditions(req,res){
+  const {requestId,...input}=operatorBody(req,"market.conditions.request");
+  const service=res.app.locals.marketConditionsService;
+  if(!service.requestCalculation)throw new AppError("Almacenamiento de análisis no disponible.",503,"ANALYSIS_STORAGE_UNAVAILABLE");
+  const receipt=await service.requestCalculation({requestId,...marketConditionsOptions(input,res)});
+  res.status(["queued","running"].includes(receipt.status)?202:200).json(mapResponse(receipt));
 }
 
 export async function getTechnicalIndicators(req, res) {
