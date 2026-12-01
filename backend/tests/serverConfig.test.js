@@ -29,7 +29,7 @@ test('bounded diagnostic maintenance policy reaches the runtime without changing
   assert.deepEqual(readConfig().maintenance,{advancedMode:'continuous'});
   const runtime=createAppServer({maintenance:{advancedMode:'on-demand'},market:{historyPersist:false}});
   assert.equal(runtime.app.locals.agentMaintenance.advancedMode,'on-demand');
-  assert.deepEqual(runtime.app.locals.agentMaintenance.status.policy,{advanced:'on-demand'});
+  assert.deepEqual(runtime.app.locals.agentMaintenance.status.policy,{advanced:'on-demand',conditions:'continuous'});
   assert.throws(()=>createAppServer({maintenance:{advancedMode:'invalid'},market:{historyPersist:false}}),{code:'MAINTENANCE_PROFILE_INVALID'});
 });
 
@@ -247,6 +247,7 @@ test('deployment warnings recognize agent typos and only accept internal OGID se
   assert.deepEqual(unsupportedDeploymentVariables(internal),[]);
   assert.deepEqual(unsupportedDeploymentVariables({...internal,OGID_MISSPELLED:'ignored'}),['OGID_MISSPELLED']);
   assert.deepEqual(unsupportedDeploymentVariables({OGID_BASE_URL:'http://127.0.0.1:3000'}),['OGID_BASE_URL']);
+  assert.deepEqual(unsupportedDeploymentVariables({OGID_CALCULATION_POLICY_FILE:'data/calculation-policy.json'}),[]);
 });
 
 

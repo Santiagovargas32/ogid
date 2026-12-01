@@ -8,11 +8,13 @@ import {validateAdvancedMaintenanceMode} from '../../utils/maintenanceProfile.js
 // One timer drives bounded durable work. One analytical sweep may run alongside
 // it on the existing readers; slow analysis cannot hold the next journal page.
 export class AgentMaintenance {
-  constructor({call,business,context,dependencies=null,now=Date.now,instruments=()=>[],enabled=false,admission=null,advancedMode='continuous'}) {
+  constructor({call,business,context,dependencies=null,now=Date.now,instruments=()=>[],enabled=false,admission=null,
+    advancedMode='continuous',conditionsMode='continuous'}) {
     validateAdvancedMaintenanceMode(advancedMode);
     Object.assign(this,{call,business,context,dependencies,now,instruments,enabled,admission,advancedMode});
     this.resumeResources=()=>{if(this.running&&this.admission.status().state==='normal')void this.tick();};
-    this.status={state:'idle',lastSuccessAt:null,errorCode:null,policy:{advanced:advancedMode}};
+    const policy=Object.freeze({advanced:advancedMode,conditions:conditionsMode});
+    this.status={state:'idle',lastSuccessAt:null,errorCode:null,policy};
     this.completedInputs=new Map();
   }
   tick() {
@@ -70,7 +72,7 @@ export class AgentMaintenance {
       for(const [domain,work]of operations){
         if(this.stopping)break;
         const revision=revisionFor(domain),previous=this.status.domains?.[domain];
-        if(domain==='advanced'&&this.advancedMode==='on-demand'){
+        if(this.status.policy[domain]==='on-demand'){
           // Keep the actual computed revision/freshness. A skipped sweep must
           // neither acknowledge new inputs nor disable explicit API requests.
           this.status.domains={...this.status.domains,[domain]:{state:'on-demand',reason:'explicit-request-required',

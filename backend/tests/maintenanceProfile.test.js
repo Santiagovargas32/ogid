@@ -47,6 +47,30 @@ test('forced maintenance cannot silently turn the diagnostic back into automatic
   await m.run({force:true});await m.analyticalTask;assert.equal(m.status.domains.advanced.state,'on-demand');await m.stop();
 });
 
+test('the outlook policy skips only continuous conditions work even under a forced sweep',async()=>{
+  const domains=[];
+  const business={
+    news:{enrichEditorialPage:async()=>{domains.push('editorial');return {complete:true};}},
+    advanced:{getSnapshot:async()=>domains.push('advanced')},
+    conditions:{getSnapshot:async()=>domains.push('conditions')},
+    forecasts:{evaluate:async()=>domains.push('evaluation')},
+    technical:{get:async()=>domains.push('technical')}
+  };
+  const m=new AgentMaintenance({enabled:true,conditionsMode:'on-demand',business,
+    instruments:()=>['us-equity-general-dynamics'],
+    dependencies:async()=>({news:{revision:1},candles:{}}),
+    call:async()=>{domains.push('alerts');return {hasMore:false};}});
+  await m.run({force:true});
+  await m.analyticalTask;
+  assert.deepEqual(domains,['editorial','alerts','advanced','evaluation','technical','technical','technical']);
+  const state=m.status.domains.conditions;
+  assert.equal(state.state,'on-demand');
+  assert.equal(state.lastSuccessAt,null);
+  assert.equal(state.inputRevision,null);
+  assert.ok(state.requiredInputRevision);
+  await m.stop();
+});
+
 test('excluded automatic advanced remains explicitly available, durable and reusable after restart',{timeout:30000},async()=>{
   const dir=mkdtempSync(join(tmpdir(),'ogid-maintenance-profile-')),databasePath=join(dir,'fixture.sqlite');
   let manager=new StorageManager({enabled:true,businessEnabled:true,databasePath}),maintenance;

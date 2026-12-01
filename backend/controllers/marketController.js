@@ -354,10 +354,11 @@ export async function getConditions(req, res, next) {
     const countries = parseCountries(req.query.countries, res.app.locals.config.watchlistCountries);
     const anchor=String(req.query.anchor||'live');
     if(!['live','last-close'].includes(anchor))return res.status(400).json({ok:false,error:{code:'INVALID_MARKET_CONDITIONS_ANCHOR',message:'anchor must be live or last-close'}});
-    const conditions = await res.app.locals.marketConditionsService.getSnapshot({
-      windowMin: rawWindow,
-      countries,anchor
-    });
+    const {config,marketConditionsService:service}=res.app.locals;
+    const options={windowMin:rawWindow,countries,anchor};
+    const conditions = config.calculationExecution?.capabilities[CONDITIONS_CAPABILITY]==="on-demand"
+      ? await readStoredConditions(service,marketConditionsOptions(options,res))
+      : await service.getSnapshot(options);
     return res.json(mapResponse(conditions));
   } catch (error) {
     return next(error);
@@ -369,19 +370,22 @@ function marketConditionsOptions({windowMin=240,anchor="live",countries,instrume
     ...(instrumentId ? {instrumentId} : {})};
 }
 
+function readStoredConditions(service,options) {
+  if(!service.readStored) {
+    return {schemaVersion:"market-conditions-snapshot-v1",capability:CONDITIONS_CAPABILITY,
+      generatedAt:null,filters:options,lifecycle:{status:"unavailable",reason:"storage-unavailable",
+        errorCode:"ANALYSIS_STORAGE_UNAVAILABLE",snapshotAvailable:false,asOf:null,stale:true,
+        requiredRevision:null,calculatedRevision:null}};
+  }
+  return service.readStored(options);
+}
+
 export async function getStoredMarketConditions(req,res) {
   let input;
   try{input=parseOperationQuery(req.query,getOperation("market.conditions.result"));}
   catch{throw new AppError("Filtros de mercado inválidos.",400,"INVALID_MARKET_CONDITIONS_FILTERS");}
-  const service=res.app.locals.marketConditionsService;
-  const options=marketConditionsOptions(input,res);
-  if(!service.readStored){
-    return res.json(mapResponse({schemaVersion:"market-conditions-snapshot-v1",capability:CONDITIONS_CAPABILITY,
-      generatedAt:null,filters:options,lifecycle:{status:"unavailable",reason:"storage-unavailable",
-        errorCode:"ANALYSIS_STORAGE_UNAVAILABLE",snapshotAvailable:false,asOf:null,stale:true,
-        requiredRevision:null,calculatedRevision:null}}));
-  }
-  return res.json(mapResponse(await service.readStored(options)));
+  const value=await readStoredConditions(res.app.locals.marketConditionsService,marketConditionsOptions(input,res));
+  return res.json(mapResponse(value));
 }
 
 export async function requestMarketConditions(req,res){

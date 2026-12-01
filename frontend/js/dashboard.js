@@ -1295,8 +1295,14 @@ function renderMarketConditionsCountries(snapshot) {
 }
 
 function renderMarketConditions(snapshot = null, { error = "" } = {}) {
-  if (!snapshot) {
-    const message = error || "Loading deterministic market conditions...";
+  const lifecycle=snapshot?.lifecycle;
+  if (!snapshot || lifecycle?.snapshotAvailable===false) {
+    const message = error || ({
+      "not-calculated":"No outlook stored. An explicit calculation is required.",
+      preparing:"The requested outlook is being calculated.",
+      failed:"The requested outlook could not be calculated.",
+      unavailable:"Stored outlook is unavailable."
+    })[lifecycle?.status] || "Loading deterministic market conditions...";
     elements.marketConditionsInputBadge.className = "badge input-status-insufficient";
     elements.marketConditionsInputBadge.textContent = "Inputs: insufficient";
     elements.marketConditionsUpdated.textContent = "--";
@@ -1304,7 +1310,7 @@ function renderMarketConditions(snapshot = null, { error = "" } = {}) {
     elements.marketConditionsSymbols.innerHTML = renderEmptyStateCard(message);
     elements.marketConditionsCountries.innerHTML = renderEmptyStateCard(message);
     elements.marketConditionsLimitations.textContent = "";
-    renderMarketConditionsStatus(message, { error: Boolean(error) });
+    renderMarketConditionsStatus(message, { error: Boolean(error) || lifecycle?.status==="failed" });
     setPanelMode(elements.panelMarketConditions, "fallback");
     return;
   }
@@ -1315,7 +1321,8 @@ function renderMarketConditions(snapshot = null, { error = "" } = {}) {
   elements.marketConditionsInputBadge.textContent = inputStatusLabel(inputStatus);
   elements.marketConditionsInputBadge.title = normalized.quality.limitations.join(" ");
   elements.marketConditionsUpdated.textContent = normalized.generatedAt ? `Generated: ${formatDate(normalized.generatedAt)}` : "Generated: --";
-  setPanelMode(elements.panelMarketConditions, inputStatus === "partial" ? "mixed" : ["stale", "insufficient"].includes(inputStatus) ? "fallback" : "live");
+  setPanelMode(elements.panelMarketConditions, lifecycle?.stale || ["stale", "insufficient"].includes(inputStatus)
+    ? "fallback" : inputStatus === "partial" ? "mixed" : "live");
   renderMarketConditionsGeneral(normalized);
   renderMarketConditionsSymbols(normalized);
   renderMarketConditionsCountries(normalized);
@@ -1326,6 +1333,7 @@ function renderMarketConditions(snapshot = null, { error = "" } = {}) {
     `${normalized.symbols.length} instrument${normalized.symbols.length === 1 ? "" : "s"}`,
     normalized.methodVersion
   ];
+  if(lifecycle?.stale)statusParts.push("Stored result is stale");
   renderMarketConditionsStatus(statusParts.join(" | "));
 }
 

@@ -51,6 +51,8 @@ import { sensitiveRouteAuth } from "./middleware/sensitiveRouteAuth.js";
 import { mcpOperatorAuth, readOperatorCredentials } from "./middleware/mcpOperatorAuth.js";
 import { ForecastEvaluationService } from "./services/research/forecastEvaluationService.js";
 import { ScenarioService, loadSignalPolicy } from "./services/research/scenarioService.js";
+import { loadCalculationExecutionPolicy } from "./config/calculationExecutionPolicy.js";
+import { CONDITIONS_CAPABILITY } from "./storage/marketConditionsCapability.js";
 import { ResearchStore } from "./services/research/researchStore.js";
 import { PipelinePersistence } from "./storage/pipelinePersistence.js";
 import { createBusinessAdapters } from "./storage/businessAdapters.js";
@@ -384,6 +386,8 @@ export function readConfig(overrides = {}) {
   const mergedConfig = {
     ...config,
     ...overrides,
+    calculationExecution:loadCalculationExecutionPolicy(
+      overrides.calculationPolicyFile ?? process.env.OGID_CALCULATION_POLICY_FILE,__dirname),
     watchlistCountries: overrides.watchlistCountries || config.watchlistCountries,
     maintenance: {...config.maintenance,...overrides.maintenance,
       advancedMode:validateAdvancedMaintenanceMode(overrides.maintenance?.advancedMode??config.maintenance.advancedMode)},
@@ -895,6 +899,7 @@ export function createAppServer(overrides = {}) {
     dependencies:()=>storageManager.request("runtime.load",{kind:"maintenance-inputs"}),
     instruments:()=>marketWatchlistService.selectedInstrumentIds,
     advancedMode:config.maintenance.advancedMode,
+    conditionsMode:config.calculationExecution.capabilities[CONDITIONS_CAPABILITY],
     enabled:Boolean(business)});
   app.locals.business = business;
   app.locals.marketWatchlistService = marketWatchlistService;
