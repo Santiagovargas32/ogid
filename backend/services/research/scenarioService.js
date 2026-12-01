@@ -15,20 +15,21 @@ const terminal=new Set(["invalidated","expired"]);
 function compactContext(c){return {snapshotId:c.snapshotId,seriesRevision:c.seriesRevision,lastClosedCandleAt:c.lastClosedCandleAt,sampleSize:c.sampleSize,observed:c.observed,levels:c.indicators.levels,atr:c.indicators.atr14Wilder,relativeVolume:c.indicators.relativeVolume,relativeReturn:c.indicators.relativeReturn,benchmarkInstrumentId:c.benchmarkInstrumentId,quality:c.quality};}
 export class ScenarioService {
   constructor({alerts,technicalContext,eventLedger,candleStore,now=Date.now,policy={}}={}){Object.assign(this,{alerts,technicalContext,eventLedger,candleStore,now});this.policy={...SIGNAL_POLICY,...policy};for(const key of ["breakoutAtr","anomalyAtr","relativeVolume","hysteresis","cooldownMs","expiryMs"])if(typeof this.policy[key]!=="number"||!Number.isFinite(this.policy[key])||this.policy[key]<=0)throw new Error("invalid-signal-policy");if(this.policy.hysteresis>=1)throw new Error("invalid-signal-hysteresis");}
-  prepare({instrumentIds=[]}={}) {
+  prepare({instrumentIds=[]}={}, {at:newCut,policy=this.policy}={}) {
     if(instrumentIds.length>50)throw new AppError("Universo demasiado grande.",400,"INVALID_INSTRUMENTS");
-    const cutMs = new Date(this.now()).getTime();
+    const cutMs = new Date(newCut ?? this.now()).getTime();
+    if (!Number.isFinite(cutMs)) throw new AppError("Corte de escenarios inválido.",400,"INVALID_SCENARIO_CUT");
     const at = new Date(cutMs).toISOString();
     const from = new Date(cutMs - 7 * 86400000).toISOString();
     const contexts = instrumentIds.map(instrumentId => {
       if (!getInstrumentById(instrumentId)) throw new AppError("Instrumento no verificado.",400,"UNRESOLVED_INSTRUMENT");
-      const ctx = this.technicalContext.get({instrumentId,benchmarkInstrumentId:this.policy.benchmarkInstrumentId}, at);
+      const ctx = this.technicalContext.get({instrumentId,benchmarkInstrumentId:policy.benchmarkInstrumentId}, at);
       const evidence = this.eventLedger.search({instrumentIds:[instrumentId],from,to:at,limit:10,includeTotal:false}).events.map(e=>({eventId:e.eventId,claimId:e.claimId,revision:e.revision,claimStatus:e.claimStatus,mechanisms:e.impacts.flatMap(i=>i.mechanisms),evidenceIds:e.evidence.map(a=>a.id)}));
       const bars = this.candleStore.query({instrumentId,interval:"1day",adjustmentMode:"splits",limit:5,to:ctx.lastClosedCandleAt || at})
         .filter(c=>Date.parse(c.closeTime)<=Date.parse(ctx.lastClosedCandleAt)).slice(-2);
       return {ctx,evidence,bars};
     });
-    return {at,contexts,policy:{...this.policy}};
+    return {at,contexts,policy:{...policy}};
   }
   refresh(options={}) { return this.applyPrepared(this.prepare(options)); }
   applyPrepared({at,contexts,policy=this.policy}) {

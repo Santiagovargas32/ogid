@@ -1,4 +1,4 @@
-import {stageScenarios,applyScenarios} from './scenarioContinuation.js';
+import {stageScenarios,applyScenarios,readScenarioFrame,commitScenarioFrame} from './scenarioContinuation.js';
 import {stageSignal,applySignal} from './signalContinuation.js';
 import {admitResearchAwareness,commitResearchAwarenessPage} from './researchAwarenessContinuation.js';
 import {reservePoll,stagePoll,commitPollPage} from './awarenessAdmission.js';
@@ -76,10 +76,11 @@ function pipelineRecord(input) {
 function execute(operation, input, requestId, commandId) {
   if(operation.startsWith('continuation.')){
     const method=operation.slice('continuation.'.length);
-    if(!['admit','claim','renew','advance','release','get','pending','scope','notModifiedPage','financialAdmit','financialPage','pollReserve','pollStage','pollPage','marketPresent','marketQuoteReserve','researchAwarenessAdmit','researchAwarenessPage','signalStage','signalApply','scenarioStage','scenarioApply'].includes(method))fail('STORAGE_UNKNOWN_OPERATION');
+    if(!['admit','claim','renew','advance','release','get','pending','scope','notModifiedPage','financialAdmit','financialPage','pollReserve','pollStage','pollPage','marketPresent','marketQuoteReserve','researchAwarenessAdmit','researchAwarenessPage','signalStage','signalApply','scenarioStage','scenarioApply','scenarioFramePrepare'].includes(method))fail('STORAGE_UNKNOWN_OPERATION');
     if(workerData.analysisWorker&&!['get','pending','scope'].includes(method))fail('STORAGE_READ_ONLY');
     if(method==='scenarioStage')return stageScenarios(runtime,input);
     if(method==='scenarioApply')return applyScenarios(runtime,input);
+    if(method==='scenarioFramePrepare')return commitScenarioFrame(runtime,input);
     if(method==='signalStage')return stageSignal(runtime,input);
     if(method==='signalApply')return applySignal(runtime,input);
     if(method==='researchAwarenessAdmit')return admitResearchAwareness(database,input);
@@ -138,7 +139,8 @@ function execute(operation, input, requestId, commandId) {
   if(operation === "scenarios.prepare") {
     if(!workerData.analysisWorker)fail("STORAGE_INVALID_COMMAND");
     // Candles, evidence and technical inputs must come from one SQLite read view.
-    return database.transaction(() => runtime.services.scenarios.prepare(input)).deferred();
+    return database.transaction(() => input.frame ? readScenarioFrame(runtime,input.frame)
+      : runtime.services.scenarios.prepare(input)).deferred();
   }
   if(operation === "domain.indexPage") return runtime.indexPage(input);
   if(operation === "domain.registry") return runtime.registry(input.instruments);

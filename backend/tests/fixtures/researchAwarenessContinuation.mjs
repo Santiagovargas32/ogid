@@ -61,7 +61,8 @@ try {
 } finally {
   await app.stop();
 }
-const pending = app.app.locals.shutdownReport.deferredPersistence.cycleContinuations.filter(row=>row.domain==='research');
+const pending = app.app.locals.shutdownReport.deferredPersistence.cycleContinuations.filter(
+  row=>row.domain==='research'&&row.phase.startsWith('awareness-'));
 if (attempt === 'defer') {
   assert.equal(pending.length,1);
   assert.equal(pending[0].durable,true);

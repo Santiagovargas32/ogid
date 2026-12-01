@@ -833,10 +833,31 @@ export function createAppServer(overrides = {}) {
       return job;
     });
   if (researchAwareness) {
+    const reportScenarios = async work => {
+      try {
+        const job = await work();
+        if (job) {
+          const result = job.input.result;
+          const superseded = result?.status === 'superseded';
+          researchPipeline.scenarios = {...monitor.snapshot()['research.scenarios'],pendingReplay:false,
+            status:superseded ? 'superseded' : 'completed',reason:superseded ? result.reason : null};
+        }
+        return job;
+      } catch (error) {
+        researchPipeline.scenarios = {...monitor.snapshot()['research.scenarios'],pendingReplay:true,
+          failureCode:error.code || 'RESEARCH_PIPELINE_ERROR'};
+        throw error;
+      }
+    };
     orchestrator.researchAwareness = researchAwareness;
     orchestrator.captureResearchAwareness = cutAt =>
       prepareResearchAwarenessForFrame(capturePublicEvents(Date.parse(cutAt)),cutAt);
     orchestrator.applyResearchAwareness = jobId => runResearchAwareness(() => researchAwareness.resume(jobId));
+    orchestrator.scenarioFrameInstruments = () =>
+      storageManager.scenarioContinuation ? [...marketWatchlistService.selectedInstrumentIds] : null;
+    orchestrator.recoverScenarioFrame = () => reportScenarios(() => storageManager.scenarioContinuation?.recover());
+    orchestrator.applyScenarioFrame = jobId => reportScenarios(() =>
+      monitor.run('research.scenarios',() => storageManager.scenarioContinuation.resumeFrame(jobId)));
     orchestrator.signalContinuation = new SignalContinuation(storageManager);
   }
   orchestrator.researchCycle = async (_snapshot,{skipAwareness=false}={}) => {
@@ -917,7 +938,7 @@ export function createAppServer(overrides = {}) {
     if(status.state!=='normal'||app.locals.initializing||!runtimeMetrics.ready)return;
     if(awarenessService.resourceDeferred&&!awarenessService.stopped)void awarenessService.runCycle('resource-recovered').catch(error=>log.warn('awareness_recovery_failed',{code:error.code}));
     if(storageManager.scenarioContinuation?.deferred && !stopTask) {
-      void researchGuard('scenarios',()=>storageManager.scenarioContinuation.recover());
+      void orchestrator.recoverScenarioFrame().catch(error=>log.warn('scenario_recovery_failed',{code:error.code}));
     }
     if(secSourceAgent.state?.errorCode==='STORAGE_RESOURCE_PRESSURE')void secSourceAgent.tick();
   });
@@ -1016,7 +1037,7 @@ export function createAppServer(overrides = {}) {
       if (researchAwareness) await startupWork(async () => {
         if (await researchAwareness.pending()) await runResearchAwareness(() => researchAwareness.recover());
       });
-      await startupWork(() => storageManager.scenarioContinuation?.recover());
+      await startupWork(() => orchestrator.recoverScenarioFrame?.());
       if (orchestrator.signalContinuation) {
         for (const domain of ['news','market']) await startupWork(() => orchestrator.signalContinuation.recover(domain));
       }
@@ -1147,7 +1168,12 @@ export function createAppServer(overrides = {}) {
       await httpDrained;
       await Promise.allSettled([...activeCycles]);
       if(storageManager.scenarioContinuation) {
-        orchestrator.deferredAtShutdown.push(...await storageManager.scenarioContinuation.shutdownReport());
+        const scenarios=await storageManager.scenarioContinuation.shutdownReport();
+        if (scenarios.some(row=>row.durable)) {
+          orchestrator.deferredAtShutdown=orchestrator.deferredAtShutdown.filter(row =>
+            row.domain!=='news' || !['research-scenarios','scenario-recovery'].includes(row.phase));
+        }
+        orchestrator.deferredAtShutdown.push(...scenarios);
       }
       await drain(()=>marketDataStore.flushPersistence(),'persistence.market');
       await drain(()=>storageManager.marketWrites?.flush(),'persistence.market-jobs');

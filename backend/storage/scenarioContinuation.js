@@ -2,19 +2,109 @@ import {randomUUID} from 'node:crypto';
 import {CycleContinuations} from './cycleContinuations.js';
 import {stableHash} from '../utils/stableHash.js';
 import {AppError} from '../utils/error.js';
+import {readMeta} from './sqlRepositories.js';
+import {eventIndexView} from './eventIndex.js';
+import {getInstrumentById} from '../services/market/instrumentRegistry.js';
+import {RESEARCH_AWARENESS_SCOPE} from './researchAwarenessContinuation.js';
 
 const scope = 'research:scenarios';
 const phase = 'scenario-evaluation';
+const framePhase = 'scenario-inputs';
 const staging = 'scenario-evaluation-input';
 const transient = new Set(['STORAGE_RESOURCE_PRESSURE','STORAGE_OUTCOME_UNKNOWN','STORAGE_BACKPRESSURE',
   'STORAGE_NOT_READY','STORAGE_WORKER_FAILED','STORAGE_QUERIES_UNAVAILABLE','STORAGE_READ_TIMEOUT',
-  'STORAGE_CONTINUATION_BUSY','CONTINUATION_SCOPE_BUSY']);
+  'STORAGE_CONTINUATION_BUSY','CONTINUATION_SCOPE_BUSY','SCENARIO_AWARENESS_PENDING']);
 
 function mismatch() {
   throw new AppError('Evaluación de escenarios incompatible.',409,'CONTINUATION_EFFECT_MISMATCH');
 }
 function busy() {
   return new AppError('Evaluación de escenarios en curso.',503,'STORAGE_CONTINUATION_BUSY');
+}
+
+export const scenarioFrameId = (sourceFrame,instrumentIds) => 'scenario-frame-' + stableHash([sourceFrame,instrumentIds]);
+
+function frameRevisions(db,instrumentIds,policy) {
+  const instruments=[...new Set([...instrumentIds,...(policy.benchmarkInstrumentId ? [policy.benchmarkInstrumentId] : [])])];
+  // The writer and reader may expose different bookkeeping revisions for the
+  // same registry entries. Bind the definitions used by the calculation.
+  const catalog=stableHash(instruments.map(id=>{
+    const {identityRevision,...instrument}=getInstrumentById(id) || {};
+    return instrument;
+  }));
+  return {
+    research:readMeta(db,'research.revision',0),
+    candleWatermark:db.prepare('SELECT coalesce(max(rowid),0) FROM candle_revisions').pluck().get(),
+    eventIndex:eventIndexView(db).generation,
+    catalog
+  };
+}
+
+export function stageScenarioFrame(runtime,{sourceFrame,instrumentIds,awarenessJob}) {
+  if (!Array.isArray(instrumentIds) || instrumentIds.length>50 || new Set(instrumentIds).size!==instrumentIds.length ||
+      instrumentIds.some(id=>getInstrumentById(id)?.verificationStatus!=='verified') ||
+      !Number.isFinite(Date.parse(sourceFrame?.cutAt))) mismatch();
+  const {db}=runtime;
+  const policy={...runtime.services.scenarios.policy};
+  const input={version:1,sourceFrame,instrumentIds,policy,at:sourceFrame.cutAt,
+    methodVersion:policy.methodVersion,revisions:frameRevisions(db,instrumentIds,policy),
+    precedingAwarenessJobId:awarenessJob?.status==='pending' ? awarenessJob.jobId : null};
+  return new CycleContinuations(db).admit({
+    jobId:scenarioFrameId(sourceFrame,instrumentIds),scope,phase:framePhase,input
+  });
+}
+
+function scenarioFrameRevision(db,input) {
+  let expected=input.revisions;
+  if (input.precedingAwarenessJobId) {
+    const awareness=new CycleContinuations(db).get({jobId:input.precedingAwarenessJobId});
+    if (awareness.scope!==RESEARCH_AWARENESS_SCOPE) mismatch();
+    if (awareness.status==='pending') {
+      throw new AppError('La selección previa de Awareness está pendiente.',503,'SCENARIO_AWARENESS_PENDING');
+    }
+    if (awareness.input.researchContinuous!==true || awareness.input.researchStart!==expected.research ||
+        !Number.isSafeInteger(awareness.input.researchEnd)) return null;
+    expected={...expected,research:awareness.input.researchEnd};
+  }
+  const present=frameRevisions(db,input.instrumentIds,input.policy);
+  return stableHash(present)===stableHash(expected) ? present : null;
+}
+
+export function readScenarioFrame(runtime,input) {
+  const revision=scenarioFrameRevision(runtime.db,input);
+  const prepared=revision && runtime.services.scenarios.prepare({instrumentIds:input.instrumentIds},{at:input.at,policy:input.policy});
+  return {prepared,revision};
+}
+
+function supersededFrame(runtime,ledger,job,auth,transitionId) {
+  const result={changes:0,asOf:job.input.at,methodVersion:job.input.methodVersion,status:'superseded',
+    reason:'scenario-input-revisions-changed'};
+  if (job.phase===phase) runtime.db.prepare('DELETE FROM runtime_snapshots WHERE kind=?').run(staging);
+  return ledger.advance({...auth,phase:job.phase,input:{...job.input,result},complete:true,transitionId});
+}
+
+export function commitScenarioFrame(runtime,{auth,prepared,revision}) {
+  const {db}=runtime;
+  const ledger=new CycleContinuations(db), transitionId=framePhase+'-'+auth.cursor;
+  return db.transaction(()=>{
+    const job=ledger.get(auth);
+    if (job.scope!==scope || !job.input.sourceFrame) mismatch();
+    if (job.lastTransition?.id===transitionId) {
+      return ledger.advance({...auth,phase:job.phase,input:job.input,complete:job.status==='complete',transitionId});
+    }
+    ledger.assertOwner({descriptor:job},auth);
+    if (job.phase!==framePhase || job.status!=='pending' || job.cursor!==auth.cursor) mismatch();
+    const current=scenarioFrameRevision(db,job.input);
+    if (!current || stableHash(current)!==stableHash(revision)) {
+      return supersededFrame(runtime,ledger,job,auth,transitionId);
+    }
+    if (prepared?.at!==job.input.at || stableHash(prepared.policy)!==stableHash(job.input.policy) ||
+        !Array.isArray(prepared.contexts) || prepared.contexts.length!==job.input.instrumentIds.length ||
+        prepared.contexts.some((context,index)=>context.ctx?.instrumentId!==job.input.instrumentIds[index])) mismatch();
+    runtime.save(staging,{jobId:job.jobId,prepared});
+    return ledger.advance({...auth,phase,input:{...job.input,count:prepared.contexts.length,preparedHash:stableHash(prepared)},
+      complete:false,transitionId});
+  }).immediate();
 }
 
 export function stageScenarios(runtime, {jobId, prepared}) {
@@ -49,6 +139,9 @@ export function applyScenarios(runtime, auth) {
       if (job.status!=='pending' || job.cursor!==auth.cursor) mismatch();
       const staged = runtime.load(staging);
       if (staged?.jobId!==job.jobId || stableHash(staged.prepared)!==job.input.preparedHash) mismatch();
+      if (job.input.sourceFrame && !scenarioFrameRevision(db,job.input)) {
+        return supersededFrame(runtime,ledger,job,auth,transitionId);
+      }
 
       touched = true;
       const result = scenarios.applyPrepared(staged.prepared);
@@ -95,6 +188,11 @@ export class ScenarioContinuation {
     return this.active?.task || this.start(null, () => this.resumePending());
   }
 
+  resumeFrame(jobId) {
+    if (this.active) return this.active.key===jobId ? this.active.task : Promise.reject(busy());
+    return this.start(jobId,()=>this.apply(jobId));
+  }
+
   remove(remove) {
     if (this.active) return Promise.reject(busy());
     return this.start(null, async () => {
@@ -104,7 +202,10 @@ export class ScenarioContinuation {
   }
 
   start(key, work) {
-    const task = work().catch(error => {
+    const task = work().then(receipt => {
+      this.deferred = false;
+      return receipt;
+    }).catch(error => {
       this.deferred = transient.has(error.code);
       if (!this.deferred) this.prepared = null;
       throw error;
@@ -132,21 +233,39 @@ export class ScenarioContinuation {
     return receipt;
   }
 
-  async apply(jobId) {
-    const job = await this.manager.request('continuation.claim',{jobId,owner:this.owner});
-    if (!job) throw busy();
-    const auth = {jobId,owner:this.owner,fence:job.fence,cursor:job.cursor};
+  async confirm(operation,input,auth,step) {
     try {
-      return await this.manager.request('continuation.scenarioApply',auth);
+      return await this.manager.request(operation,input);
     } catch (error) {
       if (error.code!=='STORAGE_OUTCOME_UNKNOWN') throw error;
       let saved;
-      try { saved=await this.manager.request('continuation.get',{jobId}); }
+      try { saved=await this.manager.request('continuation.get',{jobId:auth.jobId}); }
       catch (lookup) { error.receiptLookupCode=lookup.code; }
-      if (saved?.fence===job.fence && saved.lastTransition?.id==='scenario-evaluation-'+job.cursor &&
-          saved.status==='complete') return saved;
+      if (saved?.scope===scope && saved.fence===auth.fence && saved.lastTransition?.id===step+'-'+auth.cursor) return saved;
       throw error;
     }
+  }
+
+  async apply(jobId) {
+    let job = await this.manager.request('continuation.claim',{jobId,owner:this.owner});
+    if (!job) {
+      const saved=await this.manager.request('continuation.get',{jobId});
+      if (saved.scope===scope && saved.status==='complete') return saved;
+      throw busy();
+    }
+    const authFor = value => ({jobId,owner:this.owner,fence:value.fence,cursor:value.cursor});
+    if (job.phase===framePhase) {
+      const auth=authFor(job);
+      const timer=setInterval(()=>this.manager.request('continuation.renew',auth).catch(()=>{}),20000);
+      timer.unref();
+      try {
+        const prepared=await this.manager.analysisManager.request('scenarios.prepare',{frame:job.input});
+        job=await this.confirm('continuation.scenarioFramePrepare',{auth,...prepared},auth,framePhase);
+      } finally { clearInterval(timer); }
+      if (job.status==='complete') return job;
+    }
+    const auth=authFor(job);
+    return this.confirm('continuation.scenarioApply',auth,auth,phase);
   }
 
   async shutdownReport() {
@@ -155,7 +274,7 @@ export class ScenarioContinuation {
     const unacknowledged = this.prepared?.jobId;
     try {
       const job = await this.pending();
-      if (job) rows.push({domain:'research',phase,jobId:job.jobId,cursor:job.cursor,durable:true});
+      if (job) rows.push({domain:'research',phase:job.phase,jobId:job.jobId,cursor:job.cursor,durable:true});
       if (unacknowledged && unacknowledged!==job?.jobId) {
         try { await this.manager.request('continuation.get',{jobId:unacknowledged}); }
         catch (error) {

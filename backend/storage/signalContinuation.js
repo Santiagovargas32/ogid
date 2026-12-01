@@ -5,6 +5,7 @@ import {validateMeasurement} from '../services/intel/signalCorrelator.js';
 import {CycleContinuations} from './cycleContinuations.js';
 import {storeNewsContext} from './sqlNewsArchive.js';
 import {admitResearchAwareness} from './researchAwarenessContinuation.js';
+import {scenarioFrameId,stageScenarioFrame} from './scenarioContinuation.js';
 
 const domains = ['news','market'];
 const phase = 'signal-measurement';
@@ -15,7 +16,8 @@ function mismatch() {
   throw new AppError('Medición de señales incompatible.',409,'CONTINUATION_EFFECT_MISMATCH');
 }
 
-export function stageSignal(runtime, {jobId,domain,measurement,sourceFrame=null,newsContext=null,researchAwareness=null}) {
+export function stageSignal(runtime, {jobId,domain,measurement,sourceFrame=null,newsContext=null,researchAwareness=null,
+  scenarioInstruments=null}) {
   validateMeasurement(measurement);
   if (!domains.includes(domain) || !measurement.cutAt) mismatch();
   if (sourceFrame && (domain !== 'news' || sourceFrame.cutAt !== measurement.cutAt ||
@@ -27,17 +29,27 @@ export function stageSignal(runtime, {jobId,domain,measurement,sourceFrame=null,
         newsContext.bucket!==measurement.cutAt.slice(0,13) ||
         stableHash(newsContext)!==sourceFrame.contextHash)) mismatch();
   if (researchAwareness && (!newsContext || researchAwareness.observedAt!==measurement.cutAt)) mismatch();
+  if (scenarioInstruments!==null && (!newsContext || !Array.isArray(scenarioInstruments))) mismatch();
   const {db} = runtime;
   const ledger = new CycleContinuations(db);
   const input = {version:1, domain, cutAt:measurement.cutAt, measurementHash:stableHash(measurement),
     ...(sourceFrame ? {sourceFrame} : {})};
   return db.transaction(() => {
     const exists = db.prepare('SELECT 1 FROM acquisition_jobs WHERE job_id=?').get(jobId);
+    const previous=exists ? ledger.get({jobId}).input : null;
+    let awarenessJob;
     if (researchAwareness) {
-      const previous = exists ? ledger.get({jobId}).input.researchAwareness : null;
-      if (exists && !previous) mismatch();
-      const researchJobId = previous?.jobId || admitResearchAwareness(db,researchAwareness).jobId;
+      if (exists && !previous.researchAwareness) mismatch();
+      if (!exists) awarenessJob=admitResearchAwareness(db,researchAwareness);
+      const researchJobId = previous?.researchAwareness.jobId || awarenessJob.jobId;
       input.researchAwareness = {jobId:researchJobId,selectionHash:stableHash(researchAwareness)};
+    }
+    if (scenarioInstruments!==null) {
+      if (exists && !previous.scenarioFrame) mismatch();
+      const scenario=exists ? previous.scenarioFrame : stageScenarioFrame(runtime,{
+        sourceFrame,instrumentIds:scenarioInstruments,awarenessJob
+      });
+      input.scenarioFrame={jobId:scenario.jobId,selectionHash:stableHash(scenarioInstruments)};
     }
     const job = ledger.admit({jobId, scope:scope(domain), phase, input});
     if (!exists) {
@@ -98,7 +110,8 @@ export class SignalContinuation {
     try { await this.manager.request('continuation.get',{jobId:intent.jobId}); }
     catch (error) {
       if (error.code !== 'CONTINUATION_UNKNOWN') throw error;
-      return {jobId:intent.jobId,researchAwarenessJobId:intent.researchAwareness?.jobId ?? null};
+      return {jobId:intent.jobId,researchAwarenessJobId:intent.researchAwareness?.jobId ?? null,
+        scenarioJobId:intent.scenarioInstruments ? scenarioFrameId(intent.sourceFrame,intent.scenarioInstruments) : null};
     }
     return null;
   }
@@ -112,15 +125,17 @@ export class SignalContinuation {
     return this.schedule(domain,capture(),null,true);
   }
 
-  admitNews(measurement, sourceFrame, newsContext, researchAwareness) {
-    return this.schedule('news',measurement,sourceFrame,false,newsContext,researchAwareness);
+  admitNews(measurement, sourceFrame, newsContext, researchAwareness, scenarioInstruments) {
+    return this.schedule('news',measurement,sourceFrame,false,newsContext,researchAwareness,scenarioInstruments);
   }
 
-  async schedule(domain,measurement,sourceFrame,confirm,newsContext=null,researchAwareness=null) {
+  async schedule(domain,measurement,sourceFrame,confirm,newsContext=null,researchAwareness=null,scenarioInstruments=null) {
     const inputs = sourceFrame ? [phase,domain,measurement,sourceFrame] : [phase,domain,measurement];
     if (researchAwareness) inputs.push(stableHash(researchAwareness));
+    if (scenarioInstruments) inputs.push({scenarioInstruments});
     const intent = {jobId:'signal-' + stableHash(inputs),domain,measurement,sourceFrame,
-      ...(newsContext ? {newsContext} : {}),...(researchAwareness ? {researchAwareness} : {})};
+      ...(newsContext ? {newsContext} : {}),...(researchAwareness ? {researchAwareness} : {}),
+      ...(scenarioInstruments ? {scenarioInstruments} : {})};
     const active = this.active.get(domain);
     if (active) {
       if (active.jobId === intent.jobId && active.confirm===confirm) return active.task;
@@ -160,7 +175,9 @@ export class SignalContinuation {
         if(staged?.input.measurementHash!==stableHash(intent.measurement) ||
            stableHash(staged.input.sourceFrame ?? null)!==stableHash(intent.sourceFrame) ||
            (staged.input.researchAwareness?.selectionHash ?? null)!==
-             (intent.researchAwareness ? stableHash(intent.researchAwareness) : null)) throw error;
+             (intent.researchAwareness ? stableHash(intent.researchAwareness) : null) ||
+           (staged.input.scenarioFrame?.selectionHash ?? null)!==
+             (intent.scenarioInstruments ? stableHash(intent.scenarioInstruments) : null)) throw error;
       }
       const receipt = confirm && staged.status!=='complete' ? await this.apply(jobId) : staged;
       this.memory.delete(domain);

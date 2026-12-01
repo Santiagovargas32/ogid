@@ -80,9 +80,13 @@ export function commitResearchAwarenessPage(db, {auth, visible}) {
       const status = source.get(item.source.sourceId);
       return !status || status.state === 'active';
     }) : [];
+    const researchBefore=readMeta(db,'research.revision',0);
     const events = new SqlEventLedger({store:new SqlResearchStore(db), now:() => Date.parse(input.observedAt)});
     const result = events.ingest(admitted, {sourceId:'awareness', retainNewerEvidence:true});
     const next = {...input, accepted:input.accepted + result.accepted, changed:input.changed + result.changed,
+      researchStart:input.researchStart ?? researchBefore,
+      researchEnd:readMeta(db,'research.revision',0),
+      researchContinuous:auth.cursor===0 || input.researchContinuous===true && input.researchEnd===researchBefore,
       excluded:input.excluded + items.length - admitted.length};
     db.prepare('DELETE FROM research_awareness_inputs WHERE job_id=? AND page=?').run(job.jobId, auth.cursor);
     const complete = auth.cursor+1 === input.pageHashes.length;

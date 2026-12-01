@@ -12,14 +12,14 @@ import {pressureError} from '../storage/resourceAdmission.js';
 const temporaryPressure=()=>pressureError({state:'degraded',reason:'fixture-before-secondary'});
 const signalScope={scope:'signals:news'};
 
-async function fixture(t,{awarenessMode='off'}={}) {
+async function fixture(t,{awarenessMode='off',tickers=[]}={}) {
   const directory=mkdtempSync(join(tmpdir(),'ogid-news-signal-publication-'));
   const file=join(directory,'fixture.sqlite');
   let app, socket;
   async function start(){
     app=createAppServer({host:'127.0.0.1',port:0,disableBackgroundRefresh:true,
       storage:{enabled:true,businessEnabled:true,databasePath:file},news:{providers:[],rssFeeds:[]},
-      market:{enabled:false,historyPersist:false,historyDir:directory,initialTickers:[],tickers:[]},
+      market:{enabled:false,historyPersist:false,historyDir:directory,initialTickers:tickers,tickers},
       awareness:{mode:awarenessMode},agent:{mode:'off'},ai:{provider:'none',mode:'off'}});
     await app.start();
     return app;
@@ -40,7 +40,9 @@ async function fixture(t,{awarenessMode='off'}={}) {
         context:db.prepare("SELECT payload_json FROM news_context ORDER BY bucket").pluck().all().map(payload=>JSON.parse(payload)),
         awarenessJobs:db.prepare("SELECT count(*) FROM acquisition_jobs WHERE json_extract(job_json,'$.scope')='research:awareness-events'").pluck().get(),
         stagedAwareness:db.prepare("SELECT count(*) FROM research_awareness_inputs").pluck().get(),
-        eventIds:db.prepare("SELECT json_extract(payload_json,'$.sourceEventId') FROM events WHERE json_extract(payload_json,'$.sourceEventId') LIKE 'frame-event-%' ORDER BY 1").pluck().all()};
+        eventIds:db.prepare("SELECT json_extract(payload_json,'$.sourceEventId') FROM events WHERE json_extract(payload_json,'$.sourceEventId') LIKE 'frame-event-%' ORDER BY 1").pluck().all(),
+        scenarioJobs:db.prepare("SELECT job_id,status,json_extract(job_json,'$.input') AS input FROM acquisition_jobs WHERE json_extract(job_json,'$.scope')='research:scenarios' ORDER BY created_at").all(),
+        scenarioRuns:db.prepare("SELECT count(*) FROM pipeline_runs WHERE pipeline_id='research' AND run_id GLOB 'scenario-frame-*'").pluck().get()};
     }finally{db.close();}
   }
   t.after(async()=>{
@@ -85,16 +87,17 @@ test('news remains unpublished when signal admission was rejected before the com
   assert.ok(report.some(row=>row.domain==='news'&&row.phase==='signal-admission'&&row.durable===false));
 });
 
-test('a visible news revision has a confirmed signal obligation even if the stage ACK is lost and research defers', async t => {
-  const f=await fixture(t), app=f.app;
+test('a visible news revision has confirmed signal and scenario obligations after stage ACK loss and deferred preparation', async t => {
+  const f=await fixture(t,{tickers:['GD','BA']}), app=f.app;
   const messages=await f.client();
   const initial=app.app.locals.socketServer.sync.manifest().resources.news;
-  let expected, readReceipt=false;
+  let expected, grouped, readReceipt=false;
   const request=app.storageManager.request.bind(app.storageManager);
   app.storageManager.request=async(op,input,...rest)=>{
     const result=await request(op,input,...rest);
     if(op==='continuation.signalStage'){
       expected=input;
+      grouped=result;
       app.orchestrator.stateManager.hydrateMarketState({
         revision:42,quotes:{GD:{price:101,changePct:2,asOf:input.sourceFrame.cutAt}}
       });
@@ -103,7 +106,10 @@ test('a visible news revision has a confirmed signal obligation even if the stag
     if(op==='continuation.get' && input.jobId===expected?.jobId)readReceipt=true;
     return result;
   };
-  app.orchestrator.researchCycle=async()=>{throw temporaryPressure();};
+  const analysis=app.storageManager.analysisManager;
+  const prepare=analysis.request.bind(analysis);
+  analysis.request=(op,input,...args)=>op==='scenarios.prepare'&&input.frame
+    ? Promise.reject(temporaryPressure()) : prepare(op,input,...args);
   await assert.rejects(app.orchestrator.runNewsCycle('research-deferred-fixture',{storageOnly:true}),{code:'STORAGE_RESOURCE_PRESSURE'});
   assert.equal(readReceipt,true);
   const deadline=performance.now()+1500;
@@ -113,6 +119,12 @@ test('a visible news revision has a confirmed signal obligation even if the stag
   const saved=await request('continuation.scope',signalScope);
   assert.equal(saved.jobId,expected.jobId);
   assert.deepEqual(saved.input.sourceFrame,expected.sourceFrame);
+  const scenario=await request('continuation.scope',{scope:'research:scenarios'});
+  assert.equal(scenario.jobId,grouped.input.scenarioFrame.jobId);
+  assert.equal(scenario.phase,'scenario-inputs');
+  assert.equal(scenario.input.at,expected.sourceFrame.cutAt);
+  assert.deepEqual(scenario.input.instrumentIds.sort(),['us-equity-boeing','us-equity-general-dynamics']);
+  assert.equal(f.status().scenarioRuns,0);
   assert.equal(app.orchestrator.stateManager.state.market.revision,42);
   assert.equal(app.orchestrator.stateManager.state.meta.lastRefreshAt,saved.input.sourceFrame.cutAt);
   assert.equal(expected.measurement.values.market,0);
@@ -122,13 +134,20 @@ test('a visible news revision has a confirmed signal obligation even if the stag
   await app.stop();
   const deferred=app.app.locals.shutdownReport.deferredPersistence.cycleContinuations;
   assert.ok(deferred.some(row=>row.jobId===saved.jobId&&row.durable===true));
-  assert.ok(deferred.some(row=>row.phase==='research'&&row.durable===false));
-  await f.start();
+  assert.ok(deferred.some(row=>row.jobId===scenario.jobId&&row.phase==='scenario-inputs'&&row.durable===true));
+  const restarted=await f.start();
   const status=f.status();
   assert.equal(status.jobs.length,1);
   assert.equal(status.jobs[0].job_id,saved.jobId);
   assert.equal(status.jobs[0].status,'complete');
   assert.equal(status.measurements,1);
+  assert.equal(status.scenarioJobs.length,1);
+  assert.equal(status.scenarioJobs[0].job_id,scenario.jobId);
+  assert.equal(status.scenarioJobs[0].status,'complete');
+  assert.equal(JSON.parse(status.scenarioJobs[0].input).result.asOf,expected.sourceFrame.cutAt);
+  assert.equal(status.scenarioRuns,1);
+  assert.equal(restarted.app.locals.researchPipeline.scenarios.status,'completed');
+  assert.equal(restarted.app.locals.researchPipeline.scenarios.pendingReplay,false);
   assert.deepEqual(JSON.parse(status.jobs[0].input).sourceFrame,expected.sourceFrame);
   assert.deepEqual(status.context,[expected.newsContext]);
 });
@@ -150,10 +169,77 @@ test('source context, research selection and signal admission roll back together
   assert.equal(after.jobs.length,1);
   assert.equal(after.jobs[0].status,'complete');
   assert.equal(after.measurements,1);
+  assert.equal(after.scenarioJobs.length,1);
+  assert.equal(after.scenarioJobs[0].status,'complete');
   assert.equal(after.awarenessJobs,1);
   assert.equal(after.stagedAwareness,0);
   assert.deepEqual(after.eventIds,['frame-event-1']);
   assert.equal(after.context[0].observedAt,JSON.parse(after.jobs[0].input).cutAt);
+});
+
+test('the writer accounts for a superseded scenario frame instead of applying inputs changed after preparation',async t=>{
+  const f=await fixture(t,{tickers:['GD','BA']}), app=f.app;
+  const analysis=app.storageManager.analysisManager;
+  const prepare=analysis.request.bind(analysis);
+  let prepared, lost=false;
+  analysis.request=async(op,input,...args)=>{
+    const result=await prepare(op,input,...args);
+    if(op==='scenarios.prepare'&&input.frame) {
+      prepared=result;
+      const ingested = await app.storageManager.request('domain.call',{service:'events',method:'ingest',args:[[
+        {id:'late-scenario-input',title:'Late scenario input',url:'https://fixture.invalid/late-scenario',
+          publishedAt:new Date().toISOString(),instrumentIds:['us-equity-general-dynamics']}
+      ]]});
+      assert.equal(ingested.changed,1);
+      assert.equal(ingested.revision,result.revision.research+1);
+    }
+    return result;
+  };
+  const request=app.storageManager.request.bind(app.storageManager);
+  app.storageManager.request=async(op,input,...args)=>{
+    const result=await request(op,input,...args);
+    if(op==='continuation.scenarioFramePrepare'&&!lost){
+      lost=true;
+      throw Object.assign(Error('Scenario input stage committed without ACK'),{code:'STORAGE_OUTCOME_UNKNOWN'});
+    }
+    return result;
+  };
+  await app.orchestrator.runNewsCycle('scenario-frame-superseded',{storageOnly:true});
+  assert.ok(prepared?.revision);
+  assert.equal(lost,true);
+  const status=f.status();
+  assert.equal(status.scenarioJobs.length,1);
+  assert.equal(status.scenarioJobs[0].status,'complete');
+  assert.equal(status.scenarioRuns,0);
+  assert.equal(status.measurements,1);
+  assert.equal(JSON.parse(status.scenarioJobs[0].input).result.status,'superseded');
+  assert.equal(app.app.locals.researchPipeline.scenarios.status,'superseded');
+});
+
+test('startup supersedes prepared scenarios after a research revision changes while confirmation is deferred',async t=>{
+  const f=await fixture(t,{tickers:['GD']}), app=f.app;
+  const request=app.storageManager.request.bind(app.storageManager);
+  app.storageManager.request=(op,input,...args)=>op==='continuation.scenarioApply'
+    ? Promise.reject(temporaryPressure()) : request(op,input,...args);
+  await assert.rejects(app.orchestrator.runNewsCycle('scenario-frame-defer-confirmation',{storageOnly:true}),
+    {code:'STORAGE_RESOURCE_PRESSURE'});
+  const pending=await request('continuation.scope',{scope:'research:scenarios'});
+  assert.equal(pending.phase,'scenario-evaluation');
+  assert.equal(pending.cursor,1);
+  assert.equal(f.status().scenarioRuns,0);
+  const ingested = await request('domain.call',{service:'events',method:'ingest',args:[[
+    {id:'replacement-scenario-input',title:'Replacement scenario input',
+      publishedAt:new Date().toISOString(),instrumentIds:['us-equity-general-dynamics']}
+  ]]});
+  assert.equal(ingested.changed,1);
+  await app.stop();
+  const restarted=await f.start();
+  const receipt=await restarted.storageManager.request('continuation.get',{jobId:pending.jobId});
+  assert.equal(receipt.status,'complete');
+  assert.equal(receipt.input.result.status,'superseded');
+  assert.equal(f.status().scenarioRuns,0);
+  assert.equal(f.status().measurements,1);
+  assert.equal(restarted.app.locals.researchPipeline.scenarios.status,'superseded');
 });
 
 test('a published news frame recovers its original research selection after ACK loss and pressure',async t=>{

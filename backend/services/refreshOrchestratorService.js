@@ -449,6 +449,7 @@ class RefreshOrchestratorService {
       }
       if (!options.skipSecondary && this.researchAwareness) {
         yield {phase:'research-recovery',work:()=>this.researchAwareness.recover()};
+        yield {phase:'scenario-recovery',work:()=>this.recoverScenarioFrame?.()};
       }
       let previousSnapshot = this.stateManager.getSnapshot();
       const countryFilter = options.countries?.length ? options.countries : this.config.watchlistCountries;
@@ -648,8 +649,9 @@ class RefreshOrchestratorService {
           contextHash:stableHash(context)};
         this.newsCycleTelemetry.stage="signal-admission";
         const researchAwareness=this.captureResearchAwareness?.(refreshedAt);
+        const scenarioInstruments=this.scenarioFrameInstruments?.();
         admittedSignal=yield {phase:'signal-admission',kind:'commit',
-          work:()=>this.signalContinuation.admitNews(measurement,sourceFrame,context,researchAwareness)};
+          work:()=>this.signalContinuation.admitNews(measurement,sourceFrame,context,researchAwareness,scenarioInstruments)};
       }
 
       const snapshot = this.stateManager.updateIntel({
@@ -682,7 +684,12 @@ class RefreshOrchestratorService {
         yield {phase:'research-awareness',work:()=>this.applyResearchAwareness(awarenessJobId)};
       }
       this.newsCycleTelemetry.stage="scenarios";
-      (yield {phase:'research',work:()=>this.researchCycle?.(snapshot,{skipAwareness:Boolean(admittedSignal)})});
+      const scenarioJobId=admittedSignal?.input?.scenarioFrame?.jobId;
+      if (scenarioJobId) {
+        yield {phase:'research-scenarios',work:()=>this.applyScenarioFrame(scenarioJobId)};
+      } else {
+        yield {phase:'research',work:()=>this.researchCycle?.(snapshot,{skipAwareness:Boolean(admittedSignal)})};
+      }
       (yield {phase:'flush',kind:'commit',work:()=>this.storageFlush?.()});
       this.newsCycleTelemetry.stage="signals";
       (yield {phase:'signals',work:()=>admittedSignal
@@ -1349,6 +1356,8 @@ class RefreshOrchestratorService {
             verification:'unconfirmed',durable:false});
           if (unconfirmed.researchAwarenessJobId) this.deferredAtShutdown.push({domain:'research',
             phase:'awareness-admit',jobId:unconfirmed.researchAwarenessJobId,verification:'unconfirmed',durable:false});
+          if (unconfirmed.scenarioJobId) this.deferredAtShutdown.push({domain:'research',
+            phase:'scenario-admit',jobId:unconfirmed.scenarioJobId,verification:'unconfirmed',durable:false});
         }
         if (job) {
           this.deferredAtShutdown = this.deferredAtShutdown.filter(row => row.domain !== domain || row.phase !== 'signals');
