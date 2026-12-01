@@ -273,8 +273,8 @@ export class AwarenessService {
     return this.hostSemaphores.get(hostname);
   }
 
-  getSnapshot(filters = {}, { publicView = true } = {}) {
-    return this.store.getSnapshot({ mode: this.mode, filters, publicView });
+  getSnapshot(filters = {}, { publicView = true, nowMs } = {}) {
+    return this.store.getSnapshot({ mode: this.mode, filters, publicView, nowMs });
   }
 
   resourceStatus(){return {resourcePending:Boolean(this.resourceDeferred),pendingSources:this.sourceContinuations.size,code:this.resourceDeferred?'STORAGE_RESOURCE_PRESSURE':null,phase:this.resourceDeferred?this.lastResourcePhase || 'admission':null,reason:this.resourceDeferred?this.lastResourceReason || null:null,state:this.admission?.status().state || 'normal'};}

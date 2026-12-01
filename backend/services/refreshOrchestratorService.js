@@ -447,6 +447,9 @@ class RefreshOrchestratorService {
       if (this.awarenessService?.store?.financialContinuations) {
         yield {phase:'financial-recovery', work:() => this.awarenessService.recoverFinancial()};
       }
+      if (!options.skipSecondary && this.researchAwareness) {
+        yield {phase:'research-recovery',work:()=>this.researchAwareness.recover()};
+      }
       let previousSnapshot = this.stateManager.getSnapshot();
       const countryFilter = options.countries?.length ? options.countries : this.config.watchlistCountries;
       const policy = this.resolveCurrentNewsPolicy();
@@ -644,8 +647,9 @@ class RefreshOrchestratorService {
             storedProjection.meta.revision,market?.revision ?? null,measurement]),
           contextHash:stableHash(context)};
         this.newsCycleTelemetry.stage="signal-admission";
+        const researchAwareness=this.captureResearchAwareness?.(refreshedAt);
         admittedSignal=yield {phase:'signal-admission',kind:'commit',
-          work:()=>this.signalContinuation.admitNews(measurement,sourceFrame,context)};
+          work:()=>this.signalContinuation.admitNews(measurement,sourceFrame,context,researchAwareness)};
       }
 
       const snapshot = this.stateManager.updateIntel({
@@ -672,8 +676,13 @@ class RefreshOrchestratorService {
         this.newsCycleTelemetry.stage="context";
         (yield {phase:'context',work:()=>this.newsArchive?.recordContext(snapshot)});
       }
+      const awarenessJobId=admittedSignal?.input?.researchAwareness?.jobId;
+      if (awarenessJobId) {
+        this.newsCycleTelemetry.stage="research-awareness";
+        yield {phase:'research-awareness',work:()=>this.applyResearchAwareness(awarenessJobId)};
+      }
       this.newsCycleTelemetry.stage="scenarios";
-      (yield {phase:'research',work:()=>this.researchCycle?.(snapshot)});
+      (yield {phase:'research',work:()=>this.researchCycle?.(snapshot,{skipAwareness:Boolean(admittedSignal)})});
       (yield {phase:'flush',kind:'commit',work:()=>this.storageFlush?.()});
       this.newsCycleTelemetry.stage="signals";
       (yield {phase:'signals',work:()=>admittedSignal
@@ -1320,7 +1329,8 @@ class RefreshOrchestratorService {
       try {
         const job = await this.researchAwareness.pending();
         if (job) {
-          this.deferredAtShutdown = this.deferredAtShutdown.filter(row => row.phase !== 'research');
+          this.deferredAtShutdown = this.deferredAtShutdown.filter(row =>
+            !['research-awareness','research-recovery'].includes(row.phase));
           this.deferredAtShutdown.push({domain:'research', phase:job.phase, jobId:job.jobId, cursor:job.cursor, durable:true});
         }
         if (unstaged && job?.jobId !== unstaged.jobId) {
@@ -1334,8 +1344,12 @@ class RefreshOrchestratorService {
       try {
         const job = await this.signalContinuation.pending(domain);
         const unconfirmed = await this.signalContinuation.unconfirmed(domain,job?.jobId);
-        if (unconfirmed) this.deferredAtShutdown.push({domain,phase:'signal-admission',jobId:unconfirmed,
-          verification:'unconfirmed',durable:false});
+        if (unconfirmed) {
+          this.deferredAtShutdown.push({domain,phase:'signal-admission',jobId:unconfirmed.jobId,
+            verification:'unconfirmed',durable:false});
+          if (unconfirmed.researchAwarenessJobId) this.deferredAtShutdown.push({domain:'research',
+            phase:'awareness-admit',jobId:unconfirmed.researchAwarenessJobId,verification:'unconfirmed',durable:false});
+        }
         if (job) {
           this.deferredAtShutdown = this.deferredAtShutdown.filter(row => row.domain !== domain || row.phase !== 'signals');
           this.deferredAtShutdown.push({domain, phase:job.phase, jobId:job.jobId, cursor:job.cursor, durable:true});

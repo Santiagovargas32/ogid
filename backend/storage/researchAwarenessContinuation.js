@@ -15,6 +15,18 @@ function mismatch() {
   throw new AppError('Selección de investigación incompatible.', 409, 'CONTINUATION_EFFECT_MISMATCH');
 }
 
+function selectedPublicEvents(snapshot, observedAt) {
+  if (snapshot.mode !== 'visible') return null;
+  const items = [...snapshot.recent, ...snapshot.upcoming]
+    .map(event => ({...event, url:event.canonicalUrl ?? null, eventTime:event.scheduledAt ?? null}));
+  return items.length ? {observedAt, revision:snapshot.revision, items} : null;
+}
+
+export function prepareResearchAwarenessForFrame(snapshot, observedAt) {
+  const input = selectedPublicEvents(snapshot, observedAt);
+  return input && {...input, jobId:'awareness-frame-' + stableHash(input)};
+}
+
 export function admitResearchAwareness(db, {jobId, observedAt, revision, items}) {
   if (!Number.isFinite(Date.parse(observedAt)) || !Number.isSafeInteger(revision) || revision < 0
       || !Array.isArray(items) || !items.length || items.length > maxItems
@@ -84,7 +96,7 @@ export function commitResearchAwarenessPage(db, {auth, visible}) {
 
 export class ResearchAwarenessCoordinator {
   constructor(manager, visible) {
-    Object.assign(this, {manager, visible, owner:randomUUID(), unstaged:null, acceptedJobId:null});
+    Object.assign(this, {manager, visible, owner:randomUUID(), unstaged:null, acceptedJobId:null, active:null});
   }
 
   pending() {
@@ -121,12 +133,9 @@ export class ResearchAwarenessCoordinator {
       this.acceptedJobId = null;
       return recovered;
     }
-    const snapshot = capture();
-    if (snapshot.mode !== 'visible') return recovered;
-    const items = [...snapshot.recent, ...snapshot.upcoming]
-      .map(event => ({...event, url:event.canonicalUrl ?? null, eventTime:event.scheduledAt ?? null}));
-    if (!items.length) return recovered;
-    this.unstaged = {jobId:randomUUID(), observedAt:new Date().toISOString(), revision:snapshot.revision, items};
+    const selection = selectedPublicEvents(capture(), new Date().toISOString());
+    if (!selection) return recovered;
+    this.unstaged = {jobId:randomUUID(), ...selection};
     try {
       const job = await this.manager.request('continuation.researchAwarenessAdmit', this.unstaged);
       this.unstaged = null;
@@ -141,9 +150,23 @@ export class ResearchAwarenessCoordinator {
     }
   }
 
-  async resume(jobId) {
+  resume(jobId) {
+    if (this.active) {
+      if (this.active.jobId===jobId) return this.active.task;
+      return Promise.reject(new AppError('Investigación reclamada.', 503, 'STORAGE_CONTINUATION_BUSY'));
+    }
+    const task=this.resumePages(jobId).finally(()=>{this.active=null;});
+    this.active={jobId,task};
+    return task;
+  }
+
+  async resumePages(jobId) {
     const claimed = await this.manager.request('continuation.claim', {jobId, owner:this.owner});
-    if (!claimed) throw new AppError('Investigación reclamada.', 503, 'STORAGE_CONTINUATION_BUSY');
+    if (!claimed) {
+      const saved = await this.manager.request('continuation.get', {jobId});
+      if (saved.status === 'complete' && saved.scope === RESEARCH_AWARENESS_SCOPE) return saved;
+      throw new AppError('Investigación reclamada.', 503, 'STORAGE_CONTINUATION_BUSY');
+    }
     let job = claimed;
     while (job.status === 'pending') {
       const auth = {jobId, owner:this.owner, fence:job.fence, cursor:job.cursor};

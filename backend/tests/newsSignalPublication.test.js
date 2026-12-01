@@ -12,7 +12,7 @@ import {pressureError} from '../storage/resourceAdmission.js';
 const temporaryPressure=()=>pressureError({state:'degraded',reason:'fixture-before-secondary'});
 const signalScope={scope:'signals:news'};
 
-async function fixture(t) {
+async function fixture(t,{awarenessMode='off'}={}) {
   const directory=mkdtempSync(join(tmpdir(),'ogid-news-signal-publication-'));
   const file=join(directory,'fixture.sqlite');
   let app, socket;
@@ -20,7 +20,7 @@ async function fixture(t) {
     app=createAppServer({host:'127.0.0.1',port:0,disableBackgroundRefresh:true,
       storage:{enabled:true,businessEnabled:true,databasePath:file},news:{providers:[],rssFeeds:[]},
       market:{enabled:false,historyPersist:false,historyDir:directory,initialTickers:[],tickers:[]},
-      awareness:{mode:'off'},agent:{mode:'off'},ai:{provider:'none',mode:'off'}});
+      awareness:{mode:awarenessMode},agent:{mode:'off'},ai:{provider:'none',mode:'off'}});
     await app.start();
     return app;
   }
@@ -37,7 +37,10 @@ async function fixture(t) {
       const jobs=db.prepare(`SELECT job_id,status,json_extract(job_json,'$.input') AS input FROM acquisition_jobs
         WHERE json_extract(job_json,'$.scope')=? ORDER BY job_id`).all(signalScope.scope);
       return {jobs,measurements:db.prepare("SELECT count(*) FROM pipeline_runs WHERE pipeline_id='signals'").pluck().get(),
-        context:db.prepare("SELECT payload_json FROM news_context ORDER BY bucket").pluck().all().map(payload=>JSON.parse(payload))};
+        context:db.prepare("SELECT payload_json FROM news_context ORDER BY bucket").pluck().all().map(payload=>JSON.parse(payload)),
+        awarenessJobs:db.prepare("SELECT count(*) FROM acquisition_jobs WHERE json_extract(job_json,'$.scope')='research:awareness-events'").pluck().get(),
+        stagedAwareness:db.prepare("SELECT count(*) FROM research_awareness_inputs").pluck().get(),
+        eventIds:db.prepare("SELECT json_extract(payload_json,'$.sourceEventId') FROM events WHERE json_extract(payload_json,'$.sourceEventId') LIKE 'frame-event-%' ORDER BY 1").pluck().all()};
     }finally{db.close();}
   }
   t.after(async()=>{
@@ -56,6 +59,13 @@ async function fixture(t) {
     finally{db.close();}
   };
   return {start,client,status,injectSql,get app(){return app;}};
+}
+
+function exposeEvent(app, revision) {
+  app.app.locals.awarenessService.getSnapshot=()=>({mode:'visible',revision,recent:[{
+    eventId:'frame-event-'+revision,title:'Frame release '+revision,source:{sourceId:'fixture'},
+    canonicalUrl:'https://fixture.invalid/frame-'+revision,scheduledAt:new Date().toISOString()
+  }],upcoming:[]});
 }
 
 test('news remains unpublished when signal admission was rejected before the commit', async t => {
@@ -123,8 +133,9 @@ test('a visible news revision has a confirmed signal obligation even if the stag
   assert.deepEqual(status.context,[expected.newsContext]);
 });
 
-test('source context and signal admission roll back together if the writer cannot stage the measurement',async t=>{
-  const f=await fixture(t), app=f.app;
+test('source context, research selection and signal admission roll back together if the writer cannot stage the measurement',async t=>{
+  const f=await fixture(t,{awarenessMode:'visible'}), app=f.app;
+  exposeEvent(app,1);
   const before=f.status();
   const initial=app.app.locals.socketServer.sync.manifest().resources.news;
   f.injectSql(`CREATE TRIGGER reject_news_signal BEFORE INSERT ON runtime_snapshots
@@ -139,5 +150,58 @@ test('source context and signal admission roll back together if the writer canno
   assert.equal(after.jobs.length,1);
   assert.equal(after.jobs[0].status,'complete');
   assert.equal(after.measurements,1);
+  assert.equal(after.awarenessJobs,1);
+  assert.equal(after.stagedAwareness,0);
+  assert.deepEqual(after.eventIds,['frame-event-1']);
   assert.equal(after.context[0].observedAt,JSON.parse(after.jobs[0].input).cutAt);
+});
+
+test('a published news frame recovers its original research selection after ACK loss and pressure',async t=>{
+  const f=await fixture(t,{awarenessMode:'visible'}), app=f.app;
+  exposeEvent(app,1);
+  const messages=await f.client();
+  const initial=app.app.locals.socketServer.sync.manifest().resources.news;
+  const request=app.storageManager.request.bind(app.storageManager);
+  let stage, attempts=0;
+  app.storageManager.request=async(op,input,...rest)=>{
+    if(op==='continuation.researchAwarenessPage'){
+      attempts++;
+      throw temporaryPressure();
+    }
+    const result=await request(op,input,...rest);
+    if(op==='continuation.signalStage'){
+      stage=result;
+      exposeEvent(app,2);
+      throw Object.assign(Error('SQLite committed, fixture lost frame ACK'),{code:'STORAGE_OUTCOME_UNKNOWN'});
+    }
+    return result;
+  };
+  await assert.rejects(app.orchestrator.runNewsCycle('research-frame-deferred',{storageOnly:true}),
+    {code:'STORAGE_RESOURCE_PRESSURE'});
+  const deadline=performance.now()+1500;
+  while(!messages.some(m=>m.type==='state:revision:v2'&&m.data.resources.news>initial)&&performance.now()<deadline) {
+    await new Promise(resolve=>setTimeout(resolve,10));
+  }
+  assert.ok(messages.some(m=>m.type==='state:revision:v2'&&m.data.resources.news>initial));
+  const pending=await request('continuation.scope',{scope:'research:awareness-events'});
+  assert.equal(pending.jobId,stage.input.researchAwareness.jobId);
+  assert.equal(pending.input.revision,1);
+  assert.equal(pending.input.observedAt,stage.input.sourceFrame.cutAt);
+  assert.equal(f.status().stagedAwareness,1);
+  assert.deepEqual(f.status().eventIds,[]);
+  assert.equal(attempts,1);
+  const coordinator=app.orchestrator.researchAwareness;
+  const retry=coordinator.resume(pending.jobId);
+  assert.equal(coordinator.resume(pending.jobId),retry);
+  await assert.rejects(retry,{code:'STORAGE_RESOURCE_PRESSURE'});
+  assert.equal(attempts,2);
+  await app.stop();
+  const deferred=app.app.locals.shutdownReport.deferredPersistence.cycleContinuations;
+  assert.ok(deferred.some(row=>row.jobId===pending.jobId&&row.durable===true));
+  const restarted=await f.start();
+  assert.deepEqual(f.status().eventIds,['frame-event-1']);
+  assert.equal(f.status().stagedAwareness,0);
+  exposeEvent(restarted,2);
+  await restarted.orchestrator.runNewsCycle('new-research-selection',{storageOnly:true});
+  assert.deepEqual(f.status().eventIds,['frame-event-1','frame-event-2']);
 });

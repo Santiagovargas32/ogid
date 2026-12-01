@@ -1,5 +1,5 @@
 import {SignalContinuation} from './storage/signalContinuation.js';
-import {ResearchAwarenessCoordinator} from './storage/researchAwarenessContinuation.js';
+import {ResearchAwarenessCoordinator,prepareResearchAwarenessForFrame} from './storage/researchAwarenessContinuation.js';
 import {readRuntimeLimit,armRuntimeLimit} from './utils/runtimeLimit.js';
 import {writeFileSync,renameSync,readFileSync} from "node:fs";
 import "./config/loadEnvironment.js";
@@ -819,7 +819,7 @@ export function createAppServer(overrides = {}) {
   orchestrator.storageFlush = () => pipelinePersistence?.flush();
   if(business){const refresh=awarenessService.runCycle?.bind(awarenessService);if(refresh)awarenessService.runCycle=async(...args)=>{try{const result=await refresh(...args);monitor.update('awareness',{status:result.status==='deferred'?'degraded':result.status==='disabled'?'disabled':result.status==='partial'?'degraded':'completed',errorCode:result.code || null,reason:result.status==='deferred'?'waiting for resources':null,...(result.status==='ok'?{lastSuccessAt:new Date().toISOString()}:{})});await pipelinePersistence.flush();return result;}catch(error){monitor.update('awareness',{status:'failed',errorCode:error.code || 'AWARENESS_FAILED',reason:error.message});throw error;}};}
   const researchAwareness = business ? new ResearchAwarenessCoordinator(storageManager, () => awarenessService.mode === "visible") : null;
-  const capturePublicEvents = () => awarenessService.getSnapshot({limit:100},{publicView:true});
+  const capturePublicEvents = nowMs => awarenessService.getSnapshot({limit:100},{publicView:true,nowMs});
   const runResearchAwareness = work => monitor.run("research.awarenessEvents", async () => {
     try {
       return await work();
@@ -834,14 +834,17 @@ export function createAppServer(overrides = {}) {
     });
   if (researchAwareness) {
     orchestrator.researchAwareness = researchAwareness;
+    orchestrator.captureResearchAwareness = cutAt =>
+      prepareResearchAwarenessForFrame(capturePublicEvents(Date.parse(cutAt)),cutAt);
+    orchestrator.applyResearchAwareness = jobId => runResearchAwareness(() => researchAwareness.resume(jobId));
     orchestrator.signalContinuation = new SignalContinuation(storageManager);
   }
-  orchestrator.researchCycle = async () => {
-    if (researchAwareness) {
+  orchestrator.researchCycle = async (_snapshot,{skipAwareness=false}={}) => {
+    if (researchAwareness && !skipAwareness) {
       if (researchAwareness.visible() || researchAwareness.acceptedJobId || researchAwareness.unstaged) {
         await runResearchAwareness(() => researchAwareness.ingest(capturePublicEvents));
       }
-    } else {
+    } else if (!researchAwareness) {
       const publicEvents = capturePublicEvents();
       if (publicEvents.mode === "visible") await researchGuard("awarenessEvents", () =>
         eventLedger.ingest([...publicEvents.recent,...publicEvents.upcoming].map(e=>({...e,url:e.canonicalUrl,eventTime:e.scheduledAt})),{sourceId:"awareness"}));

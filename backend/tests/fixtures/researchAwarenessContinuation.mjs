@@ -25,7 +25,7 @@ app.storageManager.request = async (op,input,...args) => {
       && input.scope === 'research:awareness-events') {
     throw Object.assign(Error('Fixture lost writer during shutdown'),{code:'STORAGE_WORKER_FAILED'});
   }
-  const blockedOperation = attempt === 'admission' ? 'continuation.researchAwarenessAdmit' : 'continuation.researchAwarenessPage';
+  const blockedOperation = attempt === 'admission' ? 'continuation.signalStage' : 'continuation.researchAwarenessPage';
   if (op === blockedOperation && blocked) {
     cuts++;
     throw pressureError({state:'degraded',reason:'fixture-after-admission'});
@@ -52,7 +52,7 @@ try {
     await assert.rejects(cycle(),{code:'STORAGE_RESOURCE_PRESSURE'});
     assert.equal(cuts,1);
     assert.deepEqual(ids(),[]);
-    assert.equal(app.app.locals.researchPipeline.awarenessEvents.pendingReplay,true);
+    if (attempt !== 'admission') assert.equal(app.app.locals.researchPipeline.awarenessEvents.pendingReplay,true);
   } else {
     await cycle();
     assert.deepEqual(ids(),['release-1','release-2']);
