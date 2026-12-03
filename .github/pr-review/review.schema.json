@@ -1,0 +1,37 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["criteria", "findings"],
+  "properties": {
+    "criteria": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "status", "reason", "evidence"],
+        "properties": {
+          "id": { "type": "string" },
+          "status": { "enum": ["aprobado", "fallido", "no_verificado", "no_aplica"] },
+          "reason": { "type": "string" },
+          "evidence": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "path", "side", "line", "evidence", "reason"],
+        "properties": {
+          "severity": { "enum": ["critica", "alta", "media", "baja"] },
+          "path": { "type": "string" },
+          "side": { "enum": ["base", "head"] },
+          "line": { "type": "integer" },
+          "evidence": { "type": "string" },
+          "reason": { "type": "string" }
+        }
+      }
+    }
+  }
+}
