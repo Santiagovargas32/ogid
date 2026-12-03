@@ -45,6 +45,7 @@ const hunkHeader = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: .*)?$/;
 
 function validHunkCounts(patch) {
   let remaining = null;
+  let previousEnd = null;
   let previousWasBody = false;
   const lines = patch.split('\n');
   if (lines.at(-1) === '') lines.pop();
@@ -57,6 +58,11 @@ function validHunkCounts(patch) {
       if (![...starts, ...remaining].every(Number.isSafeInteger)
         || remaining.every(n => n === 0)
         || starts.some((start, i) => remaining[i] > 0 && start === 0)) return false;
+      // An empty unified-diff range names the boundary after its preceding line.
+      const offsets = starts.map((start, i) => remaining[i] === 0 ? start : start - 1);
+      const ends = offsets.map((offset, i) => offset + remaining[i]);
+      if (!ends.every(Number.isSafeInteger) || offsets.some((offset, i) => offset < (previousEnd?.[i] ?? 0))) return false;
+      previousEnd = ends;
       previousWasBody = false;
       continue;
     }
@@ -159,16 +165,15 @@ async function auditCI(get, id, pr, comparison) {
   if (job?.name !== 'test' || job.run_id !== id || job.run_attempt !== run.run_attempt
     || job.head_sha !== run.head_sha || !Number.isSafeInteger(job.id)) return { ...result, reason: 'Check test ausente para el intento exacto' };
   result.jobUrl = `${result.url}/job/${job.id}`;
-  if (job.steps?.some(step => step.name === requiredSteps[0] && step.conclusion === 'success')) {
-    result.testedSha = testedSha;
-  }
+  const steps = Array.isArray(job.steps) ? job.steps : [];
   result.checks = requiredSteps.map(name => {
-    const matches = job.steps?.filter(step => step.name === name) ?? [];
+    const matches = steps.filter(step => step?.name === name);
     const step = matches.length === 1 ? matches[0] : null;
     const conclusion = step?.status === 'completed' ? step.conclusion : null;
     const status = conclusion === 'success' ? 'aprobado' : failed(conclusion) ? 'fallido' : 'no_verificado';
     return { name, status, url: Number.isSafeInteger(step?.number) ? `${result.jobUrl}#step:${step.number}:1` : result.jobUrl };
   });
+  if (result.checks[0].status === 'aprobado') result.testedSha = testedSha;
   if ((run.status === 'completed' && failed(run.conclusion))
     || (job.status === 'completed' && failed(job.conclusion)) || result.checks.some(check => check.status === 'fallido')) {
     return { ...result, status: 'fallido', reason: 'El CI del candidato tiene un fallo' };
@@ -298,7 +303,7 @@ async function main(args) {
   const eligible = snapshot.manifest.current && snapshot.diff && snapshot.manifest.evidence.ci?.status === 'aprobado';
   if (eligible && !key) throw new Error('El revisor requiere una credencial autorizada');
   await mkdir(arg, { recursive: true, mode: 0o700 });
-  const output = join(arg, `${head}.json`);
+  const output = reviewOutputPath(arg, Number(pr), head, snapshot.manifest.pr?.base);
   const result = await writeReport(output, async () => {
     let observation = null;
     let reviewError = null;
@@ -315,10 +320,19 @@ async function main(args) {
   console.log(JSON.stringify({ output, status: result.status }));
 }
 
+export function reviewOutputPath(dir, number, head, base) {
+  if (!Number.isSafeInteger(number) || number < 1 || !sha.test(head)) throw new Error('PR o SHA no válido');
+  return join(dir, `pr-${number}-${head}-base-${sha.test(base) ? base : 'no-verificada'}.json`);
+}
+
 // A retry replaces only an inconclusive report, after preserving its old inode.
 export async function writeReport(output, generate) {
   const lock = `${output}.lock`;
-  const handle = await open(lock, 'wx', 0o600);
+  const handle = await open(lock, 'wx', 0o600).catch(error => {
+    if (error.code !== 'EEXIST') throw error;
+    // Never claim an existing lock by age alone: a live writer may be publishing.
+    throw new Error(`Bloqueo de informe activo o abandonado: ${lock}. No se retiró automáticamente. Si no queda ningún escritor con acceso a este directorio, aparta el .lock y reintenta; conserva el .json.`, { cause: error });
+  });
   let sealed = false;
   try {
     let previous;

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { collect, independentReview, report, validReview, writeReport } from '../../.github/pr-review/pilot.mjs';
+import { collect, independentReview, report, reviewOutputPath, validReview, writeReport } from '../../.github/pr-review/pilot.mjs';
 
 const repo = { full_name: 'Santiagovargas32/ogid' };
 const base = 'a'.repeat(40);
@@ -22,7 +22,8 @@ const names = [
 export function fixture({ state = 'success', stale = false, missing = false, truncated = false,
   changedDuringCollection = false, mergeRun = false, unprovenMerge = false,
   branch = 'pilot/example', wrongWorkflow = false, wrongAttempt = false, stalePrBase = false, wrongComparisonBase = false,
-  shortHunk = false, extraJob = false, prematureFailure = false } = {}) {
+  shortHunk = false, extraJob = false, prematureFailure = false,
+  duplicateCheckout = false, pendingCheckout = false, customPatch = null } = {}) {
   const reportedSha = mergeRun && !unprovenMerge ? merge : head;
   const pr = { number: 42, state: 'open', changed_files: 1, merge_commit_sha: merge,
     head: { repo, ref: branch, sha: stale ? merge : head }, base: { repo, ref: 'main', sha: stalePrBase ? merge : base } };
@@ -32,9 +33,12 @@ export function fixture({ state = 'success', stale = false, missing = false, tru
     conclusion: prematureFailure ? 'failure' : state };
   const steps = names.map((name, index) => ({ name, number: index + 2, status: 'completed',
     conclusion: name === 'Run npm test' ? state : 'success' }));
+  if (duplicateCheckout) steps.push({ ...steps[0], number: 31 });
+  if (pendingCheckout) steps[0].status = 'in_progress';
   const files = [{ filename: 'example.js', status: 'modified', additions: 1, deletions: 1,
     patch: truncated ? '@@ -4 +4 @@\n-const ready = false;'
       : `${shortHunk ? '@@ -4,2 +4,2 @@' : '@@ -4 +4 @@'}\n-const ready = false;\n+const ready = true;` }];
+  if (customPatch) Object.assign(files[0], customPatch);
   let prReads = 0;
   const responses = {
     '/pulls/42': () => { prReads++; return pr; },
@@ -200,4 +204,63 @@ test('El reintento conserva el informe inconcluso y no reemplaza un informe conc
   assert.equal(backups.length, 1);
   assert.deepEqual(JSON.parse(await readFile(join(dir, backups[0]), 'utf8')), previous);
   await assert.rejects(() => writeReport(output, async () => previous), /informe concluyente/);
+});
+
+test('Solo un checkout único, completado y exitoso acredita el SHA probado', async () => {
+  for (const options of [{ duplicateCheckout: true }, { pendingCheckout: true }]) {
+    const snapshot = await collect(fixture(options), 42, head, 123, false);
+    assert.equal(snapshot.manifest.evidence.ci.status, 'no_verificado');
+    assert.equal(snapshot.manifest.evidence.ci.testedSha, null);
+    assert.equal(snapshot.manifest.evidence.ci.checks[0].status, 'no_verificado');
+  }
+});
+
+test('Valida orden y no solapamiento de hunks en ambos lados con anclajes vacíos', async () => {
+  const change = '-const before = 1;\n+const after = 2;';
+  for (const [secondBase, secondHead] of [[4, 5], [5, 4], [3, 5], [5, 3]]) {
+    const patch = `@@ -4 +4 @@\n${change}\n@@ -${secondBase} +${secondHead} @@\n${change}`;
+    const snapshot = await collect(fixture({ customPatch: { patch, additions: 2, deletions: 2 } }), 42, head, 123, false);
+    assert.equal(snapshot.diff, null, patch);
+  }
+  for (const [patch, additions, deletions] of [
+    [`@@ -4 +4 @@\n${change}\n@@ -5 +5 @@\n${change}`, 2, 2],
+    ['@@ -0,0 +1 @@\n+new\n@@ -1 +1,0 @@\n-old', 1, 1],
+    ['@@ -0,0 +1 @@\n+first\n@@ -0,0 +2 @@\n+second', 2, 0],
+    ['@@ -1 +0,0 @@\n-first\n@@ -2 +0,0 @@\n-second', 0, 2],
+  ]) {
+    const snapshot = await collect(fixture({ customPatch: { patch, additions, deletions } }), 42, head, 123, false);
+    assert.ok(snapshot.diff, patch);
+  }
+});
+
+test('Un informe se identifica por PR, head y base vigente; no se pisan informes concluyentes', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'ogid-pilot-scopes-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const snapshot = await collect(fixture({ stalePrBase: true }), 42, head, 123, false);
+  assert.equal(snapshot.manifest.pr.base, base);
+  assert.equal(snapshot.manifest.pr.reportedBase, merge);
+  const old = reviewOutputPath(dir, 42, head, snapshot.manifest.pr.base);
+  const newBase = reviewOutputPath(dir, 42, head, merge);
+  const otherPr = reviewOutputPath(dir, 43, head, base);
+  assert.equal(new Set([old, newBase, otherPr, reviewOutputPath(dir, 42, head, null)]).size, 4);
+  const evidence = { status: 'aprobado' };
+  await writeReport(old, async () => evidence);
+  await writeReport(newBase, async () => ({ status: 'bloqueado' }));
+  await writeReport(otherPr, async () => evidence);
+  assert.deepEqual(JSON.parse(await readFile(old, 'utf8')), evidence);
+});
+
+test('Un lock existente se conserva y no se trabaja hasta una recuperación explícita', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'ogid-pilot-lock-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const output = join(dir, 'candidate.json');
+  const lock = `${output}.lock`;
+  await writeFile(lock, 'parcial del escritor', { flag: 'wx' });
+  let started = false;
+  await assert.rejects(() => writeReport(output, async () => { started = true; }), /activo o abandonado/);
+  assert.equal(started, false);
+  assert.equal(await readFile(lock, 'utf8'), 'parcial del escritor');
+  await rename(lock, `${lock}.archived`); // Simulates manual recovery after all writers have stopped.
+  await writeReport(output, async () => ({ status: 'aprobado' }));
+  assert.equal(await readFile(`${lock}.archived`, 'utf8'), 'parcial del escritor');
 });
