@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
-import { readFile, mkdir, open, rename, rm } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { readFile, mkdir, open, rename, rm, link } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -41,12 +41,44 @@ const digest = value => createHash('sha256').update(JSON.stringify(value)).diges
 const isInternal = name => typeof name === 'string' && name.toLowerCase() === repo.toLowerCase();
 const failed = conclusion => ['failure', 'timed_out', 'action_required', 'startup_failure'].includes(conclusion);
 
+const hunkHeader = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: .*)?$/;
+
+function validHunkCounts(patch) {
+  let remaining = null;
+  let previousWasBody = false;
+  const lines = patch.split('\n');
+  if (lines.at(-1) === '') lines.pop();
+  for (const row of lines) {
+    const header = hunkHeader.exec(row);
+    if (header) {
+      if (remaining?.some(n => n !== 0)) return false;
+      const starts = [Number(header[1]), Number(header[3])];
+      remaining = [Number(header[2] ?? 1), Number(header[4] ?? 1)];
+      if (![...starts, ...remaining].every(Number.isSafeInteger)
+        || remaining.every(n => n === 0)
+        || starts.some((start, i) => remaining[i] > 0 && start === 0)) return false;
+      previousWasBody = false;
+      continue;
+    }
+    if (!remaining) return false;
+    if (row === '\\ No newline at end of file' && previousWasBody) {
+      previousWasBody = false;
+      continue;
+    }
+    if (row[0] === ' ' || row[0] === '-') remaining[0]--;
+    if (row[0] === ' ' || row[0] === '+') remaining[1]--;
+    if (![' ', '-', '+'].includes(row[0]) || remaining.some(n => n < 0)) return false;
+    previousWasBody = true;
+  }
+  return remaining !== null && remaining.every(n => n === 0);
+}
+
 function safeDiff(files, count) {
   if (!Array.isArray(files) || files.length !== count || !count || count > 16) return null;
   const diff = [];
   for (const { filename: path, patch, status, additions, deletions } of files) {
     if (!/^[\w./-]+$/.test(path) || /(^|\/)(\.env[^/]*|[^/]*\.(pem|key|sqlite[\w-]*|db[\w-]*))$/i.test(path)) return null;
-    if (!['added', 'removed', 'modified'].includes(status) || typeof patch !== 'string') return null;
+    if (!['added', 'removed', 'modified'].includes(status) || typeof patch !== 'string' || !validHunkCounts(patch)) return null;
     const lines = patch.split('\n').filter(line => !line.startsWith('\\'));
     if (lines.filter(line => line.startsWith('+')).length !== additions
       || lines.filter(line => line.startsWith('-')).length !== deletions) return null;
@@ -123,7 +155,7 @@ async function auditCI(get, id, pr, comparison) {
   if (result.workflowBlob !== ciBlob) return { ...result, reason: 'Workflow distinto del CI fijado para el piloto' };
 
   const jobs = await get(`/actions/runs/${id}/attempts/${run.run_attempt}/jobs?per_page=100`);
-  const job = jobs?.total_count === 1 ? jobs.jobs?.[0] : null;
+  const job = jobs?.total_count === 1 && Array.isArray(jobs.jobs) && jobs.jobs.length === 1 ? jobs.jobs[0] : null;
   if (job?.name !== 'test' || job.run_id !== id || job.run_attempt !== run.run_attempt
     || job.head_sha !== run.head_sha || !Number.isSafeInteger(job.id)) return { ...result, reason: 'Check test ausente para el intento exacto' };
   result.jobUrl = `${result.url}/job/${job.id}`;
@@ -137,7 +169,8 @@ async function auditCI(get, id, pr, comparison) {
     const status = conclusion === 'success' ? 'aprobado' : failed(conclusion) ? 'fallido' : 'no_verificado';
     return { name, status, url: Number.isSafeInteger(step?.number) ? `${result.jobUrl}#step:${step.number}:1` : result.jobUrl };
   });
-  if (failed(run.conclusion) || failed(job.conclusion) || result.checks.some(check => check.status === 'fallido')) {
+  if ((run.status === 'completed' && failed(run.conclusion))
+    || (job.status === 'completed' && failed(job.conclusion)) || result.checks.some(check => check.status === 'fallido')) {
     return { ...result, status: 'fallido', reason: 'El CI del candidato tiene un fallo' };
   }
   if (run.status !== 'completed' || job.status !== 'completed' || run.conclusion !== 'success'
@@ -151,17 +184,18 @@ export async function collect(get, number, expectedHead, runId, requireOperation
   const raw = await get(`/pulls/${number}`);
   const pr = await prRef(get, raw, number);
   const current = pr?.head === expectedHead && pr.reportedHead === expectedHead;
-  const comparison = current ? await get(`/compare/${pr.base}...${pr.head}`) : null;
+  const received = current ? await get(`/compare/${pr.base}...${pr.head}`) : null;
+  const comparison = received?.base_commit?.sha === pr?.base ? received : null;
   const mergeBase = sha.test(comparison?.merge_base_commit?.sha) ? comparison.merge_base_commit.sha : null;
   const diff = mergeBase ? safeDiff(comparison.files, raw.changed_files) : null;
-  const ci = current ? await auditCI(get, runId, { ...raw, base: { ...raw.base, sha: pr.base } }, comparison) : null;
+  const ci = current && comparison ? await auditCI(get, runId, { ...raw, base: { ...raw.base, sha: pr.base } }, comparison) : null;
   const latest = current ? await get(`/pulls/${number}`) : null;
   const stillCurrent = current && digest(pr) === digest(await prRef(get, latest, number))
     && (ci?.checkout !== 'merge' || latest?.merge_commit_sha === raw.merge_commit_sha);
   const evidence = { diff: diff ? { sha256: digest(diff), files: diff.map(file => file.path),
     url: `${web}/compare/${mergeBase}...${expectedHead}` } : null, ci };
   const criteria = [
-    { id: 'ci', required: true, status: ci?.status ?? 'no_verificado', reason: ci?.reason ?? 'PR o SHA no vigente' },
+    { id: 'ci', required: true, status: ci?.status ?? 'no_verificado', reason: ci?.reason ?? 'PR, SHA o base de comparación sin verificar' },
     { id: 'diff', required: true, status: 'no_verificado', reason: diff ? 'Pendiente de revisión independiente' : 'Diff incompleto, ausente o fuera de los límites del piloto' },
     ...Object.entries(gates).map(([id, name]) => ({ id, required: requireOperational, status: 'no_verificado',
       reason: `${name}. El piloto carece de evidencia operativa admisible` })),
@@ -265,16 +299,7 @@ async function main(args) {
   if (eligible && !key) throw new Error('El revisor requiere una credencial autorizada');
   await mkdir(arg, { recursive: true, mode: 0o700 });
   const output = join(arg, `${head}.json`);
-  const lock = `${output}.lock`;
-  const handle = await open(lock, 'wx', 0o600);
-  let sealed = false;
-  try {
-    try {
-      await readFile(output);
-      throw new Error('Ya existe un informe para este SHA');
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
+  const result = await writeReport(output, async () => {
     let observation = null;
     let reviewError = null;
     if (eligible) {
@@ -285,13 +310,32 @@ async function main(args) {
       }
     }
     const final = await gather().catch(() => null);
-    const result = report(snapshot, observation, final, reviewError);
+    return report(snapshot, observation, final, reviewError);
+  });
+  console.log(JSON.stringify({ output, status: result.status }));
+}
+
+// A retry replaces only an inconclusive report, after preserving its old inode.
+export async function writeReport(output, generate) {
+  const lock = `${output}.lock`;
+  const handle = await open(lock, 'wx', 0o600);
+  let sealed = false;
+  try {
+    let previous;
+    try {
+      previous = JSON.parse(await readFile(output, 'utf8'));
+      if (previous?.status !== 'no_verificado') throw new Error('Ya existe un informe concluyente para este SHA');
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    const result = await generate();
     await handle.writeFile(JSON.stringify(result, null, 2) + '\n');
     await handle.sync();
     await handle.close();
+    if (previous) await link(output, `${output}.previous-${randomUUID()}`);
     await rename(lock, output);
     sealed = true;
-    console.log(JSON.stringify({ output, status: result.status }));
+    return result;
   } finally {
     await handle.close();
     if (!sealed) await rm(lock, { force: true });

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { collect, independentReview, report, validReview } from '../../.github/pr-review/pilot.mjs';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { collect, independentReview, report, validReview, writeReport } from '../../.github/pr-review/pilot.mjs';
 
 const repo = { full_name: 'Santiagovargas32/ogid' };
 const base = 'a'.repeat(40);
@@ -18,29 +21,33 @@ const names = [
 
 export function fixture({ state = 'success', stale = false, missing = false, truncated = false,
   changedDuringCollection = false, mergeRun = false, unprovenMerge = false,
-  branch = 'pilot/example', wrongWorkflow = false, wrongAttempt = false, stalePrBase = false } = {}) {
+  branch = 'pilot/example', wrongWorkflow = false, wrongAttempt = false, stalePrBase = false, wrongComparisonBase = false,
+  shortHunk = false, extraJob = false, prematureFailure = false } = {}) {
   const reportedSha = mergeRun && !unprovenMerge ? merge : head;
   const pr = { number: 42, state: 'open', changed_files: 1, merge_commit_sha: merge,
     head: { repo, ref: branch, sha: stale ? merge : head }, base: { repo, ref: 'main', sha: stalePrBase ? merge : base } };
   const run = { id: 123, event: mergeRun ? 'pull_request' : 'push', head_branch: branch, path, head_sha: reportedSha,
     repository: repo, head_repository: repo, run_attempt: 1, pull_requests: [{ number: 42 }],
-    status: state === 'pending' ? 'in_progress' : 'completed', conclusion: state };
+    status: state === 'pending' || prematureFailure ? 'in_progress' : 'completed',
+    conclusion: prematureFailure ? 'failure' : state };
   const steps = names.map((name, index) => ({ name, number: index + 2, status: 'completed',
     conclusion: name === 'Run npm test' ? state : 'success' }));
   const files = [{ filename: 'example.js', status: 'modified', additions: 1, deletions: 1,
-    patch: truncated ? '@@ -4 +4 @@\n-const ready = false;' : '@@ -4 +4 @@\n-const ready = false;\n+const ready = true;' }];
+    patch: truncated ? '@@ -4 +4 @@\n-const ready = false;'
+      : `${shortHunk ? '@@ -4,2 +4,2 @@' : '@@ -4 +4 @@'}\n-const ready = false;\n+const ready = true;` }];
   let prReads = 0;
   const responses = {
     '/pulls/42': () => { prReads++; return pr; },
     [`/git/ref/heads/${branch}`]: { object: { sha: stale ? merge : head } },
     '/git/ref/heads/main': () => ({ object: { sha: changedDuringCollection && prReads === 2 ? merge : base } }),
-    [`/compare/${base}...${head}`]: { files, merge_base_commit: { sha: base } },
+    [`/compare/${base}...${head}`]: { files, base_commit: { sha: wrongComparisonBase ? merge : base }, merge_base_commit: { sha: base } },
     '/actions/runs/123': run,
     [`/git/commits/${merge}`]: { sha: merge, parents: [{ sha: base }, { sha: head }] },
     [`/contents/${path}?ref=${reportedSha}`]: { sha: wrongWorkflow ? base : '21df441e8382737352abfa28f5dc12b75a51e13c' },
     '/actions/runs/123/attempts/1/jobs?per_page=100': missing ? null : {
       total_count: 1, jobs: [{ name: 'test', id: 222, run_id: 123, head_sha: reportedSha,
-        run_attempt: wrongAttempt ? 2 : 1, status: run.status, conclusion: run.conclusion, steps }],
+        run_attempt: wrongAttempt ? 2 : 1, status: run.status, conclusion: run.conclusion, steps },
+      ...(extraJob ? [{ name: 'unexpected', id: 223 }] : [])],
     },
   };
   return async request => {
@@ -153,4 +160,44 @@ test('El adaptador aislado separa instrucciones de datos y exige salida completa
   assert.equal(incomplete.review, null);
   assert.equal(report(snapshot, incomplete, snapshot).status, 'no_verificado');
   assert.equal(request.mock.callCount(), 2);
+});
+
+test('Rechaza comparación de otra base, contexto truncado y contadores de jobs contradictorios', async () => {
+  const wrongBase = await collect(fixture({ wrongComparisonBase: true }), 42, head, 123, false);
+  assert.equal(wrongBase.diff, null);
+  assert.equal(wrongBase.manifest.evidence.ci, null);
+  assert.equal(report(wrongBase, null, wrongBase).status, 'no_verificado');
+  const shortHunk = await collect(fixture({ shortHunk: true }), 42, head, 123, false);
+  assert.equal(shortHunk.diff, null);
+  assert.equal(shortHunk.manifest.evidence.ci.status, 'aprobado');
+  assert.equal(validReview(reviewFixture(shortHunk).review, shortHunk), false);
+  const extraJob = await collect(fixture({ extraJob: true }), 42, head, 123, false);
+  assert.equal(extraJob.manifest.evidence.ci.status, 'no_verificado');
+  assert.equal(report(extraJob, null, extraJob).status, 'no_verificado');
+});
+
+test('Conclusión de fallo de run/job no terminal no bloquea sin un paso fallido completado', async () => {
+  const pending = await collect(fixture({ prematureFailure: true }), 42, head, 123, false);
+  assert.equal(pending.manifest.evidence.ci.status, 'no_verificado');
+  assert.equal(report(pending, null, pending).status, 'no_verificado');
+  const withFailedStep = await collect(fixture({ prematureFailure: true, state: 'failure' }), 42, head, 123, false);
+  assert.equal(withFailedStep.manifest.evidence.ci.status, 'fallido');
+});
+
+test('El reintento conserva el informe inconcluso y no reemplaza un informe concluyente', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'ogid-pilot-report-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const output = join(dir, 'candidate.json');
+  const previous = { stale: true, status: 'no_verificado' };
+  const final = { stale: false, status: 'aprobado' };
+  await writeReport(output, async () => previous);
+  await assert.rejects(() => writeReport(output, async () => { throw new Error('inconcluso'); }), /inconcluso/);
+  assert.deepEqual(await readdir(dir), ['candidate.json']);
+  assert.deepEqual(JSON.parse(await readFile(output, 'utf8')), previous);
+  await writeReport(output, async () => final);
+  assert.deepEqual(JSON.parse(await readFile(output, 'utf8')), final);
+  const backups = (await readdir(dir)).filter(n => n.startsWith('candidate.json.previous-'));
+  assert.equal(backups.length, 1);
+  assert.deepEqual(JSON.parse(await readFile(join(dir, backups[0]), 'utf8')), previous);
+  await assert.rejects(() => writeReport(output, async () => previous), /informe concluyente/);
 });
