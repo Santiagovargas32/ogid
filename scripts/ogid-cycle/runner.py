@@ -7,12 +7,14 @@ import pathlib
 import re
 import selectors
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
 import time
 
 Path = pathlib.Path
+MAX_REVIEW_BYTES = 64 * 1024
 SCHEMA = {
     "type": "object", "additionalProperties": False,
     "required": ["sha", "verdict", "reason", "findings"],
@@ -83,6 +85,30 @@ def codex(a, cwd, prompt, reviewer=False, artifact=None):
                  "--output-schema", str(artifact.parent / "review.schema.json"),
                  "--output-last-message", str(artifact)]
     return cmd(args + ["-"], cwd, a.agent_timeout, prompt)
+
+def load_review(path):
+    # The review file is not part of the child process's capped stdout.
+    # Refuse non-regular files (including symlinks) without waiting on a pipe.
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        fd = os.open(path, flags)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "rb") as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise RuntimeError("Independent review artifact must be a regular file")
+        if info.st_size > MAX_REVIEW_BYTES:
+            raise RuntimeError("Independent review artifact exceeds the 64 KiB limit")
+        payload = source.read(MAX_REVIEW_BYTES + 1)
+        if len(payload) > MAX_REVIEW_BYTES:
+            raise RuntimeError("Independent review artifact exceeds the 64 KiB limit")
+    return json.loads(payload.decode("utf-8"))
+
+def has_worktree_artifacts(work):
+    # Ignored outputs (e.g. caches) must not survive into a new attempt.
+    return bool(git(work, "status", "--porcelain", "--untracked-files=all",
+                    "--ignored=traditional", "--ignore-submodules=none", "-z"))
 
 def valid_review(value, sha, changed):
     if not isinstance(value, dict) or set(value) != {"sha","verdict","reason","findings"}:
@@ -172,12 +198,13 @@ def cycle(a):
             changed_all = set(git(work, "diff", "--name-only", a.base, sha).splitlines())
             if not diff or len(diff.encode()) > 75000 or "Binary files " in diff:
                 raise RuntimeError("Empty, large, or binary proposal is not reviewed")
-            before = git(work, "status", "--porcelain", "--untracked-files=all")
+            if has_worktree_artifacts(work):
+                raise RuntimeError("Worktree not clean before check (including ignored artifacts)")
             tested = cmd(check, work, a.check_timeout)
             (root / f"check-{n}.log").write_text(tested.stdout[-24000:], encoding="utf-8")
             observation["check_rc"] = tested.returncode
-            if before or git(work, "status", "--porcelain", "--untracked-files=all") or git(work, "rev-parse", "HEAD").strip() != sha:
-                raise RuntimeError("Check left a modified worktree or changed HEAD")
+            if has_worktree_artifacts(work) or git(work, "rev-parse", "HEAD").strip() != sha:
+                raise RuntimeError("Check left a modified worktree or changed HEAD (including ignored artifacts)")
             if tested.returncode:
                 meta["status"] = "blocked"
                 feedback = {"check_exit": tested.returncode, "tail": tested.stdout[-2500:]}
@@ -192,7 +219,7 @@ def cycle(a):
                 + json.dumps({"sha":sha, "task":task, "diff":diff, "local_check_output":tested.stdout[-3500:]},ensure_ascii=False),
                 True, artifact)
             (root / f"review-{n}.log").write_text(rp.stdout[-12000:], encoding="utf-8")
-            verdict = json.loads(artifact.read_text()) if not rp.returncode and artifact.exists() else None
+            verdict = load_review(artifact) if not rp.returncode else None
             if not valid_review(verdict, sha, changed_all):
                 meta["status"] = "not_verified"
                 meta["reason"] = "Independent review missing, malformed, or for another SHA"

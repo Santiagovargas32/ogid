@@ -23,7 +23,7 @@ if "--output-last-message" in argv:
         sys.exit(0)
     verdict='change_requested' if mode=='alwaysfind' or mode=='findonce' and '+run-1' in data['diff'] and '+run-2' not in data['diff'] else 'approved'
     pathlib.Path(argv[argv.index("--output-last-message")+1]).write_text(json.dumps({
-        "sha":candidate,"verdict":verdict,"reason":"stub",
+        "sha":candidate,"verdict":verdict,"reason":"x" * 65536 if mode=="oversized" else "stub",
         "findings":[{"path":"sample.txt","line":2,"reason":"fix"}] if verdict=="change_requested" else []}))
 else:
     assert "workspace-write" in argv and "--ignore-user-config" in argv
@@ -31,6 +31,7 @@ else:
     n=len(p.read_text().splitlines())
     p.write_text(p.read_text()+f"run-{n}\\n")
     if mode=="forbidden": pathlib.Path('.env.test').write_text('fixture')
+    if mode=="ignored_before": pathlib.Path('cache.local').write_text('stale fixture')
 '''
 
 class RunTests(unittest.TestCase):
@@ -40,7 +41,8 @@ class RunTests(unittest.TestCase):
         self.repo=self.root/"source";self.repo.mkdir()
         self.git("init","-q")
         (self.repo/"sample.txt").write_text("base\n")
-        self.git("add","sample.txt")
+        (self.repo/".gitignore").write_text("cache.local\n")
+        self.git("add","sample.txt",".gitignore")
         self.git("-c","user.name=Fixture","-c","user.email=fixture@example.invalid","-c","commit.gpgsign=false","commit","-qm","fixture")
         self.base=self.git("rev-parse","HEAD").strip()
         self.task=self.root/"task.json"
@@ -87,6 +89,25 @@ class RunTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 rc,r=self.run_cli(mode)
                 self.assertEqual((rc,r["status"],len(r["attempts"])),(2,"not_verified",1))
+    def test_oversized_review_artifact_cannot_approve(self):
+        rc,r=self.run_cli("oversized")
+        self.assertEqual((rc,r["status"],len(r["attempts"])),(2,"not_verified",1))
+        self.assertIn("64 KiB limit",r["reason"])
+        self.assertNotIn("review",r["attempts"][0])
+    def test_ignored_artifact_before_check_prevents_execution(self):
+        rc,r=self.run_cli("ignored_before")
+        self.assertEqual((rc,r["status"],len(r["attempts"])),(2,"not_verified",1))
+        self.assertIn("before check",r["reason"])
+        self.assertNotIn("check_rc",r["attempts"][0])
+    def test_ignored_artifact_after_check_prevents_review_and_correction(self):
+        for exit_code in (0,4):
+            with self.subTest(exit_code=exit_code):
+                check=[sys.executable,"-c",f"open('cache.local','w').close(); raise SystemExit({exit_code})"]
+                rc,r=self.run_cli("ok",check)
+                self.assertEqual((rc,r["status"],len(r["attempts"])),(2,"not_verified",1))
+                self.assertEqual(r["attempts"][0]["check_rc"],exit_code)
+                self.assertIn("including ignored artifacts",r["reason"])
+                self.assertNotIn("review",r["attempts"][0])
     def test_unattended_fails_before_creating_checkout(self):
         self.run_cli("ok",manual=False)
     def test_output_budget_fails_closed(self):

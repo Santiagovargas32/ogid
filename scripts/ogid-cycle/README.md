@@ -23,11 +23,15 @@ production access, avoid live services, and run in an externally enforced bounda
 without production mounts, network, active environment files or credentials;
 give tests only an isolated HOME, a worktree and pre-provisioned test dependencies.
 The first slice has not implemented or attested that boundary and must not be used
-as an unattended cron, CI workflow or Jira-triggered job. This tool deliberately does not install dependencies or
-copy an active .env. An implementation process drafts changes; the controller
-commits locally and checks that tests did not change tracked/untracked files or
-HEAD. The reviewer receives the bounded patch/task/check tail as untrusted data,
-has no tools or repository access, and returns strict JSON. Its findings require
+as an unattended cron, CI workflow or Jira-triggered job. This tool deliberately
+does not install dependencies or copy an active .env. The controller commits
+locally, requires a clean worktree before and after each check (including ignored
+files), and verifies HEAD after the check. Direct caches to an isolated temp
+directory or remove them before the check exits. If a check leaves artifacts,
+the runner stops as not verified rather than passing them to a correction round.
+The reviewer receives the bounded patch/task/check tail as untrusted data, has
+no tools or repository access, and returns strict JSON in a regular file, limited
+to 64 KiB before decoding. Its findings require
 a path in the diff and a positive line number; neither the model's output nor
 test success alone acknowledges an acceptance criterion not proven by the
 provided inputs. The result remains local, not proof of GitHub CI, browser,
