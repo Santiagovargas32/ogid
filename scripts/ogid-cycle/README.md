@@ -89,3 +89,51 @@ closes KAN-13, validates a deployment or permits automated merges.
 
 Local synthetic fixtures: from `scripts/ogid-cycle`, run
 `python3 -m unittest -v test_manual_check.py`.
+
+## Supervised one-file proposal (separate manual entry)
+
+This entry does not run an implementer, feed a command to Codex, or change the
+older manual cycle. A separately isolated read-only proposer may supply only
+the [bounded one-file JSON](proposal-gate/README.md). A trusted operator
+selects one Jira task, the source SHA, exact file and old hash independently.
+No proposal, Jira text, or reviewer decision chooses a command. There is one
+explicit proposal per invocation and no automatic correction or publish loop.
+
+From an operator-controlled copy of the runner, not the candidate, run:
+
+```bash
+python3 -B scripts/ogid-cycle/runner.py supervised-proposal --operator prepare \
+  --repo "$trusted_local_repo" --base "$base_sha" --task "$task_json" \
+  --runs "$private_scratch" --proposal "$bounded_proposal" \
+  --allow-path "$one_tracked_text_file" --old-sha256 "$pinned_old_digest" > prepare.json
+jq '.receipt' prepare.json > prepared.json
+```
+
+The proposed revision is one new local commit in a clean detached disposable
+checkout. Use the printed checkout path and make the private runtime stage
+from that candidate's exact Git objects, following the fixed smoke procedure
+above. Do not mount or read any production directories or credentials.
+
+```bash
+python3 -B scripts/ogid-cycle/runner.py supervised-proposal --operator check \
+  --repo "$disposable_checkout" --task "$task_json" --prepared prepared.json \
+  --stage "$private_candidate_stage" > check.json
+python3 -B scripts/ogid-cycle/runner.py supervised-proposal --operator assess \
+  --repo "$disposable_checkout" --prepared prepared.json --check check.json \
+  --review "$independent_local_review_json"
+```
+
+The check invokes only the trusted fixed smoke. Assessment requires its exact
+producer receipt, a genuine integer zero for `check_returncode` when marked
+passed, and the source blob count and lockfile SHA-256 derived from the exact
+candidate Git objects. Keep private receipts and raw logs apart. Review the exact base/candidate diff independently and supply a
+review JSON with exactly `jira`, `base`, `candidate`, `path`, `reason` and
+`verdict` (`approved`, `changes_requested`, or `not_verified`). A local approval
+applies to the diff, not to CI, merge or deployment. Optionally add an
+operator-supplied `--ci` observation with exactly `jira`, `base`, `candidate` and
+`conclusion`. This runner does not authenticate remote CI or a reviewer. Even
+matching positive receipts produce only `ready_for_operator_review`, never an
+approval. Missing or stale evidence is `not_verified`; matching failed CI or
+changes requested is blocked. Run a fresh handoff if any pinned SHA changes.
+
+Synthetic tests: `cd scripts/ogid-cycle && python3 -B -m unittest -v test_supervised_proposal.py`.
