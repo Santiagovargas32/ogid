@@ -1,47 +1,38 @@
 # OGID cycle runner (first slice)
 
-One manually supplied KAN ticket, one pinned Git base, one isolated development
-worktree. No open-ended queue, Jira writes, pushes, workflow modifications, API
-key use, merges, deployment, or live services. A passing local check and a
-separate read-only, tool-less structured Codex review must both refer to the
-same SHA; there can be up to two corrections. Base checkout is cloned without
-a shared object store and the clone's origin is removed.
+One explicit Jira task, pinned base and isolated worktree. No open queue, Jira
+writes, push, workflow edits, API keys, merges, deployment or live services.
+The clone shares no object store and has no origin. Local check and separate
+tool-less, read-only Codex review must match the same SHA; max two corrections.
 
-Run the fixture suite: `python3 -m unittest -v test_runner.py`.
+Run fixtures: `python3 -m unittest -v test_runner.py`.
 
-Inputs: explicit `--manual-checks` is required; without it the runner stops before
-it creates a checkout or launches Codex. There is deliberately no unattended
-mode. Subprocesses have wall-clock limits and a 4 MiB combined output ceiling.
-`--repo` a local clone holding the base; `--base` full SHA; `--task`
-UTF-8 JSON with exactly `key`, `title`, and list of `acceptance` strings;
-`--check-json` operator-selected command as a JSON argv array, never taken from
-Jira instructions; `--runs` private artifacts directory; `--corrections` 0–2.
+Inputs: `--manual-checks` is required or no checkout/Codex starts. Subprocesses
+have timeouts and a combined 4 MiB output cap. `--repo` is a local clone,
+`--base` a full SHA, `--task` UTF-8 JSON with exactly `key`, `title`,
+and `acceptance` (list of strings), `--check-json` an operator-picked JSON
+argv array, never from Jira, `--runs` a private directory, and
+`--corrections` 0–2.
 
-Run only for ordinary repo tasks. The check is an operator-supplied process, not
-an OS sandbox on its own: choose an isolated test configuration with no
-production access, avoid live services, and run in an externally enforced boundary
-without production mounts, network, active environment files or credentials;
-give tests only an isolated HOME, a worktree and pre-provisioned test dependencies.
-The first slice has not implemented or attested that boundary and must not be used
-as an unattended cron, CI workflow or Jira-triggered job. This tool deliberately
-does not install dependencies or copy an active .env. The controller commits
-locally, requires a clean worktree before and after each check (including ignored
-files), and verifies HEAD after the check. Direct caches to an isolated temp
-directory or remove them before the check exits. If a check leaves artifacts,
-the runner stops as not verified rather than passing them to a correction round.
-The reviewer receives the bounded patch/task/check tail as untrusted data, has
-no tools or repository access, and returns strict JSON in a regular file, limited
-to 64 KiB before decoding. Its findings require
-a path in the diff and a positive line number; neither the model's output nor
-test success alone acknowledges an acceptance criterion not proven by the
-provided inputs. The result remains local, not proof of GitHub CI, browser,
-15+60, 32+4 or restoration.
+Ordinary repo tasks only. Operator checks are not sandboxed by this runner.
+Use an external OS boundary with no network, production mounts, active env
+files, credentials or live services. Give tests only an isolated HOME, a
+worktree and pre-provisioned dependencies. This runner does not attest that
+boundary, install dependencies or copy an active .env. No unattended cron,
+CI workflow or Jira trigger. It commits locally, checks HEAD after testing,
+and requires a clean worktree before and after each check, even ignored files.
+Isolate caches or remove them before exit; leftover artifacts stop the run.
 
-Every run leaves a private result.json, per-attempt logs/reviews and a worktree
-for reproduction. Exit 0 means local review passed; 2 means blocked or not
-verified. Failed checks suppress review and trigger correction only within the
-budget; malformed, mismatched and uncertain review stops the run. Review logs
-and test output can be sensitive; do not attach them wholesale to Jira.
+Review gets only bounded patch/task/check tail as untrusted data, with no
+repository access. It returns strict JSON in a regular file capped at 64 KiB
+before decoding. Findings need a diff path and positive line. Neither model
+output nor passing tests prove criteria absent from the inputs. Local results
+do not establish CI, browser, 15+60, 32+4 or restoration.
+
+Each run saves private result.json, per-attempt logs/reviews and the worktree.
+Exit 0: local review passed. Exit 2: blocked/not verified. Failed checks skip
+review and allow correction only within budget. Malformed, mismatched or
+uncertain review stops. Never post raw review or test logs wholesale to Jira.
 
 ## Manual handoff: one Jira and one immutable candidate
 
@@ -92,12 +83,11 @@ Local synthetic fixtures: from `scripts/ogid-cycle`, run
 
 ## Supervised one-file proposal (separate manual entry)
 
-This entry does not run an implementer, feed a command to Codex, or change the
-older manual cycle. A separately isolated read-only proposer may supply only
-the [bounded one-file JSON](proposal-gate/README.md). A trusted operator
-selects one Jira task, the source SHA, exact file and old hash independently.
-No proposal, Jira text, or reviewer decision chooses a command. There is one
-explicit proposal per invocation and no automatic correction or publish loop.
+This entry does not run an implementer, feed a command to Codex, or change
+the manual runner. A separately isolated read-only proposer may supply only
+[bounded one-file JSON](proposal-gate/README.md). A trusted operator pins the
+Jira task, source SHA, path and old hash. One proposal per call. No automatic correction
+or publish loop. Proposal, Jira text and review never select commands.
 
 From an operator-controlled copy of the runner, not the candidate, run:
 
