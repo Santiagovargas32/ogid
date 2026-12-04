@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import secrets
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -100,6 +101,18 @@ def workspace(path):
     require(raw == actual and stat.S_ISDIR(s.st_mode) and s.st_uid == os.getuid() and
             stat.S_IMODE(s.st_mode) == 0o700, "state_root_must_be_private_and_not_symlinked")
     return actual
+
+def preflight_smoke(repo, p):
+    import manual_check
+    repo = workspace(repo)
+    try:
+        require(manual_check.git(repo, "cat-file", "-t", p["base"]).strip() == b"commit",
+                "pinned_smoke_base_is_not_a_commit")
+        fixed = sp.smoke_inputs(repo, {"candidate": p["base"]})
+    except (subprocess.SubprocessError, OSError) as exc:
+        raise Closed("pinned_smoke_source_unavailable") from exc
+    require(fixed["source_blobs"] == p["source_blobs"], "allowlist_smoke_source_count_mismatch")
+    require(fixed["lock_sha256"] == p["lock_sha256"], "allowlist_smoke_lock_digest_mismatch")
 
 def state_key(p):
     return p["jira"] + "-" + p["base"]
@@ -360,7 +373,9 @@ def main(argv=None):
     a.add_argument("--allowlist",type=Path,required=True)
     a.add_argument("--state-root",type=Path,required=True)
     cmd=a.add_subparsers(dest="action",required=True)
-    cmd.add_parser("start").add_argument("--task",type=Path,required=True)
+    start=cmd.add_parser("start")
+    start.add_argument("--task",type=Path,required=True)
+    start.add_argument("--pinned-repo",type=Path,required=True)
     cmd.add_parser("advance").add_argument("--receipt",type=Path,required=True)
     cmd.add_parser("show")
     x=a.parse_args(argv)
@@ -376,6 +391,7 @@ def main(argv=None):
             path=root/(key+".json")
             if x.action=="start":
                 task(gate,x.task,p)
+                preflight_smoke(x.pinned_repo,p)
             if path.exists() or path.is_symlink():
                 s,_=get_json(gate,path)
                 validate_state(s,key,authority,p)

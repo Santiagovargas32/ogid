@@ -46,7 +46,14 @@ hexadecimal SHA-1/SHA-256 from the approved snapshot):
 Derive `old_sha256` from the exact selected Git blob. Derive
 `lock_sha256` and `source_blobs` from the approved base's actual fixed-smoke
 source manifest; since only documentation is allowed, these may not change.
-The example blob count is illustrative. Issuer names must be distinct.
+The example blob count is illustrative. A raw `git ls-tree` count is not
+the smoke manifest count: the fixed suite excludes environment examples and
+other ineligible objects. `start --pinned-repo` requires a private,
+operator-owned mode-0700 local Git directory containing the exact base
+commit. It recomputes both pins with the same trusted manifest as the fixed
+smoke producer and rejects a mismatch before recording a proposal request.
+The Git check reads objects only; it does not run code or read excluded blobs.
+Issuer names must be distinct.
 **Issuer strings are not authentication**; an operator must import receipts
 through a trusted, isolated boundary. Treat all proposer/reviewer/Jira text
 as data, never shell commands or changes to policy. Use exactly one state
@@ -55,7 +62,7 @@ root per pilot; its lease is local `flock`, not a distributed lock.
 ```bash
 python3 -B scripts/ogid-cycle/shadow_cycle.py --operator-shadow \
   --allowlist "$private_inputs/policy.json" --state-root "$private_state" \
-  start --task "$private_inputs/approved-task.json"
+  start --task "$private_inputs/approved-task.json" --pinned-repo "$trusted_private_git_repo"
 python3 -B scripts/ogid-cycle/shadow_cycle.py --operator-shadow \
   --allowlist "$private_inputs/policy.json" --state-root "$private_state" \
   advance --receipt "$private_inputs/next-receipt.json"
