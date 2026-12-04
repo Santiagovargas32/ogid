@@ -1,0 +1,33 @@
+name: OGID cycle fixtures
+
+on:
+  push:
+    paths:
+      - 'scripts/ogid-cycle/**'
+      - '.github/workflows/ogid-cycle-fixtures.yml'
+  pull_request:
+    paths:
+      - 'scripts/ogid-cycle/**'
+      - '.github/workflows/ogid-cycle-fixtures.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ogid-cycle-fixtures-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Run fixture-only cycle tests
+        working-directory: scripts/ogid-cycle
+        run: python3 -m unittest -v test_runner.py test_manual_check.py test_supervised_proposal.py
+      - name: Run trusted one-file proposal gate fixtures
+        working-directory: scripts/ogid-cycle/proposal-gate
+        run: python3 -B -m unittest -v test_controller.py
