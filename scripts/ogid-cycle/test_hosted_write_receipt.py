@@ -28,7 +28,12 @@ class BridgeFixtures(unittest.TestCase):
         (self.source/PATH).parent.mkdir(parents=True)
         self.old_text=b"Initial fixture.\n"
         (self.source/PATH).write_bytes(self.old_text)
-        self.git(self.source,"add","--",PATH)
+        for path in ("backend/package.json","backend/package-lock.json",
+                     "frontend/js/marketWatchlistModel.js"):
+            target=self.source/path
+            target.parent.mkdir(parents=True,exist_ok=True)
+            target.write_bytes(b"fixture\n")
+        self.git(self.source,"add","--all")
         self.git(self.source,"commit","-qm","Synthetic approved base")
         self.base=self.git(self.source,"rev-parse","HEAD").decode().strip()
         self.old=self.sha(self.old_text)
@@ -36,12 +41,12 @@ class BridgeFixtures(unittest.TestCase):
                        "acceptance":["One Markdown document only"]})
         self.rules={"version":1,"mode":"shadow","repo":REPO,"jira":"KAN-999","base":self.base,
                     "path":PATH,"task_sha256":self.sha(self.task.read_bytes()),
-                    "old_sha256":self.old,"lock_sha256":"a"*64,"source_blobs":3,"max_corrections":2,
+                    "old_sha256":self.old,"lock_sha256":self.sha(b"fixture\n"),"source_blobs":3,"max_corrections":2,
                     "issuers":{k:"fixture-"+k for k in ROLES}}
         self.allow=self.save("policy",self.rules)
         self.proposal=self.save("proposal",{"schema_version":1,"path":PATH,"before_sha256":self.old,
                              "new_text":"Reviewed fixture.\n"})
-        start=self.shadow("start","--task",self.task)
+        start=self.shadow("start","--task",self.task,"--pinned-repo",self.source)
         self.assertEqual(start["status"],"waiting_propose")
         req=start["request"]
         envelope=self.envelope(req,{"path":PATH,"before_sha256":self.old,

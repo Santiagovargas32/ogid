@@ -21,17 +21,38 @@ class ShadowFixtures(unittest.TestCase):
         self.root=Path(temp.name)
         self.state=self.root/"state"
         self.state.mkdir(mode=0o700)
+        self.repo=self.root/"repo"
+        self.repo.mkdir(mode=0o700)
+        self.git("init","-q","--template=")
+        fixtures={"backend/package.json":"{}\n","backend/package-lock.json":"{}\n",
+                  "frontend/js/marketWatchlistModel.js":"export {};\n",
+                  "backend/.env.example":"SYNTHETIC=true\n","docs/sample.md":"Fixture.\n"}
+        for path, text in fixtures.items():
+            dest=self.repo/path
+            dest.parent.mkdir(parents=True,exist_ok=True)
+            dest.write_text(text)
+        self.git("add","--all")
+        self.git("commit","-qm","Synthetic approved base")
+        self.base=self.git("rev-parse","HEAD").decode().strip()
+        self.lock=hashlib.sha256((self.repo/"backend/package-lock.json").read_bytes()).hexdigest()
         self.task=self.file("task",{"key":"KAN-999","title":"Synthetic documentation",
                                     "acceptance":["One pinned text file"]})
         self.rules={"version":1,"mode":"shadow","repo":"Santiagovargas32/ogid",
-                    "jira":"KAN-999","base":"a"*40,"path":"docs/sample.md",
+                    "jira":"KAN-999","base":self.base,"path":"docs/sample.md",
                     "task_sha256":hashlib.sha256(self.task.read_bytes()).hexdigest(),
-                    "old_sha256":"b"*64,"lock_sha256":"c"*64,"source_blobs":3,"max_corrections":2,
+                    "old_sha256":"b"*64,"lock_sha256":self.lock,"source_blobs":3,"max_corrections":2,
                     "issuers":{k:"fixture-"+k for k in PHASES}}
         self.allow=self.file("allow",self.rules)
         self.snapshot=self.state/(self.rules["jira"]+"-"+self.rules["base"]+".json")
         self.request=None
         self.last_receipt=None
+
+    def git(self,*args):
+        return subprocess.check_output(["/usr/bin/git","-c","core.hooksPath=/dev/null",
+                    "-c","user.name=Fixture","-c","user.email=fixture@example.invalid",
+                    "-c","commit.gpgsign=false","-C",str(self.repo),*args],
+                    env={"PATH":"/usr/bin:/bin","GIT_CONFIG_GLOBAL":"/dev/null","GIT_CONFIG_NOSYSTEM":"1"},
+                    timeout=10)
 
     def file(self,name,body):
         p=self.root/(name+".json")
@@ -44,6 +65,8 @@ class ShadowFixtures(unittest.TestCase):
              "--state-root",str(self.state)]
         if operator:
             cmd.append("--operator-shadow")
+        if args[0]=="start":
+            args=(*args,"--pinned-repo",self.repo)
         p=subprocess.run(cmd+[str(a) for a in args],capture_output=True,text=True,timeout=10)
         value=json.loads(p.stdout)
         self.assertIn(p.returncode,(0,78),p.stderr)
@@ -121,6 +144,23 @@ class ShadowFixtures(unittest.TestCase):
         body["review"]["verdict"]="changes_requested"
         body["findings"]=[{"path":self.rules["path"],"line":1,"reason":"Clarify wording."}]
         return self.advance(body)
+
+    def test_preflight_refuses_raw_git_count_and_wrong_lock_before_proposal(self):
+        raw=len(self.git("ls-tree","-r","HEAD","--","backend",
+                         "frontend/js/marketWatchlistModel.js").splitlines())
+        self.assertGreater(raw,self.rules["source_blobs"])
+        baseline=self.rules.copy()
+        for change, reason in (
+            ({"source_blobs":raw},"allowlist_smoke_source_count_mismatch"),
+            ({"lock_sha256":"a"*64},"allowlist_smoke_lock_digest_mismatch"),
+            ({"base":"0"*40},"pinned_smoke_source_unavailable"),
+        ):
+            self.allow=self.file("allow",{**baseline,**change})
+            rc,result=self.call("start","--task",self.task)
+            self.assertEqual((rc,result["reason"]),(78,reason))
+            self.assertFalse(list(self.state.glob("*.json")))
+        self.allow=self.file("allow",baseline)
+        self.start()
 
     def test_explicit_opt_in_and_allowlisted_task_required(self):
         rc,result=self.call("start","--task",self.task,operator=False)
@@ -281,22 +321,11 @@ class ShadowFixtures(unittest.TestCase):
         self.assertEqual(done["status"],"ready_for_operator_review")
 
     def test_actual_supervised_writer_bridge_uses_disposable_candidate(self):
-        source=self.root/"source";source.mkdir()
+        source=self.repo
         runs=self.root/"runs";runs.mkdir(mode=0o700)
         selected=source/self.rules["path"]
-        selected.parent.mkdir()
-        original=b"Initial fixture.\n"
-        selected.write_bytes(original)
-        def git(repo,*args):
-            return subprocess.check_output(["/usr/bin/git","-c","core.hooksPath=/dev/null","-C",str(repo),*args],
-                env={"PATH":"/usr/bin:/bin","GIT_CONFIG_GLOBAL":"/dev/null","GIT_CONFIG_NOSYSTEM":"1"},
-                timeout=15)
-        git(source,"init","-q","--template=")
-        git(source,"add","--",self.rules["path"])
-        git(source,"-c","user.name=Fixture","-c","user.email=fixture@example.invalid",
-            "-c","commit.gpgsign=false","commit","-qm","Synthetic fixture")
-        self.rules.update(base=git(source,"rev-parse","HEAD").decode().strip(),
-                          old_sha256=hashlib.sha256(original).hexdigest())
+        original=selected.read_bytes()
+        self.rules.update(old_sha256=hashlib.sha256(original).hexdigest())
         self.allow=self.file("allow",self.rules)
         self.start()
         proposed=self.file("proposal",{"schema_version":1,"path":self.rules["path"],
@@ -309,7 +338,8 @@ class ShadowFixtures(unittest.TestCase):
             "--allow-path",self.rules["path"],"--old-sha256",self.rules["old_sha256"]],
             capture_output=True,text=True,timeout=25,check=True)
         o=json.loads(prep.stdout);receipt=o["receipt"];checkout=Path(o["checkout"])
-        diff=git(checkout,"diff",self.rules["base"],receipt["candidate"],"--",self.rules["path"])
+        diff=subprocess.check_output(["/usr/bin/git","-C",str(checkout),"diff",
+            self.rules["base"],receipt["candidate"],"--",self.rules["path"]],timeout=10)
         state=self.advance({"prepared":receipt,"diff_sha256":hashlib.sha256(diff).hexdigest()})
         self.assertEqual((state["status"],self.request["candidate"]),("waiting_check",receipt["candidate"]))
         self.assertEqual(selected.read_bytes(),original)
