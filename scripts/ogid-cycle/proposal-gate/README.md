@@ -64,3 +64,16 @@ credentials, services, publication, candidate-defined tests or Internet
 access are used. Git commands run from a fixed argv with file-only transport,
 timeouts, bounded output and a per-file size limit; no Git hooks or cloned
 source configuration are used.
+
+## Interpreting supervised evidence
+
+In this manual-only trial, mark the candidate blocked if its CI has failed.
+Otherwise, mark it not verified if candidate CI evidence or review is missing,
+or if the review is invalid. A review tied to a different base or candidate SHA
+is stale and leaves the candidate not verified unless CI has failed. Any change
+to the base or candidate SHA requires fresh evidence.
+
+Record the ticket, exact base and candidate SHAs, and bounded pointers to
+checks, review, and CI. Record separately validated local tests as local
+evidence. Passing the fixed local smoke cannot establish GitHub CI success or
+operational approval, including approval to deploy.
