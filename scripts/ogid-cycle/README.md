@@ -127,3 +127,11 @@ approval. Missing or stale evidence is `not_verified`; matching failed CI or
 changes requested is blocked. Run a fresh handoff if any pinned SHA changes.
 
 Synthetic tests: `cd scripts/ogid-cycle && python3 -B -m unittest -v test_supervised_proposal.py`.
+
+## Shadow cycle
+
+The operator runs the [shadow cycle](SHADOW-CYCLE.md) for one pinned task and
+candidate. The [shadow bridge](SHADOW-BRIDGE.md) describes the handoff for that
+same candidate. Isolated local smoke is not GitHub CI. Use the candidate SHA
+to match the local smoke evidence, GitHub CI results, and independent review.
+Merge remains a separate decision.
