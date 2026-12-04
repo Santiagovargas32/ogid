@@ -27,4 +27,4 @@ jobs:
           persist-credentials: false
       - name: Run fixture-only cycle tests
         working-directory: scripts/ogid-cycle
-        run: python3 -m unittest -v test_runner.py
+        run: python3 -m unittest -v test_runner.py test_manual_check.py
