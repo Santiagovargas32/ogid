@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { runCandleCoverageAudit } from "../scripts/audit-market-candle-coverage.js";
+import { CALENDAR_VERSION, tradingDay } from "../services/market/exchangeCalendar.js";
 
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "ogid-candle-coverage-"));
@@ -42,6 +43,8 @@ function fixture(t) {
   add("example-equity", "2026-03-05", { interval: "5min" });
   add("example-equity", "2026-03-06", { source: "provider-example-other" });
   add("example-etf", "2024-12-30", { openAt: "08:00", closeAt: "16:30", alias: "EXAMPLE.DE" });
+  add("example-etf", "2025-12-30", { openAt: "08:00", closeAt: "16:30", alias: "EXAMPLE.DE" });
+  add("example-etf", "2027-12-30", { openAt: "08:00", closeAt: "16:30", alias: "EXAMPLE.DE" });
   db.close();
   return { dir, archive };
 }
@@ -94,6 +97,42 @@ test("CLI does not upgrade partial calendars, empty series or absent identities 
   assert.equal(empty.calendar.status, "no-verified-venue-mapping");
   assert.equal(empty.calendar.partialCalendarSessions, null);
   assert.deepEqual(absent, { instrumentId: "example-unknown", status: "instrument-not-in-this-archive" });
+});
+
+test("Xetra calendar uses the verified closing auction call only for the two year-end exceptions", () => {
+  for (const [year, officialNotice] of [[2024, "Jahresschlussb%C3%B6rse%202024.pdf"], [2025, "Final%20trading%20session%202025n.pdf"]]) {
+    const date = `${year}-12-30`;
+    const session = tradingDay({ mic: "XETR" }, date);
+    assert.equal(session.methodVersion, CALENDAR_VERSION);
+    assert.equal(session.closed, false);
+    assert.equal(session.earlyClose, true);
+    assert.equal(session.halfDayPending, false);
+    assert.equal(session.partial, false);
+    assert.equal(session.openTime, `${date}T08:00:00.000Z`);
+    assert.equal(session.closeTime, `${date}T13:00:00.000Z`);
+    assert.ok(session.sources.some(source => source.endsWith(officialNotice)));
+  }
+  for (const [date, openUtc, closeUtc] of [["2025-10-24", "07:00", "15:30"], ["2026-03-06", "08:00", "16:30"]]) {
+    const ordinary = tradingDay({ mic: "XETR" }, date);
+    assert.equal(ordinary.closed, false);
+    assert.equal(ordinary.partial, false);
+    assert.equal(ordinary.earlyClose, false);
+    assert.equal(ordinary.openTime, `${date}T${openUtc}:00.000Z`);
+    assert.equal(ordinary.closeTime, `${date}T${closeUtc}:00.000Z`);
+  }
+});
+
+test("CLI flags both incompatible historical closes without rewriting fixture rows", t => {
+  const { dir, archive } = fixture(t);
+  const before = readFileSync(archive);
+  const result = run(archive, "--instrument", "example-etf");
+  assert.equal(result.status, 0, result.stderr);
+  const [observed] = JSON.parse(result.stdout).items;
+  assert.equal(observed.calendar.partialCalendarSessions, 1);
+  assert.equal(observed.calendar.verifiedBoundaryMismatches, 2);
+  assert.deepEqual(observed.calendar.boundaryMismatchSample, ["2025-12-30", "2024-12-30"]);
+  assert.deepEqual(readFileSync(archive), before);
+  assert.deepEqual(readdirSync(dir), ["sealed # daily.sqlite"]);
 });
 
 test("CLI refuses sidecars, symlinks, duplicate IDs and invalid bounds", t => {
