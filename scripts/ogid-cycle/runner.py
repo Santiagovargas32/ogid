@@ -269,4 +269,7 @@ def main():
     return 0 if result["status"] == "local_review_passed" else 2
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "supervised-proposal":
+        import supervised_proposal
+        sys.exit(supervised_proposal.main(sys.argv[2:]))
     sys.exit(main())
