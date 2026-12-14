@@ -7,6 +7,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import WebSocket from 'ws';
+import {ResourceAdmission} from '../storage/resourceAdmission.js';
+import {VolumeBudget} from '../storage/volumeBudget.js';
+import {storagePeak} from '../storage/resourceWork.js';
 import { migrate } from '../storage/migrate.js';
 import { SqlNewsArchive } from '../storage/sqlNewsArchive.js';
 import { CycleContinuations } from '../storage/cycleContinuations.js';
@@ -16,18 +19,7 @@ import { articleIdentity, canonicalizeArticleUrl } from '../services/news/articl
 import { buildCanonicalRssCatalog } from '../services/news/rssCanonicalCatalog.js';
 import { RssCanonicalPipeline } from '../services/news/rssCanonicalPipeline.js';
 
-const iso = time => '2026-10-12T' + time + ':00.000Z';
-const piece = (host, time, title, origin = host) => ({
-  url: 'https://' + host + '.example.org/port', host, title, origin, time: iso(time)
-});
-const bulletin = 'Red Sea port closed according to agency A';
-const timeline = [
-  piece('a','08:00',bulletin),
-  ...Array.from({ length: 9 }, (_, i) => piece('paper' + i,'08:06',bulletin,'a')),
-  piece('authority','08:18','Port authority denies total closure and confirms delays'),
-  piece('local','08:34','Local reporters document delays at Red Sea port'),
-  piece('a','09:05','Correction by agency A: port open with delays')
-];
+import {iso,timeline,bulletin} from '../services/news/redSeaFixture.js';
 
 // Editorial target for KAN-36..43. Never feed these labels into the classifier.
 const expected = {
@@ -109,6 +101,15 @@ test('red-sea-v1 real RSS, FULL archive, replay after lost ACK and ordered WS in
     archive = new SqlNewsArchive(db,{now});
     journal = new CycleContinuations(db,{now});
   }
+  // Optional paired measurement on the pilot SSD. Keep the same logical
+  // clock, HTTP fixtures, single writer, receipts and two WS consumers.
+  let admissionGate,disks;
+  if(process.env.OGID_RADAR_BENCH==='1'){
+    admissionGate=new ResourceAdmission({enabled:true});
+    disks=new VolumeBudget({databasePath:file});
+    t.after(async()=>{await disks.close();await admissionGate.close();});
+    await admissionGate.start();await disks.start();
+  }
   const startup = metrics.start('startup');
   open();
   startup();
@@ -135,6 +136,14 @@ test('red-sea-v1 real RSS, FULL archive, replay after lost ACK and ordered WS in
       '?utm_source=fixture</link><pubDate>' + new Date(date).toUTCString() + '</pubDate></item></channel></rss>';
     pipe.reply = () => new Response(xml,{headers:{ETag:'"v' + index + '"'}});
     const jobId = 'red-sea-' + index;
+    if(disks){
+      const probe=metrics.start('resources');
+      admissionGate.assert('acquisition');
+      await disks.refresh('SSD');
+      disks.reserve(jobId,storagePeak('rss.fetch',{},Buffer.byteLength(xml),disks.policy));
+      disks.dispatch(jobId);
+      probe();
+    }
     const admission = metrics.start('intent');
     journal.admit({jobId,scope:'news',phase:'archive',input:{index}});
     const step = {...journal.claim({jobId,owner:'only-writer'}),phase:'done',complete:true,transitionId:'commit-' + index};
@@ -161,6 +170,7 @@ test('red-sea-v1 real RSS, FULL archive, replay after lost ACK and ordered WS in
       fromCommit = metrics.start('commitToBoth');
     };
     await pipe.runCycle();
+    disks?.finish(jobId);
     assert.equal(response?.cursor,1);
     assert.equal(db.inTransaction,false);
     const read = metrics.start('detail');
@@ -227,6 +237,7 @@ test('red-sea-v1 real RSS, FULL archive, replay after lost ACK and ordered WS in
   const [cut] = db.pragma('wal_checkpoint(PASSIVE)');
   checkpoint();
   assert.equal(cut.log,cut.checkpointed);
+  if(disks)t.diagnostic(JSON.stringify({control:admissionGate.status(),volumes:disks.snapshot()}));
   t.diagnostic(JSON.stringify({version:'red-sea-v1',tx,wal:metrics.wal(),cut,groups:count('news_comparison_groups'),
     situations:count('situation_entities'),outbox:count('situation_outbox'),pending:sockets.getHealth().pendingMessages,
     jobs:metrics.report()}));

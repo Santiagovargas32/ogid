@@ -1,3 +1,4 @@
+import {resourceCards} from './resourceView.js';
 import {renderAgentRuntime} from './agentOperationsView.js';
 import {renderNewsQuality} from './newsQualityView.js';
 import { mountAgentAdmin } from "./agentAdmin.js";
@@ -315,6 +316,7 @@ function renderServerSummary(health = {}, pipeline = {}) {
   const lastConnectionSummary = summarizeSocketConnection(websocket.lastConnection || {});
   const lastDisconnectionSummary = summarizeSocketConnection(websocket.lastDisconnection || {});
   elements.serverSummaryBody.innerHTML = renderSummaryCard([
+    ...resourceCards(health.storage).slice(0,2).map(({title,lines})=>({label:title,value:lines[1],meta:lines[0]})),
     {
       label: "Health",
       value: health.status || "unknown",
@@ -373,6 +375,7 @@ function renderStorageDiagnostics(storage={},health={}) {
   const commands=(storage.activeCommands || []).map(command=>`${[command.operation,command.service,command.method,command.kind].filter(Boolean).join(" / ")} | ${command.phase} | queued ${formatDurationMs(command.queueMs)} | executing ${formatDurationMs(command.executionMs)} | progress ${formatDate(command.lastProgressAt)} (${command.completedItems??"--"}) | ${formatDurationMs(command.elapsedMs)} / ${formatDurationMs(command.timeoutMs)}`);
   const expired=storage.lastExpiredCommand;
   elements.storageDiagnosticsBody.innerHTML=[
+    ...resourceCards(health.storage||storage).map(({title,lines})=>card(title,lines)),
     card("Server",[`PID ${health.server?.pid || "--"} | ${health.server?.nodeVersion || "--"} | uptime ${health.uptimeSeconds || 0}s`,`Process RSS ${mib(health.server?.memory?.rss)} | HTTP heap ${mib(health.server?.memory?.heapUsed)} | worker heap ${mib(worker.memory?.heapUsed)}`]),
     card("SQLite",[`${storage.databasePath || "--"} | SQLite ${storage.sqliteVersion || "--"} | ${storage.businessStorage || "--"}`,`DB ${mib(storage.databaseBytes)} | WAL ${mib(storage.walBytes)} | migrations ${(storage.migrations || []).length}`,`Row counts sampled ${formatDate(db.sampledAt)} (cache, up to 30s): ${Object.entries(db.counts || {}).map(([table,n])=>`${table}: ${n}`).join(" | ") || "waiting for worker"}`]),
     card("Worker & queue",[`State ${storage.state || "--"} | thread ${worker.threadId || "--"} | heartbeat ${heartbeatAge===null?"--":formatDurationMs(heartbeatAge)} ago${heartbeatAge>15000?" (delayed; worker may be busy)":""}`,`Queued ${queue.pending || 0} | active ${queue.inFlight || 0} | CPU ${queue.cpuInFlight || 0} / ${queue.maxCpuInFlight || "--"} | capacity ${queue.maxItems || 0} | bytes ${mib(queue.bytes)} / ${mib(queue.maxBytes)}`,`Completed ${storage.completed || 0} | failed ${storage.failed || 0} | rejected ${storage.rejected || 0} | historical error ${storage.lastErrorCode || "--"} at ${formatDate(storage.lastErrorAt)} (${storage.lastErrorCategory || "--"}) | last success ${formatDate(storage.lastSuccessAt)}`,...(commands.length?commands:["No active commands"]),...(expired?[`Last timeout: ${[expired.operation,expired.service,expired.method,expired.kind].filter(Boolean).join(" / ")} | ${expired.phase} | ${formatDurationMs(expired.elapsedMs)}`]:[])]),
@@ -1042,7 +1045,7 @@ function renderMediaStreams(payload = {}) {
 async function refreshAll({ forceMedia = false } = {}) {
   if (forceMedia && sections.inFlight) await sections.inFlight;
   const definitions = [
-    {key:"server-summary-body", load: signal => api.getHealth({signal}), render: (v, values) => renderServerSummary(v, values.get("pipeline-status-body") || {})},
+    {key:"server-summary-body", load: signal => api.getHealth({signal}), render: (v, values) => {renderServerSummary(v, values.get("pipeline-status-body") || {});renderStorageDiagnostics(v.storage||{},v);}},
     {key:"api-limits-body", load: signal => api.getApiLimits({signal}), render: renderApiLimits},
     {key:"pipeline-status-body", load: signal => api.getPipelineStatus({signal}), render: (v, values) => {renderPipelineStatus(v); renderStorageDiagnostics(v.storage || {},values.get("server-summary-body") || {}); renderServerSummary(values.get("server-summary-body") || {}, v);}},
     {key:"intel-news-body", load: signal => api.getNews({limit:40,countries:"ALL"},{signal}), render: v => renderNewsTable(v.news || [],elements.intelNewsBody,elements.intelNewsCount)},

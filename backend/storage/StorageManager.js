@@ -1,3 +1,6 @@
+import {VolumeBudget,diskError} from './volumeBudget.js';
+import {storagePeak,nativeTask} from './resourceWork.js';
+import {createLogger} from '../utils/logger.js';
 import {ScenarioContinuation} from './scenarioContinuation.js';
 import {CandleWriteCoordinator} from './candleWriteJobs.js';
 import { releaseTerminatedWriter } from "./writerOwnership.js";
@@ -18,9 +21,10 @@ import {WalCheckpoint} from './walCheckpoint.js';
 import {readNativeWait} from './nativeWait.js';
 import {ResourceAdmission,pressureError,pressureAllows} from './resourceAdmission.js';
 import {MarketProjectionCoordinator} from './marketProjections.js';
+const log=createLogger('backend/storage/resources');
 const error = code => Object.assign(new Error(code), { code, statusCode: 503 });
 const commandLabel = value => typeof value === "string" ? value.slice(0,128) : null;
-const OPERATIONS = new Set(["agent.call", "agent.snapshot", "agent.read", "storage.status", "storage.verify", "storage.checkpoint", "pipeline.record", "domain.configure", "domain.registry", "domain.indexPage", "domain.call", "scenarios.prepare", "storage.import", "runtime.save", "runtime.load", "rss.fetch", "news.collect", "news.supplemental", "analysis.persist", "snapshot.prepare", "snapshot.countryPrepare", "snapshot.countryCalculate", "snapshot.marketConditionsPrepare", "snapshot.marketConditionsCalculate", "snapshot.claim", "snapshot.fail", "snapshot.pending", "snapshot.renew","snapshot.recover","market.persist.admit","market.persist.page","market.persist.pending","market.persist.status"]);
+const OPERATIONS = new Set(["demo.seed","demo.news","agent.call", "agent.snapshot", "agent.read", "storage.status", "storage.verify", "storage.checkpoint", "pipeline.record", "domain.configure", "domain.registry", "domain.indexPage", "domain.call", "scenarios.prepare", "storage.import", "runtime.save", "runtime.load", "rss.fetch", "news.collect", "news.supplemental", "analysis.persist", "snapshot.prepare", "snapshot.countryPrepare", "snapshot.countryCalculate", "snapshot.marketConditionsPrepare", "snapshot.marketConditionsCalculate", "snapshot.claim", "snapshot.fail", "snapshot.pending", "snapshot.renew","snapshot.recover","market.persist.admit","market.persist.page","market.persist.pending","market.persist.status"]);
 const ISOLATED_NEWS_METHODS = new Set(["getProjection","getFeed","getLiveFeed","search","getItem","getHistory","coverage","sourceAssessments","sourceAssessment","sourceCoverage","comparisons","comparison","comparisonClaim","comparisonChanges"]);
 const CPU_SERVICES = new Set(["market","technical","indicators","conditions","advanced","map","portfolio","scenarios","forecasts","coupling","signals"]);
 for(const method of ['pending','status','calculate','fail','reconcile'])OPERATIONS.add(`market.project.${method}`);
@@ -30,8 +34,21 @@ export class StorageManager extends EventEmitter {
   constructor(options = {}) {
     super();
     this.options = {...storageConfig(options),writerToken:randomUUID()};
+    this.options.localDemo=options.localDemo===true;
     this.ownsPressure=!options.pressure;
     this.pressure=options.pressure||new ResourceAdmission({enabled:options.resourcePressureEnabled??(this.options.businessEnabled&&!this.options.analysisWorker&&process.env.NODE_ENV!=='test')});
+    this.volumes=options.volumes;
+    this.ownsVolumes=!this.options.analysisWorker&&this.options.enabled&&
+      (options.volumeControlEnabled??(process.env.NODE_ENV!=='test'));
+    if(this.ownsVolumes){
+      this.volumes??=new VolumeBudget({databasePath:this.options.databasePath,policy:options.volumePolicy});
+      this.pressure.volumes=this.volumes;
+      this.volumes.on('warning',event=>log.warn('storage_archive_needed',event));
+      this.onVolume=role=>{if(role==='SSD')this.updateVolumeFence();};
+      this.volumes.on('sample',this.onVolume);
+      this.volumeFence=new SharedArrayBuffer(16);
+    }
+    this.nativeReads=new Map();
     this.resourcePump=()=>queueMicrotask(()=>this.pump());
     this.pressure.on('available',this.resourcePump);this.pressure.on('change',this.resourcePump);
     this.sqlActivityBuffer=createSqlActivityBuffer();this.commitBuffer=createCommitBuffer();
@@ -43,6 +60,25 @@ export class StorageManager extends EventEmitter {
     this.reconciliationMetrics = { delayed: 0, resolved: 0 };
     this.metrics = { failuresByCategory:{write:0,query:0,calculation:0,transport:0,worker:0,validation:0}, completed: 0, rejected: 0, failed: 0, lastDurationMs: null, lastErrorCode: null };
   }
+  updateVolumeFence(){
+    const disk=this.volumes.status('SSD');
+    const p=this.volumes.policy;
+    const blocked=disk.paused||disk.marginBytes<p.batchBytes*2+p.scratchBytes+p.recoveryBytes;
+    if(this.acquisitionBlocked&&!blocked){
+      this.pressure.rampUntil=this.pressure.now()+3*this.pressure.policy.sampleIntervalMs;
+      this.pressure.emit('change',this.pressure.status());
+    }
+    this.acquisitionBlocked=blocked;
+    const words=new BigInt64Array(this.volumeFence);
+    Atomics.store(words,0,BigInt(disk.valid?disk.sampledAt:0));
+    Atomics.store(words,1,BigInt(!disk.valid || disk.usedBytes>=disk.quotaBytes || disk.availableBytes<=disk.floorBytes));
+  }
+  readerProgress(){
+    const readers=[...this.active.values()].filter(e=>e.startedAt&&e.readOnly).sort((a,b)=>a.startedAt-b.startedAt);
+    const oldest=readers[0];
+    return oldest?{ageMs:Date.now()-oldest.startedAt,lastProgressAt:oldest.lastProgressAt??null,readChars:oldest.readChars??null,
+      pages:oldest.completedItems??null,cancelling:!!oldest.cancelling}:null;
+  }
   getStatus() {
     const database=this.workerDiagnostics?.database || this.analysisManager?.workerDiagnostics?.database || this.databaseDiagnostics || null;
     if(database)this.databaseDiagnostics=database;
@@ -53,6 +89,7 @@ export class StorageManager extends EventEmitter {
       reconciliation: { pending: this.reconciliations.size > 0, ...this.reconciliationMetrics,
         commands: [...this.reconciliations.values()].map(entry => this.describeCommand(entry, "reconciling")) },
       failure:this.failureContext || null,
+      volumes:this.ownsVolumes?this.volumes.snapshot():undefined,oldestReader:this.readerProgress(),
       walCheckpoint:this.checkpoint?.status() || null,resourcePressure:this.pressure.status(),marketProjections:this.marketProjections?.status()||null,
       databasePath:this.options.databasePath, worker:this.workerDiagnostics ? {...this.workerDiagnostics,database,sqlActivity:this.failureContext?.sqlActivity||readSqlActivity(this.sqlActivityBuffer)} : null, lastExpiredCommand:this.lastExpiredCommand || null,
       eventIndex:{...(this.eventIndexState||this.workerDiagnostics?.eventIndex||{}),scheduling:this.eventIndexScheduling||null,...(this.eventIndexError?{state:"failed",errorCode:this.eventIndexError}:{})},
@@ -62,7 +99,7 @@ export class StorageManager extends EventEmitter {
       recentCommands:this.recentCommands.map(entry=>({...entry})),lastRejectedCommand:this.lastRejectedCommand ? {...this.lastRejectedCommand} : null,
       activeErrors:[...this.activeErrors.values()],jobs:{active:this.advancedCoordinator?.tasks.size || 0,recoveryError:this.advancedCoordinator?.lastRecoveryError||null},marketPersistence:this.marketWrites?.status()||null,
       calculations:{active:this.calculations?.scopes.size || 0,pending:[...(this.calculations?.scopes.values() || [])].filter(scope=>scope.pending).length,bytes:this.calculations?.bytes || 0,maxBytes:this.options.queueMaxBytes,...this.calculations?.metrics},
-      queue: { pending: this.queue.length, inFlight: this.active.size, cpuInFlight:[...this.active.values()].filter(entry=>entry.cpu).length,maxCpuInFlight:this.options.maxCpuInFlight,bytes: this.pendingBytes, maxItems: this.options.queueMaxItems, maxBytes: this.options.queueMaxBytes, maxCommandBytes: this.options.maxCommandBytes }, ...this.metrics };
+      queue: { oldestMs:this.queue.length?Math.max(0,Date.now()-this.queue[0].queuedAt):0,pending: this.queue.length, inFlight: this.active.size, cpuInFlight:[...this.active.values()].filter(entry=>entry.cpu).length,maxCpuInFlight:this.options.maxCpuInFlight,bytes: this.pendingBytes, maxItems: this.options.queueMaxItems, maxBytes: this.options.queueMaxBytes, maxCommandBytes: this.options.maxCommandBytes }, ...this.metrics };
   }
   describeCommand(entry, phase = entry.startedAt ? "executing" : "dispatched") {
     return {...entry.diagnostic,id:entry.id,bytes:entry.bytes,phase,queuedAt:new Date(entry.queuedAt).toISOString(),
@@ -95,11 +132,17 @@ export class StorageManager extends EventEmitter {
     if (this.state === "starting") return this.startPromise;
     if (this.state !== "new") throw error("STORAGE_NOT_READY");
     if(this.ownsPressure)await this.pressure.start();
+    if(this.ownsVolumes){
+      await this.volumes.start();
+      const p=this.volumes.policy;
+      this.volumes.reserve('startup',{peaks:{SSD:p.batchBytes*2+p.scratchBytes+p.recoveryBytes},writes:true});
+      this.volumes.dispatch('startup');
+    }
     this.state = "starting";
     this.startPromise = new Promise((resolve, reject) => { this.readyResolve = resolve; this.readyReject = reject; });
     this.startTimer = setTimeout(() => this.fail(error("STORAGE_START_TIMEOUT")), this.options.startupTimeoutMs);
     try {
-      this.worker = new Worker(new URL("./storageWorker.js", import.meta.url), { workerData: {...this.options,resourcePressureBuffer:this.pressure.enabled?this.pressure.buffer:null,sqlActivityBuffer:this.sqlActivityBuffer,commitBuffer:this.commitBuffer,walPressureBuffer:this.walPressureBuffer}, execArgv: [] });
+      this.worker = new Worker(new URL("./storageWorker.js", import.meta.url), { workerData: {...this.options,volumeFence:this.volumeFence,volumeStaleMs:this.volumes?.policy.staleMs,resourcePressureBuffer:this.pressure.enabled?this.pressure.buffer:null,sqlActivityBuffer:this.sqlActivityBuffer,commitBuffer:this.commitBuffer,walPressureBuffer:this.walPressureBuffer}, execArgv: [] });
       this.worker.on("message", message => this.handleMessage(message));
       this.worker.on("error", () => this.fail(error("STORAGE_WORKER_FAILED")));
       this.worker.on("exit", code => {
@@ -109,6 +152,7 @@ export class StorageManager extends EventEmitter {
       });
     } catch { this.fail(error("STORAGE_START_FAILED")); }
     await this.startPromise;
+    if(this.ownsVolumes){this.volumes.finish('startup');await this.volumes.refresh('SSD');}
     if(!this.options.analysisWorker){
       this.checkpoint=new WalCheckpoint(this.options,{pressureBuffer:this.walPressureBuffer,commitBuffer:this.commitBuffer});
       try{await this.checkpoint.start();this.checkpoint.observe(this.metadata.walBytes);await this.checkpoint.request();}
@@ -128,7 +172,8 @@ export class StorageManager extends EventEmitter {
   createAnalysisManager(role="analysis") {
       // A snapshot releases SQLite before awaiting its writer RPC pages. Keep a
       // second slot for one calculation while those pages are being committed.
-      const reader = new StorageManager({...this.options,analysisWorker:true,readerRole:role,maxInFlight:2,pressure:this.pressure});
+      const reader = new StorageManager({...this.options,analysisWorker:true,readerRole:role,maxInFlight:2,pressure:this.pressure,volumes:this.volumes});
+      reader.walPressureBuffer=this.walPressureBuffer;
       reader.rpcHandler=(operation,input)=>operation === "analysis.persist"
         ? this.localRequest(operation,input) : this.rpcHandler?.(operation,input);
       if(role==="analysis")reader.on("stage",(...args)=>this.emit("stage",...args));
@@ -185,7 +230,7 @@ export class StorageManager extends EventEmitter {
       return Promise.reject(Object.assign(error("STORAGE_QUERIES_UNAVAILABLE"),{diagnostic:{worker:"queries",state:this.queryManager.state}}));
     if(this.analysisManager && operation==='market.project.calculate')return this.analysisManager.request(operation,input,{requestId,timeoutMs,queueTimeoutMs});
     if(this.analysisManager && operation==="agent.call" && input.method==="snapshot")return this.analysisManager.request("agent.snapshot",input.args,{requestId,timeoutMs:storageCommandTimeout(this.options,"agent.snapshot"),queueTimeoutMs});
-    if(this.queryManager && operation==="agent.call" && AGENT_READER_METHODS.has(input.method))return this.queryManager.coalescedRead("agent.read",input,{requestId,timeoutMs:storageCommandTimeout(this.options,"agent.read"),queueTimeoutMs});
+    if(this.queryManager && operation==="agent.call" && AGENT_READER_METHODS.has(input.method))return this.queryManager.coalescedRead("agent.read",input,{requestId,timeoutMs:storageCommandTimeout(this.options,"agent.read"),queueTimeoutMs,signal});
     if(this.queryManager && storageOperationContract(operation,input).role==='queries')return this.queryManager.coalescedRead(operation,input,{requestId,timeoutMs,queueTimeoutMs,signal});
     if (this.advancedCoordinator && operation === "domain.call" && input.service === "advanced" && input.method === "getSnapshot") return this.advancedCoordinator.get(input);
     if(["snapshot.countryPrepare","snapshot.marketConditionsPrepare"].includes(operation)) {
@@ -215,7 +260,7 @@ export class StorageManager extends EventEmitter {
       });
     }
     if(!this.options.analysisWorker && ['domain.configure','domain.registry'].includes(operation))return this.localRequest(operation,input,{requestId,timeoutMs,queueTimeoutMs}).then(result=>{this.resumeEventIndex();return result;});
-    return this.localRequest(operation,input,{requestId,timeoutMs,queueTimeoutMs});
+    return this.localRequest(operation,input,{requestId,timeoutMs,queueTimeoutMs,signal});
   }
   deferEventIndex(){this.eventIndexDeferred=true;}
   resumeEventIndex({release=false}={}){
@@ -253,20 +298,25 @@ export class StorageManager extends EventEmitter {
     if(options.signal?.aborted)return Promise.reject(options.signal.reason || error('STORAGE_READ_CANCELLED'));
     let shared=this.sharedReads.get(key);
     if(!shared){
-      shared={consumers:0};
-      shared.task=this.request(operation,input,{...options,signal:undefined}).finally(()=>this.sharedReads.delete(key));
+      shared={consumers:0,controller:new AbortController()};
+      shared.task=this.request(operation,input,{...options,signal:shared.controller.signal}).finally(()=>{if(this.sharedReads.get(key)===shared)this.sharedReads.delete(key);});
       this.sharedReads.set(key,shared);
     }
     shared.consumers++;
     return new Promise((resolve,reject)=>{
       let done=false;
       const finish=(fn,value)=>{if(done)return;done=true;shared.consumers--;options.signal?.removeEventListener('abort',abort);fn(value);};
-      const abort=()=>finish(reject,options.signal.reason || error('STORAGE_READ_CANCELLED'));
+      const abort=()=>{
+        finish(reject,options.signal.reason || error('STORAGE_READ_CANCELLED'));
+        if(!shared.consumers){this.sharedReads.delete(key);shared.controller.abort(error('STORAGE_READ_CANCELLED'));}
+      };
       options.signal?.addEventListener('abort',abort,{once:true});
       shared.task.then(value=>{if(!done)finish(resolve,structuredClone(value));},reason=>finish(reject,reason));
     });
   }
-  localRequest(operation, input = {}, { requestId = randomUUID(), timeoutMs = storageCommandTimeout(this.options,operation,input), queueTimeoutMs = this.options.queueTimeoutMs } = {}) {
+  localRequest(operation, input = {}, { requestId = randomUUID(), timeoutMs = storageCommandTimeout(this.options,operation,input), queueTimeoutMs = this.options.queueTimeoutMs,signal } = {}) {
+    if(signal?.aborted)return Promise.reject(signal.reason);
+
     const workClass=storageWorkClass(operation,input),control=workClass==='control';
     const resourceClass=storageOperationContract(operation,input).resourceClass;
     try{this.pressure.assert(resourceClass);}catch(reason){return Promise.reject(reason);}
@@ -306,16 +356,54 @@ export class StorageManager extends EventEmitter {
       const slow = ["rss.fetch", "news.collect", "news.supplemental"].includes(operation) || (operation === "domain.call" && (["rss","advanced","map"].includes(input.service) || ["run","import"].includes(input.method)));
       const cpu = ["snapshot.countryCalculate","snapshot.marketConditionsCalculate","scenarios.prepare"].includes(operation) || (operation === "domain.call" && (CPU_SERVICES.has(input.service) || (input.service === "news" && ISOLATED_NEWS_METHODS.has(input.method))));
       const entry = { id: randomUUID(), encoded, bytes, resolve, reject, slow, cpu,capture:operation==='agent.snapshot',resourceClass,heavy:resourceClass==='heavy',workClass,control,pureRead:this.options.analysisWorker && isPureRead(operation,input),workflow:isAcquisitionWorkflow(operation,input),queuedAt:Date.now(),timeoutMs,queueTimeoutMs,diagnostic:{...diagnostic,workClass,resourceClass} };
+      entry.signal=signal;
+      entry.readOnly=isPureRead(operation,input);
+      if(this.volumes){
+        entry.plan=storagePeak(operation,input,bytes,this.volumes.policy);
+        entry.heavy ||= resourceClass==='maintenance';
+        entry.native=entry.readOnly&&entry.heavy&&['storage.verify','domain.call','agent.read','runtime.load'].includes(operation);
+        if(entry.plan){
+          this.volumes.reserve(entry.id,entry.plan);
+          if(entry.plan.costly)this.refreshBeforeDispatch(entry);
+        }
+      }
       entry.timer = setTimeout(() => this.expire(entry), queueTimeoutMs);
       this.pendingBytes += bytes; this.queue.push(entry); this.pump();
     });
+  }
+  refreshBeforeDispatch(entry){
+    entry.probing=true;
+    Promise.all(Object.keys(entry.plan.peaks).map(role=>this.volumes.refresh(role))).then(()=>{
+      entry.probing=false;entry.checkedAt=Date.now();this.pump();
+    });
+  }
+  dispatchRead(entry){
+    clearTimeout(entry.timer);
+    entry.startedAt=Date.now();
+    const controller=new AbortController();
+    const signal=entry.signal?AbortSignal.any([controller.signal,entry.signal]):controller.signal;
+    const cancel=()=>{
+      if(this.pressure.status().state!=='normal'||Atomics.load(new Int32Array(this.walPressureBuffer),0)===1||!this.volumes.status('SSD').valid){
+        entry.cancelling=true;
+        controller.abort(pressureError(this.pressure.status(),false));
+      }
+    };
+    this.pressure.on('sample',cancel);this.volumes.on('sample',cancel);
+    const task=Promise.resolve().then(()=>nativeTask({...JSON.parse(entry.encoded),databasePath:this.options.databasePath,
+      configuration:this.readConfiguration},{signal,timeoutMs:entry.timeoutMs,
+        onProgress:readChars=>{entry.readChars=readChars;entry.lastProgressAt=Date.now();}})).then(result=>({result}),error=>({error})).then(message=>{
+      this.pressure.off('sample',cancel);this.volumes.off('sample',cancel);this.nativeReads.delete(entry.id);
+      if(this.state==='failed')return;
+      this.handleMessage({...message,id:entry.id,durationMs:Date.now()-entry.startedAt,status:this.metadata});
+    });
+    this.nativeReads.set(entry.id,{controller,task});
   }
   pump() {
     if (!["ready", "closing"].includes(this.state)) return;
     const pressure=this.pressure.status();
     for(const entry of [...this.queue])if(!pressureAllows(pressure,entry.resourceClass)){
       this.queue.splice(this.queue.indexOf(entry),1);clearTimeout(entry.timer);this.pendingBytes-=entry.bytes;
-      this.pressure.withdraw(entry.id);
+      this.pressure.withdraw(entry.id);this.volumes?.finish(entry.id);
       this.metrics.rejected++;this.recordCommand(entry,'deferred','STORAGE_RESOURCE_PRESSURE');entry.reject(pressureError(pressure));
     }
     // Accepted commands retain their slots and outcomes. A delayed renewal is
@@ -334,7 +422,7 @@ export class StorageManager extends EventEmitter {
       // must not consume the two legacy slow slots and starve other sources.
       // Four cooperative acquisitions still leave room for commits and control.
       const acquisitionLimit=Math.min(4,Math.max(1,this.options.maxInFlight-2));
-      const locallyEligible=e=>(e.diagnostic.workClass!=='maintenance'||!this.active.size&&!this.queue.some(other=>other!==e&&other.diagnostic.workClass!=='maintenance'))&&(!e.workflow || acquisitionCount<acquisitionLimit)&&
+      const locallyEligible=e=>!e.probing&&(e.diagnostic.workClass!=='maintenance'||!this.active.size&&!this.queue.some(other=>other!==e&&other.diagnostic.workClass!=='maintenance'))&&(!e.workflow || acquisitionCount<acquisitionLimit)&&
         (!this.options.analysisWorker || ((!e.capture || cpuCount===0) && (!e.cpu || !captureActive)))&&
         (!e.slow || e.workflow || slowCount<Math.min(2,this.options.maxInFlight))&&
         (e.control || this.options.maxInFlight<=2 || this.active.size<this.options.maxInFlight-1)&&
@@ -349,9 +437,24 @@ export class StorageManager extends EventEmitter {
       const quick=this.queue.findIndex(e=>eligible(e)&&!e.slow);
       const index=urgent>=0?urgent:aged>=0?aged:quick>=0?quick:this.queue.findIndex(eligible);
       if(index < 0)break;
+      const selected=this.queue[index];
+      if(selected.plan?.costly && Date.now()-selected.checkedAt>this.volumes.policy.SSD.intervalMs){
+        this.refreshBeforeDispatch(selected);continue;
+      }
+      try{
+        selected.signal?.throwIfAborted();
+        if(!selected.plan && selected.resourceClass==='acquisition')this.pressure.assert('acquisition');
+        this.pressure.dispatch(selected.resourceClass);
+        if(selected.plan)this.volumes.dispatch(selected.id);
+      }catch(reason){
+        this.queue.splice(index,1);clearTimeout(selected.timer);this.pendingBytes-=selected.bytes;
+        this.volumes?.finish(selected.id);this.pressure.withdraw(selected.id);
+        this.metrics.rejected++;this.recordCommand(selected,'deferred',reason.code);selected.reject(reason);continue;
+      }
       const [entry] = this.queue.splice(index,1);this.controlBurst=entry.control?(this.controlBurst || 0)+1:0; this.active.set(entry.id, entry);
       if(entry.heavy)this.pressure.acquire(entry.id);
       entry.dispatchedAt=Date.now();
+      if(entry.native){this.dispatchRead(entry);continue;}
       try { this.worker.postMessage({ id: entry.id, encoded: entry.encoded, queueDeadline:entry.queuedAt+entry.queueTimeoutMs }); }
       catch { this.fail(error("STORAGE_WORKER_FAILED")); return; }
     }
@@ -388,6 +491,30 @@ export class StorageManager extends EventEmitter {
       Promise.resolve().then(() => {
         // Only our writer's cooperative acquisition boundary can request this
         // drain. It uses the existing checkpoint worker, never another writer.
+        if(message.operation==='storage.volumeBoundary'){
+          // The running acquisition already holds its disk reservation.
+          if(this.pressure.status().state!=='normal')throw pressureError(this.pressure.status(),false);
+          return this.volumes.boundary(message.input.id);
+        }
+        if(['storage.importInputs','storage.importVerify'].includes(message.operation)){
+          const id=message.input.id,entry=this.active.get(id);
+          if(!entry||entry.diagnostic.operation!=='storage.import'||this.nativeReads.has(id))throw error('STORAGE_INVALID_COMMAND');
+          const controller=new AbortController();
+          const signal=entry.signal?AbortSignal.any([controller.signal,entry.signal]):controller.signal;
+          signal.throwIfAborted();
+          const cancel=()=>{
+            if(this.pressure.status().state!=='normal'||Object.keys(entry.plan.peaks).some(role=>!this.volumes.status(role).valid))
+              controller.abort(pressureError(this.pressure.status(),false));
+          };
+          this.pressure.assert('maintenance');
+          this.pressure.on('sample',cancel);this.volumes.on('sample',cancel);
+          const task=Promise.resolve().then(()=>nativeTask({operation:message.operation==='storage.importInputs'?'file.inputs':'storage.verify',
+            databasePath:this.options.databasePath,input:message.input},{
+            signal,timeoutMs:Math.min(entry.timeoutMs,RUNTIME_POLICY.storage.providerTimeoutMs-1000)
+          })).finally(()=>{this.pressure.off('sample',cancel);this.volumes.off('sample',cancel);this.nativeReads.delete(id);});
+          this.nativeReads.set(id,{task:task.catch(()=>{}),controller});
+          return task;
+        }
         if(message.operation==='storage.walDrain'){
           if(this.options.analysisWorker||!this.checkpoint)throw error('STORAGE_CHECKPOINT_UNAVAILABLE');
           return this.checkpoint.request();
@@ -410,6 +537,7 @@ export class StorageManager extends EventEmitter {
     }
     const entry = this.active.get(message.id); if (!entry) return;
     this.active.delete(message.id); clearTimeout(entry.timer); this.pendingBytes -= entry.bytes;
+    this.volumes?.finish(entry.id,message.error?.code);
     this.pressure.release(entry.id);
     if (this.reconciliations.delete(entry.id)) {
       this.reconciliationMetrics.resolved++;
@@ -419,16 +547,20 @@ export class StorageManager extends EventEmitter {
     const {jobId:ignoredJob,fence:ignoredFence,...operationDiagnostic}=entry.diagnostic;
     const operationKey=JSON.stringify(operationDiagnostic);
     if (message.error) {
-      const code=message.error.code;
+      const code=typeof message.error.code==='string'?message.error.code:
+        entry.signal?.aborted?'STORAGE_READ_CANCELLED':'STORAGE_READ_FAILED';
       if(code==='STORAGE_RESOURCE_PRESSURE'){
-        this.metrics.rejected++;entry.reject(Object.assign(pressureError(this.pressure.status()),{notExecuted:message.error.notExecuted===true}));this.pump();return;
+        this.metrics.rejected++;entry.reject(message.error.details?.reason?diskError(message.error.details.reason,message.error.notExecuted===true):pressureError(this.pressure.status(),message.error.notExecuted===true));this.pump();return;
       }
       const category=code.startsWith("AGENT_")?"validation":/^(SIGNAL_ITEM_TOO_LARGE|NEWS_ITEM_TOO_LARGE|OUTPUT_TOO_LARGE)$/.test(code)?'transport':this.options.analysisWorker?'calculation':/^(SQLITE_|STORAGE_IDEMPOTENCY)/.test(code)?'write':'query';
       this.metrics.failuresByCategory[category]++;this.metrics.lastErrorCategory=category;this.metrics.lastErrorAt=new Date().toISOString();
       this.activeErrors.set(operationKey,{...entry.diagnostic,code,category,at:this.metrics.lastErrorAt});
       if(this.activeErrors.size>50)this.activeErrors.delete(this.activeErrors.keys().next().value);
       this.metrics.failed++; this.metrics.lastErrorCode = message.error.code; entry.reject(Object.assign(error(message.error.code), { statusCode: message.error.statusCode || 503, message: message.error.message || message.error.code, causeCode: message.error.causeCode, diagnostic: message.error.diagnostic,details:message.error.details || null })); }
-    else {this.metrics.lastSuccessAt=new Date().toISOString();this.metrics.lastOutputBytes=message.outputBytes ?? null;
+    else {
+      if(this.volumes && entry.diagnostic.operation==='domain.configure')this.readConfiguration=JSON.parse(entry.encoded).input;
+      if(this.readConfiguration && entry.diagnostic.operation==='domain.registry')this.readConfiguration.instruments=JSON.parse(entry.encoded).input.instruments;
+      this.metrics.lastSuccessAt=new Date().toISOString();this.metrics.lastOutputBytes=message.outputBytes ?? null;
       if(!this.options.analysisWorker&&(entry.diagnostic.operation==='market.persist.page'||entry.diagnostic.operation==='domain.call'&&entry.diagnostic.service==='candles'&&['append','upsert'].includes(entry.diagnostic.method))&&(message.result?.inserted||message.result?.updated))this.marketProjections?.schedule(0);
       this.activeErrors.delete(operationKey);
       if(['domain.call','agent.snapshot','scenarios.prepare','snapshot.countryCalculate','snapshot.marketConditionsCalculate'].includes(entry.diagnostic.operation))this.emit('productive');
@@ -439,6 +571,7 @@ export class StorageManager extends EventEmitter {
   expire(entry) {
     this.lastExpiredCommand={...entry.diagnostic,queuedAt:new Date(entry.queuedAt).toISOString(),elapsedMs:Date.now()-entry.queuedAt,executionMs:entry.startedAt?Date.now()-entry.startedAt:null,timeoutMs:entry.startedAt?entry.timeoutMs:entry.queueTimeoutMs,phase:this.active.has(entry.id)?(entry.startedAt?"executing":"dispatched"):"queued"};
     if (this.active.has(entry.id)) {
+      this.nativeReads.get(entry.id)?.controller.abort(error('STORAGE_READ_TIMEOUT'));
       if (!this.options.analysisWorker && entry.startedAt && !entry.reconciling &&
           entry.diagnostic.operation === "agent.call" && entry.diagnostic.method === "heartbeat" &&
           Date.now() < entry.startedAt + this.options.timeoutMs) {
@@ -475,7 +608,7 @@ export class StorageManager extends EventEmitter {
     const index = this.queue.indexOf(entry);
     if (index < 0) return;
     clearTimeout(entry.timer);this.queue.splice(index, 1); this.pendingBytes -= entry.bytes; this.metrics.failed++;
-    this.pressure.withdraw(entry.id);
+    this.pressure.withdraw(entry.id);this.volumes?.finish(entry.id);
     this.recordCommand(entry,"failed","STORAGE_QUEUE_TIMEOUT");
     entry.reject(error("STORAGE_QUEUE_TIMEOUT"));
   }
@@ -492,10 +625,11 @@ export class StorageManager extends EventEmitter {
     for (const entry of this.active.values()) { const code=entry.pureRead?'STORAGE_READ_TIMEOUT':'STORAGE_OUTCOME_UNKNOWN';clearTimeout(entry.timer); this.recordCommand(entry,"failed",code);entry.reject(Object.assign(error(code),{causeCode:reason.causeCode || reason.code,diagnostic:reason.diagnostic})); }
     const resourceOwners=[...this.active.keys()];this.active.clear();
     this.reconciliations.clear();
-    for (const entry of this.queue.splice(0)) { this.pressure.withdraw(entry.id);clearTimeout(entry.timer); this.recordCommand(entry,"failed","STORAGE_WORKER_FAILED");entry.reject(Object.assign(error("STORAGE_WORKER_FAILED"),{causeCode:reason.causeCode || reason.code,diagnostic:reason.diagnostic})); }
+    for (const entry of this.queue.splice(0)) { this.volumes?.finish(entry.id);this.pressure.withdraw(entry.id);clearTimeout(entry.timer); this.recordCommand(entry,"failed","STORAGE_WORKER_FAILED");entry.reject(Object.assign(error("STORAGE_WORKER_FAILED"),{causeCode:reason.causeCode || reason.code,diagnostic:reason.diagnostic})); }
     this.pendingBytes = 0;
-    this.termination = Promise.all([this.worker?.terminate(),this.checkpoint?.close()]).then(()=>{
-      for(const id of resourceOwners)this.pressure.release(id);
+    for(const {controller} of this.nativeReads.values())controller.abort(reason);
+    this.termination = Promise.all([this.worker?.terminate(),this.checkpoint?.close(),...[...this.nativeReads.values()].map(r=>r.task)]).then(()=>{
+      for(const id of resourceOwners){this.volumes?.finish(id);this.pressure.release(id);}
       this.pressure.off('available',this.resourcePump);this.pressure.off('change',this.resourcePump);
       if(!this.options.analysisWorker){try{releaseTerminatedWriter(this.options.databasePath,this.options.writerToken);}catch(error){this.metrics.ownershipCleanupError=error.code || 'STORAGE_LEASE_RELEASE_FAILED';}}
     });
@@ -514,7 +648,7 @@ export class StorageManager extends EventEmitter {
     this.closingRequested=true;
     await this.marketProjections?.stop();
     try{return await this.closeWorkers();}
-    finally{this.pressure.off('available',this.resourcePump);this.pressure.off('change',this.resourcePump);if(this.ownsPressure)await this.pressure.close();}
+    finally{this.pressure.off('available',this.resourcePump);this.pressure.off('change',this.resourcePump);if(this.ownsPressure)await this.pressure.close();if(this.ownsVolumes){this.volumes.off('sample',this.onVolume);delete this.pressure.volumes;await this.volumes.close();}}
   }
   async closeWorkers() {
     this.closingRequested=true;this.eventIndexAbort?.abort();if(this.eventIndexTask)await this.eventIndexTask;this.analysisRecoveryAbort?.abort();this.queryRecoveryAbort?.abort();

@@ -5,7 +5,7 @@ import { unsupportedDeploymentVariables, validateDeploymentEnvironment } from ".
 
 // Load before logger/build identity and other modules capture environment state.
 // Test processes and workers receive their settings from their owner.
-if(isMainThread && process.env.NODE_ENV !== "test") {
+if(isMainThread && process.env.NODE_ENV !== "test" && !process.argv.includes('--demo-local')) {
   if(process.env.OGID_MANAGED_CHILD !== "1")dotenv.config({path:fileURLToPath(new URL("../.env",import.meta.url)),quiet:true});
   validateDeploymentEnvironment(process.env);
   const unsupported=unsupportedDeploymentVariables(process.env);

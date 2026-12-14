@@ -45,7 +45,7 @@ export function readSqlActivity(buffer,now=Date.now()){
   }
   return {state:'updating'};
 }
-export function trackTransactions(database,activity,{beforeBegin=null,onSlowCommit=null,describeCommit=null,readCommitGeneration=null,now=()=>Number(process.hrtime.bigint())/1e6,slowCommitMs=1000}={}){
+export function trackTransactions(database,activity,{beforeBegin=null,onCommit=null,onSlowCommit=null,describeCommit=null,readCommitGeneration=null,now=()=>Number(process.hrtime.bigint())/1e6,slowCommitMs=1000}={}){
   const transaction=database.transaction.bind(database);
   const diagnostic=read=>{try{return read?.()??null;}catch{return null;}};
   database.transaction=fn=>{
@@ -58,6 +58,9 @@ export function trackTransactions(database,activity,{beforeBegin=null,onSlowComm
       try{const value=mode.apply(this,args);success=true;return value;}
       finally{
         const commitFinished=now();activity.finish(success);frames.pop();
+        if(success&&frame.outermost&&frame.commitStarted!==null){
+          try{onCommit?.(commitFinished-frame.commitStarted);}catch{/* Metrics cannot change a COMMIT. */}
+        }
         if(frame.outermost&&frame.commitStarted!==null&&commitFinished-frame.commitStarted>=slowCommitMs){
           // Publish counters and release tracker state before optional logging.
           // A diagnostic failure cannot change the result of a native commit.

@@ -26,14 +26,21 @@ export function getHealth(req, res) {
     metrics:websocket.metrics, activeConnections:[], lastConnection:null, lastDisconnection:null };
   const persistence = orchestrator?.getMarketHistoryStatus?.() || null;
 
-  const diagnostics=healthDiagnostics(res.app.locals,meta);
+  res.setHeader('Cache-Control','private, no-store');
+  const diagnostics=healthDiagnostics(res.app.locals,meta,Date.now(),storage);
+  const adminStorage=s=>{
+    if(!s)return s;
+    const {databasePath,nativeThreadId,analysis,queries,...safe}=s;
+    return {...safe,analysis:adminStorage(analysis),queries:adminStorage(queries)};
+  };
   res.json({
     ok: true,
     data: {
       status:diagnostics.operational.status==='ok'&&diagnostics.quality.status==='ok'?'ok':'degraded',diagnostics,
-      storage: administrative ? storage : storage && {state:storage.state,businessStorage:storage.businessStorage,lastErrorCode:storage.lastErrorCode,resourcePressure:storage.resourcePressure&&{state:storage.resourcePressure.state,critical:storage.resourcePressure.critical,reason:storage.resourcePressure.reason,ageMs:storage.resourcePressure.ageMs},marketProjections:storage.marketProjections&&{pending:storage.marketProjections.pending,failed:storage.marketProjections.failed,active:storage.marketProjections.active,lastCompletedAt:storage.marketProjections.lastCompletedAt},queue:storage.queue,queries:storage.queries&&{state:storage.queries.state,queue:storage.queries.queue,lastErrorCode:storage.queries.lastErrorCode},analysis:storage.analysis&&{state:storage.analysis.state,queue:storage.analysis.queue,lastErrorCode:storage.analysis.lastErrorCode}},
+      demo:res.app.locals.demo===true,
+      storage: administrative ? adminStorage(storage) : storage && {state:storage.state,businessStorage:storage.businessStorage,lastErrorCode:storage.lastErrorCode,resourcePressure:storage.resourcePressure&&{state:storage.resourcePressure.state,critical:storage.resourcePressure.critical,reason:storage.resourcePressure.reason,ageMs:storage.resourcePressure.ageMs},marketProjections:storage.marketProjections&&{pending:storage.marketProjections.pending,failed:storage.marketProjections.failed,active:storage.marketProjections.active,lastCompletedAt:storage.marketProjections.lastCompletedAt},queue:storage.queue,queries:storage.queries&&{state:storage.queries.state,queue:storage.queries.queue,lastErrorCode:storage.queries.lastErrorCode},analysis:storage.analysis&&{state:storage.analysis.state,queue:storage.analysis.queue,lastErrorCode:storage.analysis.lastErrorCode}},
       pipeline: res.app.locals.pipelineMonitor?.snapshot() || {},
-      server:{pid:process.pid,nodeVersion:process.version,startedAt:SERVER_STARTED_AT,memory:process.memoryUsage()},
+      server:administrative?{pid:process.pid,nodeVersion:process.version,startedAt:SERVER_STARTED_AT,memory:process.memoryUsage()}:{startedAt:SERVER_STARTED_AT},
       build: BACKEND_BUILD,
       effectiveSchemaVersion: storage?.migrations?.length ? Math.max(...storage.migrations.map(row=>Number(row.version))) : null,
       timestamp: new Date().toISOString(),

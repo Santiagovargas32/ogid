@@ -6,22 +6,22 @@ import {setTimeout as pause} from 'node:timers/promises';
 
 const states=['unknown','normal','degraded','recovering'];
 const reasons=[null,'low-memory','memory-pressure','io-pressure','critical-pressure','sample-unavailable'];
-export const createPressureBuffer=()=>new SharedArrayBuffer(64);
+export const createPressureBuffer=()=>new SharedArrayBuffer(80);
 export function writePressure(buffer,snapshot){
-  const ints=new Int32Array(buffer,0,4),values=new Float64Array(buffer,16,6);
+  const ints=new Int32Array(buffer,0,4),values=new Float64Array(buffer,16,8);
   Atomics.add(ints,0,1);
   ints[1]=states.indexOf(snapshot.state);ints[2]=snapshot.critical?1:0;ints[3]=Math.max(0,reasons.indexOf(snapshot.reason));
-  values.set([snapshot.sampledAt||0,snapshot.availableBytes??-1,snapshot.memoryFull??-1,snapshot.ioFull??-1,snapshot.since||0,snapshot.recoveringSince||0]);
+  values.set([snapshot.sampledAt||0,snapshot.availableBytes??-1,snapshot.memoryFull??-1,snapshot.ioFull??-1,snapshot.since||0,snapshot.recoveringSince||0,snapshot.cpuSome??-1,snapshot.ioWait??-1]);
   Atomics.add(ints,0,1);
 }
 export function readPressure(buffer,{now=Date.now(),staleMs=RUNTIME_POLICY.storage.resourcePressure.staleMs}={}){
-  const ints=new Int32Array(buffer,0,4),values=new Float64Array(buffer,16,6);
+  const ints=new Int32Array(buffer,0,4),values=new Float64Array(buffer,16,8);
   for(let n=0;n<4;n++){
     const seq=Atomics.load(ints,0);if(seq%2)continue;
-    const state=states[ints[1]]||'unknown',critical=ints[2]===1,reason=reasons[ints[3]],[sampledAt,availableBytes,memoryFull,ioFull,since,recoveringSince]=values.slice();
+    const state=states[ints[1]]||'unknown',critical=ints[2]===1,reason=reasons[ints[3]],[sampledAt,availableBytes,memoryFull,ioFull,since,recoveringSince,cpuSome,ioWait]=values.slice();
     if(seq!==Atomics.load(ints,0))continue;
     const fresh=sampledAt>0&&now>=sampledAt&&now-sampledAt<=staleMs;
-    return {state:fresh?state:'unknown',critical:fresh?critical:false,reason:!fresh?'sample-unavailable':state==='normal'?null:reason||'recovery-window',sampledAt:sampledAt||null,ageMs:sampledAt?Math.max(0,now-sampledAt):null,availableBytes:!sampledAt||availableBytes<0?null:availableBytes,memoryFull:!sampledAt||memoryFull<0?null:memoryFull,ioFull:!sampledAt||ioFull<0?null:ioFull,since:since||null,recoveringSince:recoveringSince||null};
+    return {state:fresh?state:'unknown',critical:fresh?critical:false,reason:!fresh?'sample-unavailable':state==='normal'?null:reason||'recovery-window',sampledAt:sampledAt||null,ageMs:sampledAt?Math.max(0,now-sampledAt):null,availableBytes:!sampledAt||availableBytes<0?null:availableBytes,memoryFull:!sampledAt||memoryFull<0?null:memoryFull,ioFull:!sampledAt||ioFull<0?null:ioFull,cpuSome:sampledAt&&cpuSome>=0?cpuSome:null,ioWait:sampledAt&&ioWait>=0?ioWait:null,since:since||null,recoveringSince:recoveringSince||null};
   }
   return {state:'unknown',critical:false,reason:'sample-updating',sampledAt:null,ageMs:null};
 }
@@ -52,8 +52,8 @@ export class PressurePolicy {
   }
 }
 
-export const pressureAllows=(status,kind)=>kind==='control'||kind==='commit'||kind==='read'||status.state==='normal'||kind==='journal'&&status.state!=='unknown'&&!status.critical;
-export function pressureError(status){return Object.assign(Error('Work deferred until host resources recover'),{code:'STORAGE_RESOURCE_PRESSURE',statusCode:503,retryAfterMs:1000,notExecuted:true,details:resourcePressureDetails({...status,notExecuted:true,retryAfterMs:1000})});}
+export const pressureAllows=(status,kind)=>kind==='control'||kind==='commit'||kind==='bounded-read'||status.state==='normal'||kind==='journal'&&status.state!=='unknown'&&!status.critical;
+export function pressureError(status,notExecuted=true){return Object.assign(Error('Work deferred until host resources recover'),{code:'STORAGE_RESOURCE_PRESSURE',statusCode:503,retryAfterMs:1000,notExecuted,details:resourcePressureDetails({...status,notExecuted,retryAfterMs:1000})});}
 
 // Long acquisitions yield only between committed pages. Admission at dispatch
 // cannot stop a running producer from creating more I/O than the host drains.
@@ -79,7 +79,13 @@ export class ResourceAdmission extends EventEmitter {
   }
   status(){return {...(this.enabled?readPressure(this.buffer,{now:this.now(),staleMs:this.policy.staleMs}):{state:'normal',critical:false,reason:null}),enabled:this.enabled,heavyActive:this.owner?1:0,deferred:this.rejected};}
   observe(sample){const previous=this.status();writePressure(this.buffer,this.evaluator.observe(sample,this.now()));this.changed(previous);}
-  changed(previous){const current=this.status();if(previous.state!==current.state||previous.critical!==current.critical)this.emit('change',current);this.emit('sample',current);}
+  changed(previous){const current=this.status();
+    if(current.state==='normal' && previous.state==='recovering')this.rampUntil=this.now()+3*this.policy.sampleIntervalMs;
+    const nextStage=this.rampDeferred&&this.now()>=this.nextAdmission&&current.state==='normal';
+    if(nextStage)this.rampDeferred=false;
+    if(nextStage||previous.state!==current.state||previous.critical!==current.critical)this.emit('change',current);
+    this.emit('sample',current);
+  }
   async start(){
     if(!this.enabled||this.worker)return;
     await new Promise((resolve,reject)=>{
@@ -90,7 +96,20 @@ export class ResourceAdmission extends EventEmitter {
       worker.on('exit',()=>{if(!this.closed){this.observe(null);if(!ready)reject(Error('Resource sampler exited'));}});
     });
   }
-  assert(kind){const status=this.status();if(!pressureAllows(status,kind)){this.rejected++;throw pressureError(status);}}
+  dispatch(kind){
+    if(!['acquisition','heavy','maintenance'].includes(kind)||!(this.now()<this.rampUntil))return;
+    if(this.now()<this.nextAdmission){this.rampDeferred=true;this.rejected++;throw pressureError({...this.status(),state:'recovering',reason:'recovery-window'});}
+    this.nextAdmission=this.now()+this.policy.sampleIntervalMs;
+  }
+  assert(kind){
+    const status=this.status();
+    if(!pressureAllows(status,kind)){this.rejected++;throw pressureError(status);}
+    // Includes scheduled provider work before the first storage command.
+    if(kind==='acquisition'&&this.volumes){
+      const p=this.volumes.policy;
+      this.volumes.check({peaks:{SSD:p.batchBytes*2+p.scratchBytes+p.recoveryBytes},optional:true});
+    }
+  }
   offer(id,queuedAt,eligible){if(eligible)this.waiters.set(id,queuedAt);else this.waiters.delete(id);}
   eligible(id){if(this.owner)return this.owner===id;let oldest=null,at=Infinity;for(const [key,value] of this.waiters)if(value<at){at=value;oldest=key;}return oldest===null||oldest===id;}
   withdraw(id){if(this.waiters.delete(id))this.emit('available');}

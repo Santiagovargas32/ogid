@@ -1,0 +1,55 @@
+const missing='sin datos';
+const fmt=(n,unit='',digits=1)=>Number.isFinite(n)?n.toFixed(digits)+' '+unit:missing;
+const mib=n=>Number.isFinite(n)?fmt(n/2**20,'MiB'):missing;
+const time=n=>Number.isFinite(n)?new Date(n).toLocaleString('es-ES'):missing;
+const reasons={
+  'wrong-mount':'montaje ausente o compartido','mount-changed':'cambió el montaje',
+  'read-only':'solo lectura','inodes':'sin inodos','quota-pause':'cuota al 90 %',
+  'no-margin':'sin margen','insufficient-space':'pico superior al margen',
+  'probe-timeout':'disco sin respuesta','sample-stale':'medición caducada',
+  'probe-failed':'falló la medición','permission':'sin permiso','symlink':'enlace simbólico',
+  'write-failed':'fallo de escritura','sample-unavailable':missing,'inventory-limit':'inventario incompleto',
+  'critical-pressure':'presión crítica','memory-pressure':'presión de memoria',
+  'low-memory':'memoria insuficiente','io-pressure':'espera de E/S','recovery-window':'recuperación gradual'
+};
+export function resourceCards(storage={}){
+  const v=storage?.volumes;
+  if(!v)return [];
+  const cards=['SSD','HDD'].map(role=>{
+    const d=v[role]||{};
+    const state=d.paused?'en pausa':d.archiveNeeded?'preparar archivo':'disponible';
+    const reason=reasons[d.reason]??(d.reason?'medición fallida':state);
+    const rate=d.growthBytesPerSecond;
+    return {title:role+' · '+(d.simulated?'simulado':'medición real')+' · '+state,lines:[
+      (d.reason?reason:'Ocupación '+fmt(d.usedBytes==null?null:100*d.usedBytes/d.quotaBytes,'%'))+(d.archiveNeeded?' · archivo necesario':''),
+      'Uso '+mib(d.usedBytes)+' / '+mib(d.quotaBytes)+' · margen '+mib(d.marginBytes),
+      'Libre utilizable '+mib(d.availableBytes)+' · reserva mínima '+mib(d.floorBytes),
+      'Asignado '+mib(d.allocatedBytes)+' · lógico '+mib(d.logicalBytes)+' · E/S en curso '+(d.deviceQueue??missing),
+      'Pico adicional '+mib(d.lastPeakBytes)+' · pendiente '+mib(d.pendingBytes),
+      'Última medición '+time(d.sampledAt)+' · edad '+fmt(d.ageMs==null?null:d.ageMs/1000,'s'),
+      'Crecimiento '+(Number.isFinite(rate)?fmt(rate*3600/2**20,'MiB/h'):missing)+' · hasta el límite '+fmt(d.secondsToLimit,'s',0),
+      d.paused?'Reanudar con montaje válido, escritura disponible y margen para el lote.':'Aviso al '+v.warningPercent+' % · pausa opcional al '+v.pausePercent+' %'
+    ]};
+  });
+  const p=storage.resourcePressure||{}, w=storage.walCheckpoint||{}, worker=storage.worker||{};
+  const lanes=[storage,storage.queries,storage.analysis].filter(Boolean);
+  const oldest=lanes.map(l=>l.oldestReader).filter(Boolean).sort((a,b)=>b.ageMs-a.ageMs)[0];
+  const pending=w.lastProbe??w.lastResult;
+  const last=v.lastDeferred;
+  cards.push({title:'WAL y cola',lines:[
+    'WAL físico '+mib(v.SSD?.walBytes)+' · sin checkpoint '+mib(pending?.pendingBytes)+(w.backpressure?' · WAL retenido':''),
+    'Reutilizable dentro de SQLite '+mib(worker.reusablePages*worker.pageSize),
+    'COMMIT '+fmt(storage.recentCommands?.findLast(c=>Number.isFinite(c.commitMs))?.commitMs??worker.lastCommitMs,'ms',2)+' · checkpoint '+fmt(w.lastResult?.durationMs,'ms',2),
+    'En cola '+lanes.reduce((s,l)=>s+(l.queue?.pending??0),0)+' · espera más larga '+fmt(Math.max(...lanes.map(l=>l.queue?.oldestMs??0)),'ms'),
+    oldest?'Lector más antiguo '+fmt(oldest.ageMs,'ms')+' · último progreso '+time(oldest.lastProgressAt):'Sin lectores activos'
+  ]});
+  cards.push({title:'Presión · '+(p.critical?'crítica':({normal:'normal',degraded:'degradada',recovering:'recuperando'})[p.state]||missing),lines:[
+    'RAM disponible '+mib(p.availableBytes)+' · muestra '+time(p.sampledAt),
+    'PSI 10 s · E/S '+fmt(p.ioFull,'%')+' · memoria '+fmt(p.memoryFull,'%')+' · CPU '+fmt(p.cpuSome,'%'),
+    'Espera de CPU por E/S '+fmt(p.ioWait,'%')+' · trabajos aplazados '+((v.deferred||0)+(p.deferred||0)),
+    p.reason?reasons[p.reason]||missing:'Último aplazamiento por disco · '+(last?last.role+' · '+(reasons[last.reason]||missing):'ninguno'),
+    'Tras presión o fallo de escritura, reanudar por etapas con '+fmt(v.recoveryMs/1000,'s',0)+' estables.',
+    'El estado del servicio no mide la confianza editorial.'
+  ]});
+  return cards;
+}

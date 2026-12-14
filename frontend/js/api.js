@@ -102,7 +102,7 @@ export const api = {
   getDashboardBootstrap:(params={},options={})=>request('/api/intel/bootstrap',{profile:'dashboard-v1',...params},{...options,revalidate:true,cache:'no-cache'}),
   getSyncSnapshot: (params = {}, options = {}) => request("/api/intel/sync", params, { ...options, cache: "no-store" }),
   getSyncChanges: (params = {}, options = {}) => request("/api/intel/changes", params, { ...options, cache: "no-store" }),
-  getHealth: (options = {}) => request("/api/health", {}, options),
+  getHealth: (options = {}) => request("/api/health", {}, {...options,cache:"no-store"}),
   getSnapshot: (params = {}, options = {}) => request("/api/intel/snapshot", params, options),
   getAdvancedJobStatus:(params={},options={})=>request("/api/intel/advanced-snapshot/status",params,{...options,cache:"no-store"}),
   getAdvancedIntelligenceSnapshot: (params = {}, options = {}) => request("/api/intel/advanced-snapshot", params, { ...options, cache: "no-store" }),

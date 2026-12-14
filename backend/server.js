@@ -1203,6 +1203,11 @@ export function createAppServer(overrides = {}) {
 
 export async function run(overrides = {}) {
   const args=process.argv.slice(2),runtimeLimitMs=readRuntimeLimit(args);
+  if(args.includes('--demo-local')){
+    if(args.some(arg=>arg!=='--demo-local'&&!arg.startsWith('--run-for-ms=')))throw Error('Invalid local demo option');
+    const {runDemo}=await import('./localDemo.js');
+    return runDemo(runtimeLimitMs);
+  }
   const diagnosticProfile=readMaintenanceProfile(args,{runtimeLimitMs,
     agentMode:args.some(arg=>arg==='--maintenance-advanced'||arg.startsWith('--maintenance-advanced='))?loadAgentConfig().mode:null});
   if(diagnosticProfile){

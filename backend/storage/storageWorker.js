@@ -39,6 +39,7 @@ import {nativeThreadId} from './nativeWait.js';
 import {MarketProjectionRepository} from './marketProjections.js';
 import {readPressure,pressureAllows,pressureError,waitForAcquisitionResources} from './resourceAdmission.js';
 const nativeId=nativeThreadId();
+let lastCommitMs=null;
 let database, migrations, version, runtime,walAcquisitionBudget,activity;
 let diagnostics,lastDiagnosticsCompletedAt=0,lastCompletedCommand,lastFailedCommand;
 const activeCommands=new Map();
@@ -47,7 +48,8 @@ const workflows=new Map();
 function telemetry(){
   if(!workerData.businessEnabled && !diagnostics){diagnostics=readDatabaseDiagnostics(database);lastDiagnosticsCompletedAt=Date.now();}
   const memory=process.memoryUsage();
-  parentPort.postMessage({type:"telemetry",worker:{threadId,walBytes:size(`${workerData.databasePath}-wal`),walAcquisitionBudget:walAcquisitionBudget?.status()||null,heartbeatAt:new Date().toISOString(),memory:{heapUsed:memory.heapUsed,heapTotal:memory.heapTotal,external:memory.external,arrayBuffers:memory.arrayBuffers},activeCommands:[...activeCommands.values()],lastCompletedCommand,lastFailedCommand,database:diagnostics,rss:runtime?.rssDiagnostics || null,eventIndex:runtime?.registryDiagnostics || null,news:{corpus:runtime?.newsCorpus?.lastDiagnostics ? {...runtime.newsCorpus.lastDiagnostics,payloadCache:runtime.newsCorpus.payloadCache.status()} : null,collection:runtime?.newsPipeline?.diagnostics || null,projection:runtime?.newsPipeline?.projectionDiagnostics || null,supplemental:runtime?.newsPipeline?.supplementalDiagnostics || null}}});
+  parentPort.postMessage({type:"telemetry",worker:{threadId,lastCommitMs,pageSize:database.pragma('page_size',{simple:true}),
+    pageCount:database.pragma('page_count',{simple:true}),reusablePages:database.pragma('freelist_count',{simple:true}),walBytes:size(`${workerData.databasePath}-wal`),walAcquisitionBudget:walAcquisitionBudget?.status()||null,heartbeatAt:new Date().toISOString(),memory:{heapUsed:memory.heapUsed,heapTotal:memory.heapTotal,external:memory.external,arrayBuffers:memory.arrayBuffers},activeCommands:[...activeCommands.values()],lastCompletedCommand,lastFailedCommand,database:diagnostics,rss:runtime?.rssDiagnostics || null,eventIndex:runtime?.registryDiagnostics || null,news:{corpus:runtime?.newsCorpus?.lastDiagnostics ? {...runtime.newsCorpus.lastDiagnostics,payloadCache:runtime.newsCorpus.payloadCache.status()} : null,collection:runtime?.newsPipeline?.diagnostics || null,projection:runtime?.newsPipeline?.projectionDiagnostics || null,supplemental:runtime?.newsPipeline?.supplementalDiagnostics || null}}});
   // Historical counts are read work, never part of the business writer's
   // heartbeat. Sample only an idle reader, and schedule from completion: a cold
   // sample taking longer than the interval must not trigger continuous rescans.
@@ -58,7 +60,21 @@ function telemetry(){
   }
 }
 const rpcPending=new Map();
-function rpc(operation,input){return new Promise((resolve,reject)=>{const commandId=storageExecutionContext.getStore()?.commandId;if(operation==='analysis.persist'&&commandId)parentPort.postMessage({type:'command-phase',id:commandId,phase:'persisting'});const id=randomUUID(),timer=setTimeout(()=>{rpcPending.delete(id);reject(Object.assign(new Error("Provider deadline"),{code:"STORAGE_PROVIDER_TIMEOUT"}));},RUNTIME_POLICY.storage.providerTimeoutMs);rpcPending.set(id,{resolve,reject,timer});parentPort.postMessage({type:"rpc",id,operation,input});});}
+function rpc(operation,input){
+  return new Promise((resolve,reject)=>{
+    const commandId=storageExecutionContext.getStore()?.commandId;
+    if(operation==='analysis.persist'&&commandId)parentPort.postMessage({type:'command-phase',id:commandId,phase:'persisting'});
+    // The manager owns the native deadline. A second timer here could return
+    // an error and release the heavy slot while the child was still exiting.
+    const native=operation==='storage.importInputs'||operation==='storage.importVerify';
+    const id=randomUUID(),timer=native?null:setTimeout(()=>{
+      rpcPending.delete(id);
+      reject(Object.assign(new Error("Provider deadline"),{code:"STORAGE_PROVIDER_TIMEOUT"}));
+    },RUNTIME_POLICY.storage.providerTimeoutMs);
+    rpcPending.set(id,{resolve,reject,timer});
+    parentPort.postMessage({type:"rpc",id,operation,input});
+  });
+}
 const fail = code => { throw Object.assign(new Error(code), { code }); };
 function size(file) { try { return statSync(file).size; } catch (error) { if (error.code === "ENOENT") return 0; throw error; } }
 function status() {
@@ -74,6 +90,10 @@ function pipelineRecord(input) {
   return { runId: input.runId, persisted: true };
 }
 function execute(operation, input, requestId, commandId) {
+  if(operation==='demo.seed'||operation==='demo.news'){
+    if(!workerData.localDemo || (workerData.analysisWorker&&operation==='demo.seed'))fail('STORAGE_INVALID_COMMAND');
+    return import('./demoNews.js').then(({demoNews})=>demoNews(database,operation));
+  }
   if(operation.startsWith('continuation.')){
     const method=operation.slice('continuation.'.length);
     if(!['admit','claim','renew','advance','release','get','pending','scope','notModifiedPage','financialAdmit','financialPage','pollReserve','pollStage','pollPage','marketPresent','marketQuoteReserve','researchAwarenessAdmit','researchAwarenessPage','signalStage','signalApply','scenarioStage','scenarioApply','scenarioFramePrepare'].includes(method))fail('STORAGE_UNKNOWN_OPERATION');
@@ -156,7 +176,11 @@ function execute(operation, input, requestId, commandId) {
     if(input.service === "admin" && input.method === "historyRevision") return runtime.adminHistoryRevision(input.args?.[0]);
     return runtime.call({...input,requestId});
   }
-  if(operation === "storage.import") return importLegacy(database,runtime,input);
+  if(operation === "storage.import")return importLegacy(database,runtime,input,workerData.volumeFence?{
+    read:paths=>rpc('storage.importInputs',{id:commandId,paths}),
+    boundary:()=>rpc('storage.volumeBoundary',{id:commandId}),
+    verify:()=>rpc('storage.importVerify',{id:commandId})
+  }:null);
   if(operation === "runtime.save") return runtime.save(input.kind,input.payload);
   if(operation === "runtime.load") return runtime.load(input.kind,input.options);
   if(operation === "rss.fetch") return runtime.fetchRss(input);
@@ -208,6 +232,7 @@ try {
   mkdirSync(path.dirname(workerData.databasePath), { recursive: true, mode: 0o700 });
   database = new Database(workerData.databasePath, { readonly:workerData.analysisWorker, fileMustExist:workerData.analysisWorker, timeout: workerData.busyTimeoutMs });
   if(!workerData.analysisWorker)chmodSync(workerData.databasePath, 0o600);
+  if(workerData.volumeFence)database.pragma('temp_store=MEMORY');
   version = database.prepare("SELECT sqlite_version() AS v").get().v;
   const [major, minor, patch] = version.split(".").map(Number);
   if (major < 3 || (major === 3 && (minor < 51 || (minor === 51 && patch < 3)))) fail("STORAGE_SQLITE_VERSION");
@@ -220,9 +245,9 @@ try {
   }
   activity=workerData.analysisWorker?null:new SqlActivity(workerData.sqlActivityBuffer);
   if(activity && workerData.commitBuffer)activity.commits=new CommitActivity(workerData.commitBuffer);
-  const beforeWrite=workerData.analysisWorker?null:walWriteGuard(database,workerData.walPressureBuffer);
+  const beforeWrite=workerData.analysisWorker?null:walWriteGuard(database,workerData.walPressureBuffer,workerData.volumeFence,workerData.volumeStaleMs);
   cacheStatements(database,256,{activity,beforeWrite,onSlow:(sql,durationMs)=>log.warn("storage_slow_sql",{threadId,readOnly:workerData.analysisWorker,durationMs:Math.round(durationMs),sql:sql.replace(/'(?:''|[^'])*'/g,"?").slice(0,240)})});
-  if(activity)trackTransactions(database,activity,{beforeBegin:beforeWrite,
+  if(activity)trackTransactions(database,activity,{beforeBegin:beforeWrite,onCommit:ms=>{lastCommitMs=ms;},
     describeCommit:()=>slowCommitCommand(storageExecutionContext.getStore(),activeCommands),
     readCommitGeneration:()=>readCommits(workerData.commitBuffer)?.generation??null,
     onSlowCommit:(durationMs,details)=>log.warn('storage_slow_commit',{threadId,nativeThreadId:nativeId,durationMs:Math.round(durationMs),synchronous:'FULL',autoCheckpoint:0,...details})});
@@ -281,8 +306,13 @@ try {
         const finishPacing=walAcquisitionBudget.beginWorkflow();
         try{
         result=await operationContext.run({signal:controller.signal,waitForResources:async()=>{
+          if(database.inTransaction)fail('STORAGE_WAL_BUDGET_IN_TRANSACTION');
           await waitForAcquisitionResources(workerData.resourcePressureBuffer,controller.signal);
           await walAcquisitionBudget.wait(controller.signal);
+          if(workerData.volumeFence){
+            if(database.inTransaction)fail('STORAGE_WAL_BUDGET_IN_TRANSACTION');
+            await rpc('storage.volumeBoundary',{id:message.id});
+          }
           await waitForAcquisitionResources(workerData.resourcePressureBuffer,controller.signal);
         },committed:count=>{
           completed+=count;parentPort.postMessage({type:"command-progress",id:message.id,completed,at:Date.now()});
@@ -292,7 +322,7 @@ try {
       });
       const cpu = cpuStart && epoch===commandEpoch ? process.threadCpuUsage(cpuStart) : null;
       const cpuMs = cpu ? (cpu.user + cpu.system) / 1000 : null;
-      parentPort.postMessage({ id: message.id, result, durationMs: performance.now() - start, cpuMs, outputBytes:Buffer.byteLength(JSON.stringify(result ?? null)),commitMs:runtime.lastCommitMs ?? null,validationMs:runtime.lastValidationMs ?? null, status: status() });
+      parentPort.postMessage({ id: message.id, result, durationMs: performance.now() - start, cpuMs, outputBytes:Buffer.byteLength(JSON.stringify(result ?? null)),commitMs:lastCommitMs,validationMs:runtime.lastValidationMs ?? null, status: status() });
       lastCompletedCommand={...command,completedAt:new Date().toISOString(),durationMs:performance.now()-start,cpuMs};
     } catch (error) {
       lastFailedCommand={...activeCommands.get(message.id),failedAt:new Date().toISOString(),code:error.code || "STORAGE_COMMAND_FAILED"};

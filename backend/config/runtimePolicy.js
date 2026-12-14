@@ -211,6 +211,13 @@ export const RUNTIME_POLICY = freeze({
     maintenanceTimeoutMs: 300000,
     checkpointSoftBytes: 4194304,
     checkpointHardBytes: 134217728,
+    volumeBudget: {
+      SSD: {quotaBytes: 4 * 2**30, floorBytes: 20 * 2**30, intervalMs: 1000},
+      HDD: {quotaBytes: 40 * 2**30, floorBytes: 50 * 2**30, intervalMs: 5000},
+      archiveMount: '/srv/bitcoin', archiveDirectory: 'ogid/radar',
+      warningPercent: 75, pausePercent: 90, staleMs: 10000, probeTimeoutMs: 2000,
+      recoveryBytes: 32 * 2**20, batchBytes: 16 * 2**20, scratchBytes: 8 * 2**20
+    },
     resourcePressure: {
       sampleIntervalMs: 1000,
       staleMs: 10000,

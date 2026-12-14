@@ -1,0 +1,80 @@
+import {onArchiveVolume} from './volumeGuard.js';
+import {join,resolve,sep} from 'node:path';
+import {RUNTIME_POLICY} from '../config/runtimePolicy.js';
+import {ResourceAdmission,pressureError} from './resourceAdmission.js';
+import {VolumeBudget,diskError} from './volumeBudget.js';
+import {nativeTask,usesArchive} from './resourceWork.js';
+import {randomUUID} from 'node:crypto';
+
+// For explicit operator actions only. Online callers pass the existing manager
+// to share its writer's admissions. Standalone commands never open a writer.
+export async function admittedMaintenance(operation,filename,input={},manager,{signal}={}){
+  signal?.throwIfAborted();
+  const databasePath=resolve(filename);
+  const policy=manager?.volumes?.policy??RUNTIME_POLICY.storage.volumeBudget;
+  const remote=p=>onArchiveVolume(p,policy.archiveMount);
+  const source=remote(databasePath)?'HDD':'SSD';
+  const destination=input.destination?resolve(input.destination):null;
+  const target=destination&&remote(destination)?'HDD':'SSD';
+  const legacy=operation.startsWith('file.legacy');
+  const writing=operation==='file.copy'||operation==='file.legacyBackup';
+  const timeoutMs=RUNTIME_POLICY.storage.maintenanceTimeoutMs;
+  const pressure=manager?.pressure??new ResourceAdmission();
+  // Existing isolated test commands use tmpfs and do not represent the pilot
+  // disks. Tests of admission provide an enabled manager with measured volumes.
+  const standalone=!manager;
+  const volumes=standalone?(process.env.NODE_ENV==='test'?null:new VolumeBudget({
+    databasePath:source==='SSD'?databasePath:join(process.cwd(),'data/sqlite/ogid.sqlite')
+  })):manager.volumes;
+  const id=randomUUID(),abort=new AbortController();
+  const options={signal:signal?AbortSignal.any([signal,abort.signal]):abort.signal,timeoutMs};
+  const stop=()=>abort.abort(pressureError(pressure.status(),!writing));
+  const check=()=>{
+    if(pressure.status().state!=='normal')stop();
+    for(const role of affected)if(volumes && !volumes.status(role).valid)stop();
+  };
+  const affected=new Set([source,...(writing?[target]:[])]);
+  if(legacy&&usesArchive(input.paths,policy.archiveMount))affected.add('HDD');
+  let reserved=false,started=false,failureCode;
+  try {
+    if(standalone){await pressure.start();await volumes?.start();}
+    pressure.assert('maintenance');
+    if(!pressure.acquire(id))throw diskError('maintenance-busy');
+    pressure.on('sample',check);
+    if(volumes){
+      await Promise.all([...affected].map(role=>volumes.refresh(role)));
+      volumes.on('sample',check);
+      check();options.signal.throwIfAborted();
+      if(destination && target==='HDD'&&!destination.startsWith(join(policy.archiveMount,policy.archiveDirectory)+sep))throw diskError('wrong-mount');
+      const peaks=Object.fromEntries([...affected].map(role=>[role,0]));
+      if(writing){
+        let size=policy.batchBytes*8;
+        if(!legacy){
+          const measure=await nativeTask({operation:'file.measure',databasePath,input:{destination}},options);
+          const from=volumes.disks[source].last.dev,to=volumes.disks[target].last.dev;
+          if((source===target)!==(measure.sourceDevice===measure.targetDevice) ||
+            from!=null&&from!==measure.sourceDevice || to!=null&&to!==measure.targetDevice)throw diskError('wrong-mount');
+          size=measure.bytes;
+        }
+        peaks[target]=size+policy.recoveryBytes+policy.scratchBytes;
+      }
+      volumes.reserve(id,{peaks,writes:writing,optional:true});reserved=true;
+      volumes.dispatch(id);
+    }
+    options.signal.throwIfAborted();
+    started=true;
+    const targetDev=writing&&volumes?volumes.disks[target].last.dev:null;
+    return await nativeTask({operation,databasePath,targetDev,input:{...input,destination,maxBytes:policy.batchBytes*8}},options);
+  } catch(error){
+    failureCode=error.code;
+    if(writing&&started)throw Object.assign(Error('Check candidate before retrying'),{
+      code:'STORAGE_OUTCOME_UNKNOWN',causeCode:error.code,notExecuted:false
+    });
+    throw error;
+  } finally {
+    pressure.off('sample',check);volumes?.off('sample',check);
+    if(reserved)volumes.finish(id,failureCode);
+    pressure.release(id);
+    if(standalone){await volumes?.close();await pressure.close();}
+  }
+}
