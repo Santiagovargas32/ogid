@@ -25,7 +25,7 @@ for (const resource of ['/tmp/.write-probe', '/home/isolated/.write-probe']) {
   assert.equal(fs.readFileSync(resource, 'utf8'), 'within boundary');
   fs.unlinkSync(resource);
 }
-for (const name of ['ajv', 'cheerio', 'express', 'better-sqlite3']) {
+for (const name of ['ajv', 'parse5', 'parse5-htmlparser2-tree-adapter', 'htmlparser2', 'dom-serializer', 'express', 'better-sqlite3']) {
   assert.match(resolveProject.resolve(name), /^\/work\/backend\/node_modules\//);
 }
 const db = new (resolveProject('better-sqlite3'))(':memory:');

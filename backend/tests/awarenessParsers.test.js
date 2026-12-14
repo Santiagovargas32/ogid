@@ -266,3 +266,29 @@ test("USGS GeoJSON never promotes the null-island sentinel into an exact map poi
   }), { observedAt: "2026-07-29T20:02:00Z" });
   assert.equal(event.location, null);
 });
+
+test("Atom preserves CDATA, XML entities and canonical links and ignores nested entries", () => {
+  const events = parseAwarenessSource(`<feed xmlns="http://www.w3.org/2005/Atom">
+    <title>Updates</title>
+    <entry><id>urn:abc</id><title>Shipping &amp; travel</title>
+      <link href="https://example.test/notice"/><updated>2026-07-29T12:00:00Z</updated>
+      <summary><![CDATA[Port bulletin]]></summary></entry>
+    <other><entry><title>Unrelated</title><link href="https://example.test/other"/></entry></other>
+    </feed>`, source({ adapter: "rss" }), { observedAt: "2026-07-29T22:00:00.000Z" });
+  assert.equal(events.length, 1);
+  assert.equal(events[0].title, "Shipping & travel");
+  assert.equal(events[0].summary, "Port bulletin");
+  assert.equal(events[0].canonicalUrl, "https://example.test/notice");
+});
+
+test("calendar text keeps inline joins, separates dates and ignores script and template content", () => {
+  const events = parseAwarenessSource(`<div class="row"><a href="/news/item#ref"><span>FO</span>MC Press Conference</a>
+    <script>July 21, 2026</script><span>July 29, 2026</span><em>2:30 p.m.</em>
+    <template><a href="/hidden">FOMC speech</a></template></div>`,
+    source({ adapter: "fed-calendar-html" }), { observedAt: "2026-07-29T22:00:00.000Z" });
+  assert.equal(events.length, 1);
+  assert.equal(events[0].title, "FOMC Press Conference");
+  assert.equal(events[0].scheduledAt, "2026-07-29T18:30:00.000Z");
+  assert.equal(events[0].canonicalUrl, "https://www.federalreserve.gov/news/item");
+  assert.doesNotMatch(events[0].summary, /July 21|speech/);
+});

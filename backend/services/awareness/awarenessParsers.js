@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 import { officialReleaseKind } from "./awarenessClassification.js";
-import * as cheerio from "cheerio";
+import { parse as parseHtml } from "parse5";
+import { adapter } from "parse5-htmlparser2-tree-adapter";
+import { DomUtils, parseDocument } from "htmlparser2";
+import serializeXml from "dom-serializer";
 import { detectCountryMentions, getCountryByIso2 } from "../../utils/countryCatalog.js";
 import { sanitizeArticleContent } from "../news/newsContentSanitizer.js";
 import { parseFeedArticles } from "../news/providers/rssProvider.js";
@@ -38,18 +41,49 @@ function cleanText(value = "") {
   return String(value || "").replace(/\s+/g, " ").trim();
 }
 
+// Keep the same HTML tree and XML options without a general CSS query engine.
+const hiddenElements = new Set(["script", "style", "noscript", "iframe", "object", "embed", "template"]);
+const rowClasses = new Set(["eventlist__event", "row", "card", "views-row"]);
+const classes = (node) => (node.attribs?.class || "").split(/[ \t\n\r\f]+/);
+const hasClass = (name) => (node) => classes(node).includes(name);
+const descendants = (node, match) => DomUtils.findAll(match, node?.children ?? []);
+const link = (node) => node.name === "a" && Object.hasOwn(node.attribs, "href");
+const eventTitle = hasClass("eventlist__event__title");
+const isHeading = (node) => ["a", "h3", "h4", "h5"].includes(node.name) || eventTitle(node);
+
 function loadSafeHtml(body = "") {
-  const $ = cheerio.load(body);
-  $("script,style,noscript,iframe,object,embed,template").remove();
-  return $;
+  const page = parseHtml(body, { treeAdapter: adapter });
+  for (const node of descendants(page, (child) => hiddenElements.has(child.name))) {
+    DomUtils.removeElement(node);
+  }
+  return page;
 }
 
-function elementText($, element) {
-  const clone = $(element).clone();
-  clone.find("*").each((_index, child) => {
-    clone.find(child).before(" ").after(" ");
-  });
-  return cleanText(clone.text());
+function closest(element, predicate) {
+  for (let node = element; node; node = node.parent) {
+    if (node.name && predicate(node)) return node;
+  }
+  return null;
+}
+
+// Text used for dates separates adjacent tags. Text used for titles preserves inline joins.
+function elementText(node, spaced = true) {
+  const space = { type: "text", data: " " };
+  const stack = [node];
+  const parts = [];
+  while (stack.length) {
+    const item = stack.pop();
+    if (!item) continue;
+    if (item.type === "text") parts.push(item.data);
+    else if (item.children) {
+      if (spaced && item.name) {
+        parts.push(" ");
+        stack.push(space);
+      }
+      for (let i = item.children.length - 1; i >= 0; i--) stack.push(item.children[i]);
+    }
+  }
+  return cleanText(parts.join(""));
 }
 
 function canonicalUrl(value, sourceUrl) {
@@ -361,8 +395,8 @@ function parseRssEvents(body, source, observedAt) {
 
 function scopedFeedDocument(body = "") {
   const document = String(body || "").replace(/^\uFEFF/, "").trim();
-  const $ = cheerio.load(document, { xmlMode: true, decodeEntities: false });
-  const roots = $.root().children().toArray().filter((node) => node.type === "tag");
+  const xml = parseDocument(document, { xmlMode: true, decodeEntities: false });
+  const roots = xml.children.filter((node) => node.type === "tag");
   if (roots.length !== 1) throw new Error("awareness-rss-envelope-invalid");
   const root = roots[0];
   const rootName = String(root.name || "").toLowerCase();
@@ -372,12 +406,12 @@ function scopedFeedDocument(body = "") {
     throw new Error("awareness-rss-envelope-invalid");
   }
 
-  const directChildren = (element, name) => $(element).children().toArray()
+  const directChildren = (element, name) => element.children
     .filter((node) => node.type === "tag" && String(node.name || "").toLowerCase() === name);
-  const serialize = (nodes) => nodes.map((node) => $.xml(node)).join("");
+  const serialize = (nodes) => nodes.map((node) => serializeXml(node, { xmlMode: true, decodeEntities: false })).join("");
   if (rootName === "rss") {
     const channels = directChildren(root, "channel");
-    const elementChildren = $(root).children().toArray().filter((node) => node.type === "tag");
+    const elementChildren = root.children.filter((node) => node.type === "tag");
     if (channels.length !== 1 || elementChildren.length !== 1) throw new Error("awareness-rss-envelope-invalid");
     const channel = channels[0];
     return `<rss><channel>${serialize(directChildren(channel, "title").slice(0, 1))}${serialize(directChildren(channel, "item"))}</channel></rss>`;
@@ -388,8 +422,8 @@ function scopedFeedDocument(body = "") {
   return `<rdf:RDF>${serialize(directChildren(root, "channel").slice(0, 1))}${serialize(directChildren(root, "item"))}</rdf:RDF>`;
 }
 
-function extractPageMonthYear($) {
-  const match = elementText($, $("body")).match(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20\d{2})\b/i);
+function extractPageMonthYear(document) {
+  const match = elementText(descendants(document, (node) => node.name === "body")[0]).match(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20\d{2})\b/i);
   return match ? { month: MONTHS[match[1].toLowerCase()], year: Number(match[2]) } : {};
 }
 
@@ -409,23 +443,23 @@ function parseFedReleaseDateTime(context, source, page = {}, releaseColumn = "")
   }
 }
 
-function candidateContainer($, element) {
-  const candidate = $(element).closest("tr, article, li, .eventlist__event, .row, .card, .views-row");
-  return candidate.length ? candidate.first() : $(element).parent();
+function candidateContainer(element) {
+  return closest(element, (node) => ["tr", "article", "li"].includes(node.name)
+    || classes(node).some((name) => rowClasses.has(name))) ?? element.parent;
 }
 
 function parseFedCalendarHtml(body, source, observedAt) {
-  const $ = loadSafeHtml(body);
-  const page = extractPageMonthYear($);
+  const document = loadSafeHtml(body);
+  const page = extractPageMonthYear(document);
   const events = [];
   const seen = new Set();
   const addEvent = (element, container, releaseColumn = "") => {
-    const title = cleanText($(element).text());
+    const title = elementText(element, false);
     if (!/FOMC|Press Conference|Beige Book|Testimony|Speech|Statistical Release|Industrial Production|Consumer Credit/i.test(title)) return;
-    const context = elementText($, container);
+    const context = elementText(container);
     const scheduledAt = parseFedReleaseDateTime(context, source, page, releaseColumn);
     if (!scheduledAt) return;
-    const url = canonicalUrl($(element).attr("href") || source.url, source.url);
+    const url = canonicalUrl(element.attribs.href || source.url, source.url);
     const key = `${title}|${scheduledAt}`;
     if (seen.has(key)) return;
     seen.add(key);
@@ -433,36 +467,35 @@ function parseFedCalendarHtml(body, source, observedAt) {
     events.push(createAwarenessEvent({ source, rawId, title, summary: context, canonicalUrl: url, scheduledAt, observedAt }));
   };
 
-  $(".row").each((_index, row) => {
-    const timeColumn = $(row).find(".col-xs-2").first();
-    const detailColumn = $(row).find(".col-xs-7").first();
-    const releaseColumn = $(row).find(".col-xs-3").last();
-    if (!timeColumn.length || !detailColumn.length || !releaseColumn.length || !parseClock(elementText($, timeColumn))) return;
-    const titleElement = detailColumn.find("a,p,h3,h4,h5,.eventlist__event__title").filter((_titleIndex, element) =>
-      /FOMC|Press Conference|Beige Book|Testimony|Speech|Statistical Release|Industrial Production|Consumer Credit/i.test(cleanText($(element).text()))
-    ).first();
-    if (titleElement.length) addEvent(titleElement, $(row), elementText($, releaseColumn));
-  });
+  for (const row of descendants(document, hasClass("row"))) {
+    const timeColumn = descendants(row, hasClass("col-xs-2"))[0];
+    const detailColumn = descendants(row, hasClass("col-xs-7"))[0];
+    const releaseColumn = descendants(row, hasClass("col-xs-3")).at(-1);
+    if (!timeColumn || !detailColumn || !releaseColumn || !parseClock(elementText(timeColumn))) continue;
+    const titleElement = descendants(detailColumn, (node) => node.name === "p" || isHeading(node)).find((node) =>
+      /FOMC|Press Conference|Beige Book|Testimony|Speech|Statistical Release|Industrial Production|Consumer Credit/i.test(elementText(node, false))
+    );
+    if (titleElement) addEvent(titleElement, row, elementText(releaseColumn));
+  }
 
-  $("a, h3, h4, h5, .eventlist__event__title").each((_index, element) => {
-    const container = candidateContainer($, element);
-    addEvent(element, container);
-  });
+  for (const element of descendants(document, isHeading)) {
+    addEvent(element, candidateContainer(element));
+  }
   return events.filter(Boolean);
 }
 
 function parseBeaScheduleHtml(body, source, observedAt) {
-  const $ = loadSafeHtml(body);
+  const document = loadSafeHtml(body);
   const events = [];
-  $("tr").each((_index, row) => {
-    const cells = $(row).find("th,td").map((_cellIndex, cell) => elementText($, cell)).get();
+  descendants(document, (node) => node.name === "tr").forEach((row) => {
+    const cells = descendants(row, (node) => ["th", "td"].includes(node.name)).map((cell) => elementText(cell));
     if (cells.length < 2) return;
     const context = cells.join(" ");
     const scheduledAt = parseHumanDateTime(context, { timeZone: source.timezone });
     const title = cells.slice(1).sort((left, right) => right.length - left.length)[0];
     if (!scheduledAt || !title || !/GDP|Gross Domestic Product|Personal Income|Trade|Transactions|Investment|Corporate Profits|PCE|Economic/i.test(title)) return;
-    const link = $(row).find("a[href]").first();
-    const url = canonicalUrl(link.attr("href") || source.url, source.url);
+    const anchor = descendants(row, link)[0];
+    const url = canonicalUrl(anchor?.attribs.href || source.url, source.url);
     events.push(createAwarenessEvent({
       source,
       rawId: `${url}|${title}|${scheduledAt}`,
@@ -477,17 +510,17 @@ function parseBeaScheduleHtml(body, source, observedAt) {
 }
 
 function parseReleaseLinks(body, source, observedAt, { hrefPattern, titlePattern = null } = {}) {
-  const $ = loadSafeHtml(body);
+  const document = loadSafeHtml(body);
   const events = [];
   const seen = new Set();
-  $("a[href]").each((_index, anchor) => {
-    const href = String($(anchor).attr("href") || "");
-    const title = cleanText($(anchor).text());
+  descendants(document, link).forEach((anchor) => {
+    const href = String(anchor.attribs.href || "");
+    const title = elementText(anchor, false);
     if (!hrefPattern.test(href) || title.length < 10 || (titlePattern && !titlePattern.test(title))) return;
     const url = canonicalUrl(href, source.url);
     if (url === source.url || new URL(url).hostname !== new URL(source.url).hostname) return;
     if (seen.has(url)) return;
-    const context = elementText($, candidateContainer($, anchor));
+    const context = elementText(candidateContainer(anchor));
     const publishedAt = parseHumanDateTime(context, { timeZone: source.timezone });
     if (!publishedAt) return;
     seen.add(url);
@@ -505,21 +538,21 @@ function parseReleaseLinks(body, source, observedAt, { hrefPattern, titlePattern
 }
 
 function parseCentcomHtml(body, source, observedAt) {
-  const $ = loadSafeHtml(body);
+  const document = loadSafeHtml(body);
   const events = [];
   const seen = new Set();
-  $("a[href]").each((_index, anchor) => {
-    const href = String($(anchor).attr("href") || "");
+  descendants(document, link).forEach((anchor) => {
+    const href = String(anchor.attribs.href || "");
     if (!/\/MEDIA\/PUBLIC-RELEASES\/Article\/\d+\//i.test(href)) return;
-    const title = cleanText($(anchor).text());
+    const title = elementText(anchor, false);
     if (title.length < 10) return;
     const url = canonicalUrl(href, source.url);
     if (url === source.url || new URL(url).hostname !== new URL(source.url).hostname || seen.has(url)) return;
-    const emphasis = $(anchor).closest("b,strong");
-    let node = emphasis.length ? emphasis[0].nextSibling : anchor.nextSibling;
+    const emphasis = closest(anchor, (node) => node.name === "b" || node.name === "strong");
+    let node = (emphasis ?? anchor).nextSibling;
     const dateParts = [];
     while (node && String(node.name || "").toLowerCase() !== "br") {
-      dateParts.push(node.type === "text" ? node.data : $(node).text());
+      dateParts.push(node.type === "text" ? node.data : elementText(node, false));
       node = node.nextSibling;
     }
     const publishedAt = parseHumanDateTime(dateParts.join(" "), { timeZone: source.timezone });
@@ -538,10 +571,10 @@ function parseCentcomHtml(body, source, observedAt) {
 }
 
 function parseMaradHtml(body, source, observedAt) {
-  const $ = loadSafeHtml(body);
+  const document = loadSafeHtml(body);
   const events = [];
-  $("tr").each((_index, row) => {
-    const cells = $(row).find("th,td").map((_cellIndex, cell) => elementText($, cell)).get();
+  descendants(document, (node) => node.name === "tr").forEach((row) => {
+    const cells = descendants(row, (node) => ["th", "td"].includes(node.name)).map((cell) => elementText(cell));
     if (cells.length < 2) return;
     const identifier = cells.find((value) => /\b\d{4}-\d{3}\b/.test(value));
     const title = cells.find((value) => /Advisory|Alert/i.test(value) && value !== identifier) || identifier;
@@ -550,13 +583,13 @@ function parseMaradHtml(body, source, observedAt) {
     const cancelled = /cancelled|canceled/i.test(context);
     const active = /\bactive\b/i.test(context);
     const publishedAt = parseHumanDateTime(context, { timeZone: source.timezone });
-    const link = $(row).find("a[href]").first();
+    const anchor = descendants(row, link)[0];
     events.push(createAwarenessEvent({
       source,
       rawId: identifier || cleanText(title).split(/\s+/)[0],
       title,
       summary: context,
-      canonicalUrl: canonicalUrl(link.attr("href") || source.url, source.url),
+      canonicalUrl: canonicalUrl(anchor?.attribs.href || source.url, source.url),
       publishedAt,
       status: cancelled ? "cancelled" : active ? "live" : "released",
       observedAt
