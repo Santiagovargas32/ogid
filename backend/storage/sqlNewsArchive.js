@@ -39,7 +39,8 @@ export class SqlNewsArchive extends NewsArchive {
     Object.assign(this,readMeta(db,"news.meta",{})); this.recoveryStatus=db.prepare("SELECT 1 FROM articles LIMIT 1").get()?"restored":"new";
     this.sourceAssessmentStore=new SourceAssessments(db,{now:this.now});
     this.comparisonStore=new NewsComparisons(db,{now:this.now});
-    this.records={get:id=>this.getRecord(id),set:(_id,article)=>this.save(article),values:()=>this.values(),get size(){return db.prepare("SELECT count(*) AS n FROM articles").get().n;}};
+    this.indexedAliases=true;
+    this.records={has:id=>!!db.prepare('SELECT 1 FROM articles WHERE article_id=?').get(id),get:id=>this.getRecord(id),set:(_id,article)=>this.save(article),values:()=>this.values(),get size(){return db.prepare("SELECT count(*) AS n FROM articles").get().n;}};
     this.history={set:(_bucket,row)=>storeNewsContext(db,row),values:()=>db.prepare("SELECT payload_json FROM news_context ORDER BY bucket").all().map(r=>JSON.parse(r.payload_json))};
     if(!options.analysisOnly)this.db.prepare("DELETE FROM news_query_snapshots").run();
     this.prune();
@@ -203,7 +204,10 @@ export class SqlNewsArchive extends NewsArchive {
     const retainedSince=s.oldest || s.oldestReceivedAt || this.startedAt;
     return {...s,unknownPublicationCount:s.unknownPublicationCount || 0,retentionDays:null,retentionPolicy:"historical-facts-preserved; query-cursors-expire",startedAt:this.startedAt,retainedSince,lastIngestAt:this.lastIngestAt,requestedWindow:{from:filters.from || null,to:filters.to || null,timeField:filters.timeField || "publishedAt"},partial:!filters.from || Date.parse(filters.from)<Date.parse(retainedSince) || Boolean(this.capacityPrunedAt),acquisitionContinuity:"unknown",capacityPrunedAt:this.capacityPrunedAt,recoveryStatus:this.recoveryStatus,meaning:"collected permitted metadata; never all Internet news"};
   }
-  getItem(id){const row=this.db.prepare("SELECT article_id FROM article_aliases WHERE alias=? LIMIT 1").get(id);const article=this.getRecord(id)||this.getRecord(row?.article_id || "");if(!article)throw new AppError("Artículo no disponible dentro de la retención del archivo.",404,"NEWS_ITEM_NOT_FOUND");return {article,coverage:this.coverage(),revision:this.revision,warnings:["No se devuelve texto completo; las fuentes duplicadas no son corroboraciones independientes."]};}
+  aliasTargets(alias){
+    return this.db.prepare('SELECT article_id FROM article_aliases WHERE alias=? LIMIT 2').pluck().all(alias);
+  }
+  getItem(id){const article=this.resolveItem(id);if(!article)throw new AppError("Artículo no disponible dentro de la retención del archivo.",404,"NEWS_ITEM_NOT_FOUND");return {article,coverage:this.coverage(),revision:this.revision,warnings:["No se devuelve texto completo; las fuentes duplicadas no son corroboraciones independientes."]};}
   cleanupSnapshots(){if(!this.db)return;this.db.prepare("DELETE FROM news_query_snapshots WHERE expires_at<=?").run(this.now());for(const [id,s]of this.snapshots)if(s.expiresAt<=this.now())this.snapshots.delete(id);}
   search(input={}){
     const {limit=20,maxBytes=262144,cursor,...rawFilters}=input;

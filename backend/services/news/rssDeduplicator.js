@@ -1,14 +1,26 @@
-import { articleIdentity } from "./articleIdentity.js";
-function dedupeKey(item = {}) { return articleIdentity(item); }
+import { articleIdentity, publisherScope } from "./articleIdentity.js";
+// Compatibility for older previews without RSS source timestamps or GUIDs.
+// Only coalesce nearby repeats from the same source, never archive by this key.
+export function previewKey(item,recent){
+  const key=articleIdentity(item);
+  if(item.provenance?.sourceDate||item.provenance?.guidHash||item.guid||!item.sourceName)return key;
+  const time=Date.parse(item.publishedAt);
+  if(!Number.isFinite(time))return key;
+  const label=JSON.stringify([publisherScope(item),item.title?.trim().toLowerCase().replace(/\s+/g,' ')]);
+  const prior=recent.get(label);
+  if(prior&&Math.abs(time-prior.time)<=60000)return prior.key;
+  recent.set(label,{time,key});
+  return key;
+}
 const provenanceKey = p => JSON.stringify([p.feedId, p.sourceId, p.provider, p.canonicalUrl]);
 const routes = item => item.provenances || (item.provenance ? [item.provenance] : []);
 
 export function deduplicateRssArticles(items = [], { maxItems = 800 } = {}) {
-  const deduped = new Map();
+  const deduped = new Map(), recent=new Map();
   const clusters = new Map();
 
   for (const item of items) {
-    const key = dedupeKey(item);
+    const key = item.url?articleIdentity(item):previewKey(item,recent);
     if (!key || key.endsWith(":")) {
       continue;
     }

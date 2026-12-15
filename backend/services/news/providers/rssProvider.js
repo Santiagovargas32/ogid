@@ -1,5 +1,5 @@
 import { Semaphore } from "../../shared/cancellableSemaphore.js";
-import { publicationDate } from "../articleIdentity.js";
+import { publicationDate, sourceDate, guidDigest } from "../articleIdentity.js";
 import { parseRateLimitHeaders } from "../../admin/apiQuotaTrackerService.js";
 import { providerRuntime } from "../../providers/providerRuntime.js";
 import { sanitizeArticleContent } from "../newsContentSanitizer.js";
@@ -43,12 +43,12 @@ function extractImage(block) {
   return enclosureMatch ? decodeEntities(enclosureMatch[1].trim()) : null;
 }
 
-export function parseFeedArticles(xml = "", feedLabel = "RSS Feed", sourceDefinition = {}, maxItems = 200) {
+export function parseFeedArticles(xml = "", feedLabel = "RSS Feed", sourceDefinition = {}, maxItems = 200, now = Date.now()) {
   const sourceName = extractTag(xml, "title") || feedLabel;
   const sourceType = sourceDefinition.type || "rss";
   const items = String(xml || "").match(/<((?:[A-Za-z_][\w.-]*:)?item)\b[\s\S]*?<\/\1\s*>/gi) || String(xml || "").match(/<((?:[A-Za-z_][\w.-]*:)?entry)\b[\s\S]*?<\/\1\s*>/gi) || [];
 
-  return items.slice(0, maxItems).map((item, index) => {
+  return items.slice(0, maxItems).map(item => {
     const title = extractTag(item, "title");
     const description =
       extractTag(item, "description") ||
@@ -66,7 +66,9 @@ export function parseFeedArticles(xml = "", feedLabel = "RSS Feed", sourceDefini
     const dateTags = ["pubDate", "dc:date", "published", "cb:publicationDate", "cb:occurrenceDate", "updated"];
     const publishedAtBasis = dateTags.find(tag => extractTag(item, tag)) || null;
     const rawPublishedAt = publishedAtBasis ? extractTag(item, publishedAtBasis) : "";
-    const publishedAt = publicationDate(publishedAtBasis === "updated" ? null : rawPublishedAt);
+    const publishedAt = publicationDate(publishedAtBasis === "updated" ? null : rawPublishedAt, now);
+    const date=sourceDate(rawPublishedAt);
+    const guidHash=guidDigest(extractTag(item,'guid') || extractTag(item,'id'));
     const sourceUrl = item.match(/<(?:[\w.-]+:)?source\b[^>]*\burl=["']([^"']+)["']/i)?.[1];
     const publisherCandidate = {name: extractTag(item,'source') || sourceDefinition.publisher || null,
       url: sourceUrl ? decodeEntities(sourceUrl) : null};
@@ -101,7 +103,7 @@ export function parseFeedArticles(xml = "", feedLabel = "RSS Feed", sourceDefini
       urlToImage: sanitized.leadImageUrl,
       leadImageUrl: sanitized.leadImageUrl,
       publishedAt: publishedAt.publishedAt,
-      updatedAt: publishedAtBasis === "updated" ? publicationDate(rawPublishedAt).publishedAt : null,
+      updatedAt: publishedAtBasis === "updated" ? publicationDate(rawPublishedAt, now).publishedAt : null,
       usagePolicy: "headline-only-link-out",
       dataMode: "observed",
       provenance: {
@@ -110,7 +112,9 @@ export function parseFeedArticles(xml = "", feedLabel = "RSS Feed", sourceDefini
         queryProvider: sourceDefinition.queryProvider || null,
         methodVersion: sourceDefinition.provenance?.methodVersion || "rss-parser-v1",
         publishedAtQuality: publishedAt.publishedAtQuality,
-        publishedAtBasis
+        publishedAtBasis,
+        ...(date ? {sourceDate:date} : {}),
+        ...(guidHash ? {guidHash} : {})
       }
     };
   });

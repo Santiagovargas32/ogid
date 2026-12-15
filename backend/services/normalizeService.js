@@ -2,7 +2,6 @@ import {resolveEditorialIdentity} from './news/publisherIdentity.js';
 import {extractNewsCountries} from './news/newsClassification.js';
 import { articleIdentity, publicationDate } from "./news/articleIdentity.js";
 import { classifyRssArticle } from "./news/rssClassifier.js";
-import { createHash } from "node:crypto";
 import { analyzeSentiment } from "../utils/sentimentRules.js";
 import { extractConflictSignal } from "../utils/conflictTags.js";
 import { sanitizeArticleContent } from "./news/newsContentSanitizer.js";
@@ -15,10 +14,6 @@ function toIsoDate(value, fallback) {
     return new Date(fallback).toISOString();
   }
   return date.toISOString();
-}
-
-function hashId(value) {
-  return createHash("sha256").update(value).digest("hex").slice(0, 16);
 }
 
 function normalizeMetadataList(value) {
@@ -54,7 +49,10 @@ function normalizeArticle(rawArticle, index, provider) {
     return null;
   }
 
-  const date = publicationDate(rawArticle?.publishedAt);
+  const date = rawArticle.provenance?.sourceDate
+    ? {publishedAt:rawArticle.publishedAt,publishedAtQuality:rawArticle.provenance.publishedAtQuality}
+    : publicationDate(rawArticle?.publishedAt);
+  const identity=articleIdentity(rawArticle);
   const publishedAt = date.publishedAt;
   const receivedAt = toIsoDate(rawArticle?.receivedAt || rawArticle?.fetchedAt, Date.now());
   const textBlob = `${title}. ${description}. ${content}`;
@@ -64,9 +62,9 @@ function normalizeArticle(rawArticle, index, provider) {
   const conflict = extractConflictSignal(textBlob);
 
   return {
-    id: rawArticle.id || articleIdentity({...rawArticle, publishedAt}),
-    identity: !rawArticle.url && (rawArticle.identity || rawArticle.id) || articleIdentity({...rawArticle, publishedAt}),
-    aliases: [...new Set([...(rawArticle.aliases || []), hashId(`${rawArticle?.url || title}-${rawArticle?.publishedAt || publishedAt}-${index}`)])],
+    id: rawArticle.id || identity,
+    identity: !rawArticle.url && (rawArticle.identity || rawArticle.id) || identity,
+    aliases: [...new Set([...(rawArticle.aliases || []), identity])],
     publishedAtQuality: rawArticle?.provenance?.publishedAtQuality || date.publishedAtQuality,
     provider: rawArticle?.provider || provider,
     sourceName: rawArticle?.source?.name || rawArticle?.sourceName || "Unknown Source",

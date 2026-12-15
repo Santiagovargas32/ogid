@@ -10,16 +10,48 @@ import { matchInstrument, resolveReferences } from "./instrumentIdentity.js";
 
 import { normalizeNewsFilters } from "../../utils/stableHash.js";
 import {resolveEditorialIdentity} from '../news/publisherIdentity.js';
+import {articleIdentity,canonicalizeArticleUrl,publisherScope,suppliedTime} from '../news/articleIdentity.js';
 import {classifyRssArticle} from '../news/rssClassifier.js';
 const DAY = 86400000;
 const hash = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const temporal = value => value && Number.isFinite(Date.parse(value)) ? Date.parse(value) : null;
-function canonicalUrl(value) {
+function legacyCanonicalUrl(value) {
   const safe = safeUrl(value);
   if (!safe) return null;
   const url = new URL(safe);
   for (const key of [...url.searchParams.keys()]) if (/^utm_|^(fbclid|gclid)$/i.test(key)) url.searchParams.delete(key);
   return url.href;
+}
+const archiveId=(key,time=null)=>'article-'+hash([key,time]).slice(0,32);
+
+// Old archive keys omitted the editor. Look up at most the two former keys
+// (accepted time or null) and reuse only a compatible, attributed row.
+// Never assign a second publisher to an existing title/date collision.
+function publicationKey(archive,article,legacyUrl,identity){
+  const {records}=archive;
+  const key=archiveId(article.url||identity);
+  if(records.has?.(key))return key;
+  // A legacy URL can use different query ordering. Use only a unique alias
+  // with matching canonical evidence, never an arbitrary provider ID.
+  const aliases=archive.indexedAliases?archive.aliasTargets(identity):[];
+  if(aliases.length===1){
+    const previous=records.get(aliases[0]);
+    if(previous&&(article.url?canonicalizeArticleUrl(previous.url)===article.url:previous.publicationKey===identity))return previous.id;
+  }
+  if(article.url){
+    const legacy=legacyUrl&&legacyUrl!==article.url&&records.get(archiveId(legacyUrl));
+    return legacy?.id||key;
+  }
+  const title=article.title.toLowerCase(),time=suppliedTime(article);
+  for(const stamp of new Set([time,null])){
+    const old=records.get(archiveId(title,stamp));
+    if(!old||old.url||(old.publicationKey&&old.publicationKey!==identity))continue;
+    if(hash(publisherScope(old))!==hash(publisherScope(article)))continue;
+    if(!stamp&&time&&old.provenance?.publishedAtQuality!=='future'&&old.publicationKey!==identity)continue;
+    if(!stamp&&time&&!old.publicationKey&&old.sourceId!==article.sourceId)continue;
+    return old.id;
+  }
+  return key;
 }
 function allowedArticle(value) {
   const admission = value.admissionState || value.source?.admissionState || value.provenance?.admissionState;
@@ -91,14 +123,19 @@ export class NewsArchive {
       const article = permittedArticle({ ...raw, ...resolveEditorialIdentity(raw), classification:classified.classification, threatLevel:raw.threatLevel || classified.threatLevel, sourceId: raw.sourceId || raw.source?.sourceId || raw.provenance?.sourceId, sourceName: raw.sourceName || raw.source?.name,
         publisher: raw.publisher || raw.source?.publisher, topics: raw.topics || raw.source?.topics, instrumentIds: raw.instrumentIds || raw.source?.instrumentIds }, now);
       if (!article.title) continue;
-      article.url = canonicalUrl(article.url);
+      const legacyUrl=legacyCanonicalUrl(article.url);
+      article.url=canonicalizeArticleUrl(legacyUrl)||null;
+      const identity=articleIdentity({...raw,url:article.url});
+      if(!article.url)article.publicationKey=identity;
       article.countryMentions = [...new Set([...(article.countryMentions || []), ...detectCountryMentions(`${article.title} ${article.excerpt || ""}`)])];
-      const id = `article-${hash([article.url || article.title.toLowerCase(), article.url ? null : article.publishedAt]).slice(0, 32)}`;
+      const id=publicationKey(this,article,legacyUrl,identity);
       const previous = this.records.get(id);
+      if(['withdrawn','published'].includes(raw.publicationStatus))article.publicationStatus=raw.publicationStatus;
+      else if(previous?.publicationStatus)article.publicationStatus=previous.publicationStatus;
       const provenance = { provider: article.provider || "unknown", sourceId: article.sourceId || null, publisher: article.publisher || article.sourceName || null, url: article.url, ...article.provenance };
       const provenanceByKey = new Map((previous?.provenances || []).map(p => [hash([p.provider, p.sourceId || p.publisher, p.url]), p]));
       provenanceByKey.set(hash([provenance.provider, provenance.sourceId || provenance.publisher, provenance.url]), provenance);
-      const record = { ...article, id, originalIds: [...new Set([...(previous?.originalIds || []), raw.id, ...(raw.aliases || [])].filter(Boolean))],
+      const record = { ...article, id, originalIds: [...new Set([...(previous?.originalIds || []), raw.id, ...(!article.url?[identity]:[]), ...(raw.aliases || [])].filter(Boolean))],
         // The primary discovery route is stable. Additional feeds remain in
         // provenances; polling a known route is not another editorial revision.
         discoverySourceId: previous?.discoverySourceId || article.discoverySourceId || null,
@@ -113,13 +150,19 @@ export class NewsArchive {
       // La política más restrictiva prevalece entre duplicados del mismo artículo.
       if (previous?.excerpt === null && [previous?.usagePolicy,previous?.usagePolicy?.contentPolicy,previous?.usagePolicy?.mode].includes("headline-only-link-out")) { record.excerpt = null; record.usagePolicy = previous.usagePolicy; }
       this.preparePermittedExcerpt?.(raw,record,previous);
-      const semantic = value => pickSemantic(value);
-      const changed = !previous || hash(semantic(record)) !== hash(semantic(previous));
-      const contentChanged = !previous || hash(pickContent(record)) !== hash(pickContent(previous));
+      // SQLite search points at immutable revisions. Keep the newly validated
+      // date searchable, but do not turn a clock change into editorial news.
+      const legacyFuture=previous?.provenance?.publishedAtQuality==='future'&&!previous.provenance.sourceDate;
+      const contentBefore=legacyFuture?{...previous,provenance:{...previous.provenance,sourceDate:record.provenance.sourceDate}}:previous;
+      const changed = !previous || hash(pickSemantic(record)) !== hash(pickSemantic(previous));
+      const contentChanged = !previous || hash(pickContent(record)) !== hash(pickContent(contentBefore));
+      const reevaluated=previous&&!contentChanged&&previous.provenance?.publishedAtQuality!==record.provenance.publishedAtQuality;
+      if(reevaluated)record.revisionReason='date-validation';
+      else if(!changed&&previous.revisionReason)record.revisionReason=previous.revisionReason;
       record.contentRevision = (previous ? previous.contentRevision || 1 : 0) + (contentChanged ? 1 : 0);
       record.archiveChangedAt = contentChanged ? now : previous.archiveChangedAt || previous.archiveFirstSeenAt;
       if (changed) { record.revision++; this.revision++; }
-      this.records.set(id, record); if (changed) collected.push(record); accepted++;
+      this.records.set(id, record); if (changed&&!reevaluated) collected.push(record); accepted++;
     }
     this.lastIngestAt = now; if (this.shouldPruneAfterIngest()) this.prune(); this.persist(); this.onIngest?.(collected);
     return { accepted, revision: this.revision };
@@ -142,8 +185,23 @@ export class NewsArchive {
       partial: !filters.from || temporal(filters.from) < temporal(retainedSince) || Boolean(this.capacityPrunedAt), acquisitionContinuity: "unknown", capacityPrunedAt: this.capacityPrunedAt, recoveryStatus: this.recoveryStatus,
       meaning: "collected permitted metadata; never all Internet news", unknownPublicationCount: values.filter(article => !article.publishedAt).length };
   }
+  aliasTargets(alias){
+    const ids=[];
+    for(const article of this.records.values()){
+      if(article.originalIds?.includes(alias))ids.push(article.id);
+      if(ids.length===2)break;
+    }
+    return ids;
+  }
+  resolveItem(id){
+    const direct=this.records.get(id);
+    if(direct)return direct;
+    const aliases=this.aliasTargets(id);
+    if(aliases.length>1)throw new AppError("Alias de noticia ambiguo. Consultar por ID de archivo.",409,"NEWS_ALIAS_AMBIGUOUS");
+    return aliases.length?this.records.get(aliases[0]):undefined;
+  }
   getItem(id) {
-    const value = this.records.get(id) || [...this.records.values()].find(article => article.originalIds.includes(id));
+    const value = this.resolveItem(id);
     if (!value) throw new AppError("Artículo no disponible dentro de la retención del archivo.", 404, "NEWS_ITEM_NOT_FOUND");
     return { article: structuredClone(value), coverage: this.coverage(), revision: this.revision, warnings: ["No se devuelve texto completo; las fuentes duplicadas no son corroboraciones independientes."] };
   }
@@ -224,5 +282,6 @@ export class NewsArchive {
     return structuredClone(data);
   }
 }
-function pickContent(article) { return { title: article.title, excerpt: article.excerpt, publishedAt: article.publishedAt, updatedAt: article.updatedAt,...(article.permittedExcerptHash?{permittedExcerptHash:article.permittedExcerptHash}:{}) }; }
-function pickSemantic(article) { return { ...pickContent(article), publisherId:article.publisherId, publisherResolution:article.publisherResolution, transportProvider:article.transportProvider, discoverySourceId:article.discoverySourceId, originChainId:article.originChainId, classification:article.classification, synthetic: article.synthetic, dataMode: article.dataMode, analysisFeatures: article.analysisFeatures, instrumentIds: article.instrumentIds, topics: article.topics, sectors: article.sectors, countryMentions: article.countryMentions, provenances: article.provenances?.map(p => ({ provider: p.provider, sourceId: p.sourceId, publisher: p.publisher, url: p.url })) }; }
+function pickContent(article) { return { title: article.title, excerpt: article.excerpt, publishedAt:suppliedTime(article), publicationStatus:article.publicationStatus,
+  updatedAt:article.provenance?.publishedAtBasis==='updated'?article.provenance.sourceDate?.instant??article.updatedAt:article.updatedAt,...(article.permittedExcerptHash?{permittedExcerptHash:article.permittedExcerptHash}:{}) }; }
+function pickSemantic(article) { return { ...pickContent(article), publishedAtValidated:article.publishedAt, updatedAtValidated:article.updatedAt, dateQuality:article.provenance?.publishedAtQuality, publisherId:article.publisherId, publisherResolution:article.publisherResolution, transportProvider:article.transportProvider, discoverySourceId:article.discoverySourceId, originChainId:article.originChainId, classification:article.classification, synthetic: article.synthetic, dataMode: article.dataMode, analysisFeatures: article.analysisFeatures, instrumentIds: article.instrumentIds, topics: article.topics, sectors: article.sectors, countryMentions: article.countryMentions, provenances: article.provenances?.map(p => ({ provider: p.provider, sourceId: p.sourceId, publisher: p.publisher, url: p.url })) }; }

@@ -1,3 +1,4 @@
+import {sourceDate} from '../services/news/articleIdentity.js';
 import {editorialProjection} from '../services/news/publisherIdentity.js';
 import {classificationProjection} from '../services/news/newsClassification.js';
 // Salida para investigación. Nunca reenvía cuerpos de proveedores, prompts o rutas locales.
@@ -41,10 +42,13 @@ export function permittedArticle(value, now = new Date().toISOString()) {
     synthetic, dataMode: value.dataMode || (synthetic ? "synthetic" : "observed"),
     title: cleanText(value.title), excerpt: headlineOnly ? null : cleanText(value.excerpt || value.description), url: safeUrl(value.url || value.canonicalUrl),
     publishedAt: fallback || updateOnly ? null : instant(value.publishedAt),
-    updatedAt: updateOnly && !fallback ? instant(value.publishedAt) : instant(value.updatedAt),
+    updatedAt: updateOnly && !fallback ? instant(value.updatedAt || value.publishedAt) : instant(value.updatedAt),
     receivedAt: instant(value.receivedAt || value.fetchedAt || (fallback ? value.publishedAt : null)) || now,
     usagePolicy: typeof policy === "string" ? cleanText(policy, 100) : pick(policy, ["contentPolicy", "mode", "allowFullText", "attributionRequired"]),
-    provenance: { ...pick(value.provenance, ["sourceId", "provider", "publisher", "fetchedAt", "publishedAtQuality", "publishedAtBasis", "stale", "synthetic", "methodVersion", "contentPolicy"]), ...(value.provenance?.sourceUrl ? { sourceUrl: safeUrl(value.provenance.sourceUrl) } : {}) }
+    provenance: {
+      ...(value.provenance?.sourceDate?.raw ? {sourceDate:sourceDate(value.provenance.sourceDate.raw)} : {}),
+      ...(/^[a-f0-9]{64}$/.test(value.provenance?.guidHash) ? {guidHash:value.provenance.guidHash} : {}),
+      ...pick(value.provenance, ["sourceId", "sourceType", "feedId", "queryProvider", "provider", "publisher", "fetchedAt", "publishedAtQuality", "publishedAtBasis", "stale", "synthetic", "methodVersion", "contentPolicy"]), ...(value.provenance?.sourceUrl ? { sourceUrl: safeUrl(value.provenance.sourceUrl) } : {}) }
   };
 }
 const privateKey = /token|secret|password|api.?key|authorization|cookie|requestUrls?|responsePreview|fullText|\bcontent\b|rawBody|prompt|headers|diagnostic|endpoint|baseUrl|stateFile|snapshotPath|historyDir|persistenceError|lastError|lastUpstreamError|errorMessage|lastDiagnostic|lastPoll|logs|stack|command|providerErrors|recentCycleErrors|transportDiagnostics|^error$|^message$|^body$|^payload$|^rawArticles$|^attempts$/i;

@@ -2,6 +2,7 @@ import { FrozenRows } from "./frozenRows.js";
 import {PayloadCache,physicalPages} from "./sqlitePayloadPages.js";
 export {physicalPages} from "./sqlitePayloadPages.js";
 import { compareNews } from "../utils/newsOrder.js";
+import {previewKey} from '../services/news/rssDeduplicator.js';
 import { publicationDate, articleIdentity } from "../services/news/articleIdentity.js";
 import { dateTimeFormatter } from "../utils/dateTimeFormat.js";
 import { stableHash } from "../utils/stableHash.js";
@@ -77,7 +78,7 @@ export class SqlNewsCorpus {
       const from = new Date(Math.min(now-hours*HOUR, Date.parse(dayStart))).toISOString();
       const analyzeLimit = positive(this.config.analyzeLimit, 3000), displayLimit = positive(this.config.displayLimit, 40, 200);
       const selectionOptions = { now:new Date(now), watchlistCountries:countries, candidateWindowHours:hours, analyzeLimit, displayLimit, maxPerSource:this.config.maxPerSource || 3, maxSimilarHeadline:this.config.maxSimilarHeadline || 1, ensureCountryCoverage:true, fillAvailable:true,memo:new WeakMap() };
-      const risk = new CountryRiskAccumulator(asOf), seen = new Set(), countryLeaders = new Map();
+      const risk = new CountryRiskAccumulator(asOf), seen = new Set(), recent = new Map(), countryLeaders = new Map();
       let geo = [], financial = [], daily = [], diverseDay = [], batch = [], scanned = 0, eligible = 0, dailyCount = 0, displayCandidateCount = 0, geoCount = 0, financialCount = 0, duplicateCount = 0, latestGeopoliticalPublishedAt = null;
       const providerCounts = {}, sources = new Set();
       const rankBatch = () => {
@@ -133,7 +134,7 @@ export class SqlNewsCorpus {
         let hostname;
         try { const url = new URL(stored.url); if (!["http:","https:"].includes(url.protocol)) continue; hostname=url.hostname.toLowerCase(); } catch { continue; }
         if (domainsAllowed.length && !domainsAllowed.some(domain => hostname===domain || hostname.endsWith(`.${domain}`))) continue;
-        const identity = `${stored.title.toLowerCase().replace(/\s+/g," ").trim()}|${stored.publishedAt.slice(0,10)}`;
+        const identity = previewKey(stored,recent);
         if (seen.has(identity)) { duplicateCount++; continue; }
         seen.add(identity);
         const article = normalizeArticles([{...stored, description:stored.excerpt || ""}], stored.provider)[0];
@@ -263,7 +264,7 @@ export class SqlNewsCorpus {
       for(const row of frozen.rows()){
         const raw=restoreArticleObservation(row.payload_json,row.observation);scanned++;
         if(cutoff!==null&&(Date.parse(raw.publishedAt || raw.archiveFirstSeenAt || raw.receivedAt)||0)<cutoff)continue;
-        const article={...classifyRssArticle(raw),...publicationDate(raw.publishedAt),identity:articleIdentity(raw),firstSeenAt:raw.archiveFirstSeenAt || raw.receivedAt,severityOrigin:"rss-classifier-rules"};
+        const article={...classifyRssArticle(raw),...publicationDate(raw.publishedAt),identity:raw.publicationKey||articleIdentity(raw),firstSeenAt:raw.archiveFirstSeenAt || raw.receivedAt,severityOrigin:"rss-classifier-rules"};
         if(countries.length&&!article.countryMentions.some(c=>countries.includes(c)))continue;
         if(!filterNewsBySources([article],sources).length)continue;
         if(needle&&!`${article.title || ""} ${article.excerpt || article.description || ""} ${article.sourceName || ""}`.toLowerCase().includes(needle))continue;

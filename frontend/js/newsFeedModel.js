@@ -6,7 +6,7 @@ export function resolveLiveNewsLimit(state={}) {
   return Number.isSafeInteger(configured)&&configured>0 ? Math.min(configured,200) : DEFAULT_LIVE_NEWS_LIMIT;
 }
 export const newsIdentity=a=>String(a.identity||a.id||a.url||'');
-export const newsContentRevision=a=>JSON.stringify([a.title,a.excerpt||a.description,a.publishedAt,a.updatedAt,a.threatLevel,a.analysisScore,a.publisherId,a.publisher,a.publisherResolution,a.transportProvider,a.discoverySourceId,a.originChainId,a.classification,a.sourceName,a.provenance?.stale]);
+export const newsContentRevision=a=>JSON.stringify([a.title,a.excerpt||a.description,a.provenance?.sourceDate?.instant??a.publishedAt,a.updatedAt,a.threatLevel,a.analysisScore,a.publisherId,a.publisher,a.publisherResolution,a.transportProvider,a.discoverySourceId,a.originChainId,a.classification,a.sourceName,a.provenance?.stale]);
 export function compareNews(a,b,order='critical'){
   const severity=(ranks[b.threatLevel]||0)-(ranks[a.threatLevel]||0);
   const score=(Number.isFinite(b.analysisScore)?b.analysisScore:0)-(Number.isFinite(a.analysisScore)?a.analysisScore:0);
@@ -27,7 +27,9 @@ export class NewsSelectionTracker {
     if(revision&&revision===this.revision)return {newIds:[],updatedIds:[]};
     const newIds=[],updatedIds=[];const now=this.now();
     for(const a of items){const id=newsIdentity(a);if(!id)continue;const content=newsContentRevision(a);
-      if(this.initialized&&!this.seen.has(id))newIds.push(id);
+      const historical=Date.parse(a.publishedAt)<now-this.retentionMs;
+      const simulated=a.synthetic||a.provenance?.synthetic||['synthetic','fallback','seeded'].includes(a.dataMode);
+      if(this.initialized&&!this.seen.has(id)&&!historical&&!simulated&&a.provenance?.publishedAtQuality!=='future')newIds.push(id);
       else if(this.previous.has(id)&&this.previous.get(id)!==content)updatedIds.push(id);
       this.seen.delete(id);this.seen.set(id,now);this.previous.set(id,content);
     }

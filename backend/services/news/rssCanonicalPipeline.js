@@ -6,7 +6,7 @@ import {AtomicJsonWriter} from '../shared/atomicJsonWriter.js';
 import {classifyRssArticle} from './rssClassifier.js';
 import {deduplicateRssArticles} from './rssDeduplicator.js';
 import {hasFeedEnvelope,parseFeedArticles} from './providers/rssProvider.js';
-import {articleIdentity} from './articleIdentity.js';
+import {articleIdentity,suppliedTime} from './articleIdentity.js';
 import {performance} from 'node:perf_hooks';
 import {shareOperation,operationContext,checkOperation} from '../shared/operationContext.js';
 import {stableHash} from '../../utils/stableHash.js';
@@ -107,9 +107,11 @@ export class RssCanonicalPipeline {
       const fetchedAt=new Date(this.now()).toISOString();
       const parseStarted=performance.now();
       // The response byte budget bounds acquisition; per-feed item limits only bound the retained preview.
-      const parsed=parseFeedArticles(xml,feed.label,feed,Number.MAX_SAFE_INTEGER);
+      const parsed=parseFeedArticles(xml,feed.label,feed,Number.MAX_SAFE_INTEGER,now);
       this.metrics.lastParseMs+=performance.now()-parseStarted;
-      const acquisitionHash=stableHash(['rss-acquisition-v1',NEWS_CLASSIFICATION_VERSION,this.maxItemsPerFeed,
+      // Validation quality belongs to the receipt: reprocess a transition once,
+      // but keep the material hash and lastContentChangeAt tied to source data.
+      const acquisitionHash=stableHash(['rss-acquisition-v2',NEWS_CLASSIFICATION_VERSION,this.maxItemsPerFeed,
         feed.feedId,feed.sourceId,feed.type,feed.queryProvider,feed.canonicalUrl,parsed]);
       signal.throwIfAborted();
       if(this.now()>=Math.min(deadline,now+timeoutMs))throw new DOMException('RSS parse budget exceeded','TimeoutError');
@@ -124,7 +126,7 @@ export class RssCanonicalPipeline {
         return {feedId:feed.feedId,status:state.status,articles,acquiredArticles:[],acquisitionHash};
       }
       const classifyStarted=performance.now();
-      const contentHash=stableHash(parsed.map(a=>[a.url,a.title,a.description,a.content,a.publishedAt,a.updatedAt]));
+      const contentHash=stableHash(parsed.map(a=>[a.url,a.title,a.description,a.content,suppliedTime(a),a.provenance.sourceDate?.instant??a.updatedAt,a.provenance.guidHash]));
       const articles=parsed.map(a=>classifyRssArticle({...a,id:articleIdentity(a),receivedAt:fetchedAt,provenance:{...a.provenance,feedId:feed.feedId,sourceId:feed.sourceId,sourceType:feed.type,queryProvider:feed.queryProvider,canonicalUrl:feed.canonicalUrl,fetchedAt,pipeline:'canonical-rss',stale:false}}));
       this.metrics.lastClassifyMs+=performance.now()-classifyStarted;
       signal.throwIfAborted();
