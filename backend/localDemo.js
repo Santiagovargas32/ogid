@@ -16,7 +16,7 @@ import {sensitiveRouteAuth} from './middleware/sensitiveRouteAuth.js';
 
 // Deliberate allowlist. No normal routes, refresh scheduler, providers, alerts,
 // credentials, models or writable endpoints are mounted in the local profile.
-export async function runDemo(limit){
+export async function runDemo(limit,{generation=false}={}){
   const dir=mkdtempSync(fileURLToPath(new URL('./.ogid-demo-',import.meta.url)));
   const identity=lstatSync(dir);
   const storage=new StorageManager({enabled:true,businessEnabled:true,localDemo:true,
@@ -45,7 +45,7 @@ export async function runDemo(limit){
   });
   app.use((_req,res)=>res.status(404).json({ok:false}));
   app.use((_error,_req,res,_next)=>res.status(503).json({ok:false}));
-  let resolveStop,unsubscribe;
+  let resolveStop,unsubscribe,closeGeneration;
   const stopped=new Promise(resolve=>{resolveStop=resolve;});
   let stopping=false;
   const stop=()=>{stopping=true;resolveStop();};
@@ -57,19 +57,25 @@ export async function runDemo(limit){
   try {
     await storage.start();
     if(stopping)return;
-    const news=await storage.request('demo.seed',{includeMap:true});
+    const news=await storage.request('demo.seed',{includeMap:true,includeReceipt:generation});
     if(news.length!==12 || news.reduce((sum,n)=>sum+n.revision,0)!==13)throw Error('Demo corpus mismatch');
     if(stopping)return;
     unsubscribe=shareSamples(storage,sockets);
     app.locals.runtimeMetrics.ready=true;
     server.listen(port,host);await once(server,'listening');
     console.log('OGID · Demostración local · datos ficticios · '+origin);
+    if(generation && !stopping) {
+      const {demoGeneration}=await import('./storage/demoGeneration.js');
+      closeGeneration=demoGeneration(storage);
+    }
     await stopped;
   }finally{
     disarm();
     unsubscribe?.();
     await sockets.close();
     if(server.listening)await new Promise(resolve=>server.close(resolve));
+    let cleanupError;
+    try{await closeGeneration?.();}catch(error){cleanupError=error;}
     await storage.close();
     const current=lstatSync(dir);
     if(current.ino!==identity.ino || current.dev!==identity.dev || !current.isDirectory() ||
@@ -77,6 +83,7 @@ export async function runDemo(limit){
       throw Error('Demo directory changed. Preserved for inspection.');
     rmSync(dir,{recursive:true});
     process.off('SIGINT',stop);process.off('SIGTERM',stop);
+    if(cleanupError)throw cleanupError;
     console.log('OGID · demostración detenida · base de prueba liberada');
   }
 }

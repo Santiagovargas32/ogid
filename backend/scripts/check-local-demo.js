@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
-import {resourceCards} from '../../frontend/js/resourceView.js';
+import {generationCards,resourceCards} from '../../frontend/js/resourceView.js';
 
 const origin='http://127.0.0.1:3097';
 const signal=AbortSignal.timeout(8000);
@@ -18,6 +18,25 @@ const health=async()=>{
   return data;
 };
 const before=await health();
+if(process.argv.includes('--ensayo-copia')){
+  let state=before.storage;
+  while (!state.generation?.restored && !state.generation?.deferred && !signal.aborted){
+    await delay(100);
+    state=(await health()).storage;
+  }
+  assert.equal(state.generation?.target,'tmpfs');
+  assert.equal(state.volumes.LAB.type,'tmpfs');
+  assert.equal(state.generation.deferred,null);
+  for(const key of ['created','verified','restored']){
+    assert.equal(state.generation[key].id,'demo');
+    assert.ok(Number.isFinite(state.generation[key].durationMs));
+  }
+  assert.ok(generationCards(state).every(card=>card.title.includes('ensayo tmpfs')));
+  const again=await health();
+  assert.deepEqual(again.storage.generation.created,state.generation.created);
+  assert.equal(again.storage.volumes.LAB.pendingBytes,0);
+  assert.equal(again.storage.resourcePressure.heavyActive,0);
+}
 await delay(1500);
 assert.ok((await health()).storage.volumes.SSD.sampledAt>before.storage.volumes.SSD.sampledAt);
 for(const path of ['/','/admin']){

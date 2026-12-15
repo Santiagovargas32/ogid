@@ -64,11 +64,11 @@ export function checkStorageCandidate(candidatePath, unit, onStage) {
   return {candidate:path.resolve(candidatePath),verified:false,...verify(candidatePath,[unit],onStage)};
 }
 
-async function copyBackup(sourcePath, destinationPath, verifyBeforePublishing) {
+async function copyBackup(sourcePath, destinationPath, verifyBeforePublishing, pace) {
   const source = path.resolve(sourcePath), destination = path.resolve(destinationPath);
   if (source === destination) throw new Error("El backup debe usar otra ruta.");
   const dir = path.dirname(destination);
-  mkdirSync(dir,{recursive:true,mode:0o700});
+  if (!pace) mkdirSync(dir,{recursive:true,mode:0o700});
   const target = path.join(realpathSync(dir),path.basename(destination));
   const sources = [source,realpathSync(source)];
   if (sources.some(file=>["-wal","-shm","-journal"].some(suffix=>target===file+suffix))) {
@@ -88,7 +88,13 @@ async function copyBackup(sourcePath, destinationPath, verifyBeforePublishing) {
   try {
     closeSync(openSync(file,"wx",0o600));
     const db = new Database(source,{readonly:true,fileMustExist:true});
-    try { await db.backup(file); } finally { db.close(); }
+    try {
+      if (!pace) await db.backup(file);
+      else {
+        const page=db.pragma('page_size',{simple:true});
+        await db.backup(file,{progress:state=>pace(state,page)});
+      }
+    } finally { db.close(); }
     requireStandalone(file);
     if (verifyBeforePublishing) verify(file,Object.keys(checks));
     syncPath(file);
@@ -110,8 +116,8 @@ async function copyBackup(sourcePath, destinationPath, verifyBeforePublishing) {
   return {source,destination,verified:verifyBeforePublishing,bytes:statSync(destination).size,identity:identity(destination)};
 }
 
-export function createStorageBackup(source, destination) {
-  return copyBackup(source,destination,true);
+export function createStorageBackup(source, destination, pace) {
+  return copyBackup(source,destination,true,pace);
 }
 
 export function captureStorageCandidate(source, destination) {

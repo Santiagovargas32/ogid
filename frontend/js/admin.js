@@ -1,5 +1,5 @@
 import { api, demo } from "./api.js";
-import { resourceCards } from "./resourceView.js";
+import { resourceCards, generationCards } from "./resourceView.js";
 import { RealtimeSocket } from "./websocket.js";
 
 const elements = {};
@@ -164,7 +164,7 @@ function renderServerSummary(health = {}, pipeline = {}) {
       meta: `Status ${String(news.lastStatus || "idle")}`
     },
 
-    ...resourceCards(health.storage).map(({title, lines}) => ({
+    ...[...resourceCards(health.storage),...generationCards(health.storage)].map(({title, lines}) => ({
       label: title, value: lines[0], meta: lines.slice(1).join(" · ")
     }))
   ]);

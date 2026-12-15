@@ -83,6 +83,7 @@ export class StorageManager extends EventEmitter {
       reconciliation: { pending: this.reconciliations.size > 0, ...this.reconciliationMetrics,
         commands: [...this.reconciliations.values()].map(entry => this.describeCommand(entry, "reconciling")) },
       failure:this.failureContext || null,
+      generation:this.generationStatus?.(),
       volumes:this.ownsVolumes?this.volumes.snapshot():undefined,oldestReader:this.readerProgress(),
       walCheckpoint:this.checkpoint?.status() || null,resourcePressure:this.pressure.status(),
       databasePath:this.options.databasePath, worker:this.workerDiagnostics ? {...this.workerDiagnostics,database,sqlActivity:this.failureContext?.sqlActivity||readSqlActivity(this.sqlActivityBuffer)} : null, lastExpiredCommand:this.lastExpiredCommand || null,

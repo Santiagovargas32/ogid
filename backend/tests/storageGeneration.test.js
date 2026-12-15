@@ -3,12 +3,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fork} from 'node:child_process';
-import {createHash,randomUUID} from 'node:crypto';
+import {createHash} from 'node:crypto';
 import * as fs from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import Database from 'better-sqlite3';
-import pkg from '../package.json' with {type:'json'};
 import {migrate} from '../storage/migrate.js';
 import {demoNews} from '../storage/demoNews.js';
 import {CycleContinuations} from '../storage/cycleContinuations.js';
@@ -16,7 +15,8 @@ import {SqlNewsArchive} from '../storage/sqlNewsArchive.js';
 import {VolumeBudget,diskError} from '../storage/volumeBudget.js';
 import {ResourceAdmission} from '../storage/resourceAdmission.js';
 import {admittedMaintenance} from '../storage/maintenanceAdmission.js';
-import {nativeTask} from '../storage/resourceWork.js';
+import {generationCards} from '../../frontend/js/resourceView.js';
+import {LabGeneration,generationDue} from '../storage/labGeneration.js';
 import {RUNTIME_POLICY} from '../config/runtimePolicy.js';
 
 const MiB=2**20,GiB=2**30,manifestLimit=65536;
@@ -25,11 +25,6 @@ const jobId='lab-news';
 const refused={code:'STORAGE_RESOURCE_PRESSURE',notExecuted:true};
 const stat=file=>fs.lstatSync(file,{throwIfNoEntry:false});
 const digest=data=>createHash('sha256').update(data).digest('hex');
-const sync=file=>{
-  const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
-  try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
-};
-
 function queryCut(db){
   const archive=new SqlNewsArchive(db,{analysisOnly:true});
   try{
@@ -43,11 +38,6 @@ function queryCut(db){
       aliases:aliases.length,projection:digest(JSON.stringify([rows,aliases,revisions,origins,job]))};
   }finally{archive.close();}
 }
-function reopen(file){
-  const reader=new Database(file,{readonly:true,fileMustExist:true});
-  try{return queryCut(reader);}finally{reader.close();}
-}
-
 function fixture(t){
   const parent=fs.realpathSync(tmpdir()),space=fs.statfsSync(parent);
   assert.ok(space.bavail*space.bsize>256*MiB);
@@ -149,115 +139,14 @@ function fixture(t){
     return fs.readFileSync(name);
   }
   const checksum=name=>digest(read(name,cap));
-  const peaks={
-    SSD:cap+policy.recoveryBytes+policy.scratchBytes, // extra retained WAL
-    HDD:2*cap+manifestLimit+policy.recoveryBytes+policy.scratchBytes // image, restore, verification
-  };
-
-  async function exclusive(run){
-    const owner=randomUUID(),abort=new AbortController();
-    pressure.assert('maintenance');
-    if(!pressure.acquire(owner))throw diskError('maintenance-busy');
-    let failure,timer;
-    function guard(){
-      try{pressure.assert('maintenance');volumes.checkRunning(owner);}
-      catch(error){abort.abort(error);}
-    }
-    const boundary=async()=>{
-      await volumes.boundary(owner);
-      guard();abort.signal.throwIfAborted();
-      checkDir(directory);
-    };
-    try{
-      await refresh();
-      volumes.reserve(owner,{peaks,writes:true,optional:true,walBytes:0});
-      pressure.dispatch('maintenance');volumes.dispatch(owner);
-      pressure.on('sample',guard);volumes.on('sample',guard);
-      timer=setInterval(()=>void refresh(),1000);
-      const native=(job,spawn)=>nativeTask(job,{signal:abort.signal,timeoutMs:10000,spawn});
-      return await run({boundary,native});
-    }catch(error){failure=error.causeCode??error.code;throw error;}
-    finally{
-      clearInterval(timer);
-      pressure.off('sample',guard);volumes.off('sample',guard);
-      volumes.finish(owner,failure);
-      await refresh();
-      pressure.release(owner);
-    }
-  }
-
-  async function proof(name,{boundary,native}){
-    const checks=[];
-    let first;
-    for(const unit of ['integrity','foreign-keys']){
-      await boundary();
-      const result=await native({operation:'file.check',databasePath:name,input:{unit}});
-      first??=result;
-      assert.deepEqual(result.identity,first.identity);
-      assert.equal(result.results[0].complete,true);
-      checks.push(unit);
-    }
-    await boundary();
-    return {schema:first.migrationVersion,checks,bytes:Number(first.identity.size),sha256:checksum(name),cut:reopen(name)};
-  }
-
-  function publish(id,{point=()=>{},spawn}={}){
-    return exclusive(async ops=>{
-      const name=path(id),marker=manifest(id);
-      if(stat(name)||stat(marker))throw Object.assign(Error('Cut already exists'),{code:'EEXIST',notExecuted:true});
-      const {bytes,sourceDevice,targetDevice}=await ops.native({operation:'file.measure',databasePath:source,input:{destination:name}});
-      assert.equal(sourceDevice,device);assert.equal(targetDevice,device);
-      assert.ok(bytes<=cap);
-      await ops.boundary();
-      try{
-        const copy=await ops.native({operation:'file.copy',databasePath:source,targetDev:device,input:{destination:name}},spawn);
-        assert.equal(copy.verified,true);
-        const info={id,format:1,app:pkg.version,at:now(),references:[],...await proof(name,ops)};
-        const draft=file(id,'pending');
-        const data=JSON.stringify(info);
-        assert.ok(Buffer.byteLength(data)<=manifestLimit);
-        fs.writeFileSync(draft,data,{mode:0o600,flag:'wx',flush:true});
-        sync(directory);
-        await point('before');
-        await ops.boundary();
-        // Linking the manifest is the only commit point. Never replace a
-        // previous cut or publish by enumerating sqlite files after restart.
-        fs.linkSync(draft,marker);
-        sync(directory);
-        await point('after');
-        fs.unlinkSync(draft);
-        sync(directory);
-        return info;
-      }catch(error){
-        throw Object.assign(Error('Reconcile cut before retry',{cause:error}),{
-          code:'STORAGE_OUTCOME_UNKNOWN',causeCode:error.code,notExecuted:false
-        });
-      }
-    });
-  }
-
-  function restore(id){
-    return exclusive(async ops=>{
-      const start=performance.now(),name=path(id);
-      const info=JSON.parse(read(manifest(id),manifestLimit));
-      assert.equal(info.id,id);assert.equal(info.app,pkg.version);assert.equal(info.format,1);
-      assert.deepEqual(info.references,[]);
-      assert.equal(checksum(name),info.sha256,'SHA-256 mismatch');
-      assert.deepEqual(info,{id,format:1,app:pkg.version,at:info.at,references:[],...await proof(name,ops)});
-      await ops.boundary();
-      // This is a closed, standalone, verified image. The open WAL source
-      // is only ever read via SQLite backup in the native child.
-      const restored=file(randomUUID().replaceAll('-',''),'restore');
-      fs.copyFileSync(name,restored,fs.constants.COPYFILE_EXCL);
-      sync(restored);sync(directory);
-      assert.equal(checksum(restored),info.sha256);
-      const restoredProof=await proof(restored,ops);
-      for(const key of Object.keys(restoredProof))assert.deepEqual(restoredProof[key],info[key]);
-      return {id,restored,cut:restoredProof.cut,ageMs:now()-info.at,elapsedMs:performance.now()-start};
-    });
-  }
+  const openLab=()=>new LabGeneration({manager,source,directory,identity:owned.get(directory),now});
+  const lab=openLab();
+  const publish=lab.publish.bind(lab),restore=lab.restore.bind(lab);
+  const peaks={SSD:cap+policy.recoveryBytes+policy.scratchBytes,
+    HDD:2*cap+manifestLimit+policy.recoveryBytes+policy.scratchBytes};
+  assert.deepEqual(lab.peaks,peaks);
   return {manager,pressure,volumes,db,jobs,receipt,refresh,advance,source,directory,path,manifest,
-    publish,restore,faults,peaks,checksum};
+    publish,restore,faults,peaks,checksum,lab,openLab};
 }
 
 test('a WAL generation reopens by manifest with aliases, material history and the committed receipt',async t=>{
@@ -398,4 +287,90 @@ test('native crash is reaped, corrupt candidates and changed hashes cannot super
   await assert.rejects(f.restore('bad'),{code:'SQLITE_NOTADB'});
   assert.equal(f.checksum(f.path('good')),good.sha256);
   assert.deepEqual((await f.restore('good')).cut,good.cut);
+});
+
+test('daily decision and Admin age are simulated, read-only and preserve the last successful restore',async t=>{
+  const f=fixture(t);
+  const day=86400000,createdAt=Date.parse('2026-10-12T10:00:00Z');
+  assert.equal(generationDue({now:createdAt,changed:true}),'daily');
+  assert.equal(generationDue({now:createdAt+day-1,createdAt,changed:true}),null);
+  assert.equal(generationDue({now:createdAt+day,createdAt,changed:false}),null);
+  assert.equal(generationDue({now:createdAt+day,createdAt,changed:true}),'daily');
+  assert.equal(generationDue({now:createdAt,createdAt,changed:false,irreversible:true}),'before-operation');
+  assert.equal(f.lab.status().created,null);
+  assert.equal(f.lab.status().overdue,null);
+  assert.equal(generationCards({}).every(card=>card.lines[0]==='sin datos'),true);
+  assert.equal(fs.readdirSync(f.directory).length,0);
+  await f.publish('daily');
+  const initial=f.lab.status();
+  assert.equal(initial.verified.id,'daily');
+  assert.equal(initial.restored,null);
+  assert.ok(initial.created.progress.steps>1);
+  assert.ok(initial.created.progress.pages>0);
+  assert.equal(initial.created.progress.restarts,0);
+  await f.restore('daily');
+  const prior=f.lab.status().restored;
+  const previous=fs.readdirSync(f.directory);
+  const clock=f.lab.now;
+  f.lab.now=()=>clock()+day;
+  const cards=generationCards({generation:f.lab.status()});
+  assert.equal(cards.length,3);
+  assert.ok(cards.every(card=>card.lines.some(line=>line.includes('Alerta'))));
+  assert.deepEqual(fs.readdirSync(f.directory),previous);
+  f.faults.HDD.writable=false;
+  await assert.rejects(f.publish('later'),{...refused,reason:'read-only'});
+  assert.equal(f.lab.status().deferred.reason,'read-only');
+  assert.deepEqual(f.lab.status().restored,prior);
+  assert.deepEqual(fs.readdirSync(f.directory),previous);
+});
+
+test('restart reconciles a committed marker but never promotes an orphan or follows a link',async t=>{
+  const f=fixture(t);
+  const interrupted=point=>where=>{if(where===point)throw Error('lost ACK');};
+  await assert.rejects(f.publish('committed',{point:interrupted('after')}),{code:'STORAGE_OUTCOME_UNKNOWN'});
+  const next=f.openLab();
+  assert.equal(next.status().created,null);
+  assert.equal((await next.restore('committed')).cut.cursor,1);
+  assert.equal(next.status().created.id,'committed');
+  await assert.rejects(next.publish('orphan',{point:interrupted('before')}),{code:'STORAGE_OUTCOME_UNKNOWN'});
+  await assert.rejects(f.openLab().restore('orphan'),{code:'ENOENT'});
+  assert.equal(stat(f.manifest('orphan')),undefined);
+  await assert.rejects(next.publish('../outside'),{code:'BACKUP_BAD_ID'});
+  fs.symlinkSync(f.manifest('committed'),f.manifest('link'));
+  try{await assert.rejects(next.restore('link'),refused);}
+  finally{fs.unlinkSync(f.manifest('link'));}
+  const prior=next.status().restored;
+  const controller=new AbortController();
+  controller.abort();
+  await assert.rejects(next.publish('cancelled',{signal:controller.signal}),{name:'AbortError'});
+  assert.equal(stat(f.path('cancelled')),undefined);
+  assert.deepEqual(next.status().restored,prior);
+  assert.equal(f.volumes.tickets.size,0);
+  assert.equal(f.pressure.status().heavyActive,0);
+});
+
+test('a replaced manifest and unverified archive references cannot authorize a restore',async t=>{
+  const f=fixture(t);
+  const good=await f.publish('clean');
+  const file=f.manifest('clean');
+  for(const forged of [{references:['not-a-segment']},{schema:0},{cut:{...good.cut,cursor:500}}]){
+    fs.writeFileSync(file,JSON.stringify({...good,...forged}));
+    await assert.rejects(f.restore('clean'),{code:'BACKUP_MANIFEST'});
+    assert.equal(f.lab.status().restored,null);
+    assert.ok(!fs.readdirSync(f.directory).some(name=>name.endsWith('.restore')));
+  }
+  fs.writeFileSync(file,JSON.stringify(good));
+  assert.deepEqual((await f.restore('clean')).cut,queryCut(f.db));
+});
+
+test('a change between proof and publication cannot acquire a marker',async t=>{
+  const f=fixture(t);
+  const old=await f.publish('old');
+  await assert.rejects(f.publish('changed',{point:where=>{
+    if(where==='before')fs.appendFileSync(f.path('changed'),'x');
+  }}),{code:'STORAGE_OUTCOME_UNKNOWN',causeCode:'BACKUP_IDENTITY_CHANGED'});
+  assert.equal(stat(f.manifest('changed')),undefined);
+  assert.equal(f.lab.status().verified.id,'old');
+  assert.equal(f.lab.status().phase,'uncertain');
+  assert.deepEqual((await f.openLab().restore('old')).cut,old.cut);
 });

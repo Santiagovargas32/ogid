@@ -1,3 +1,4 @@
+import {CycleContinuations} from './cycleContinuations.js';
 import {projectPublication,withdrawn} from '../services/news/publicationRights.js';
 import {SqlNewsArchive} from './sqlNewsArchive.js';
 import {timeline} from '../services/news/redSeaFixture.js';
@@ -5,7 +6,7 @@ import {mapTimeline} from '../services/news/mapFixture.js';
 import {articleIdentity} from '../services/news/articleIdentity.js';
 
 const sets = new Map([['red-sea-v1', timeline], ['mapa', mapTimeline]]);
-export function demoNews(db, operation, {scenario='red-sea-v1', includeMap=false}={}) {
+export function demoNews(db, operation, {scenario='red-sea-v1', includeMap=false, includeReceipt=false}={}) {
   const fixture = sets.get(scenario);
   if (!fixture) throw Error('Unknown fixture');
   if (operation === 'demo.seed') {
@@ -21,6 +22,12 @@ export function demoNews(db, operation, {scenario='red-sea-v1', includeMap=false
             publishedAt:row === timeline.at(-1) ? timeline[0].time : row.time,
             receivedAt:new Date(clock).toISOString(), usagePolicy:'headline-only-link-out',
             source:row.host, sourceId:'feed-'+row.host, synthetic:true}]);
+        }
+        if(includeReceipt){
+          const jobs=new CycleContinuations(db,{now:()=>clock});
+          const jobId='lab-news';
+          jobs.admit({jobId,scope:'news',phase:'archive',input:{index:0}});
+          jobs.advance({...jobs.claim({jobId,owner:'only'}),transitionId:'first',phase:'stored'});
         }
       }).immediate();
     } finally { archive.close(); }

@@ -131,6 +131,10 @@ export const RUNTIME_POLICY = freeze({
     maintenanceIdlePollMs: 25,
     maintenanceIntervalMs: 1000,
     maintenanceTimeoutMs: 300000,
+    generationLab: {
+      timeoutMs: 30000, pagesPerStep: 64, stepDelayMs: 4, dailyMs: 86400000,
+      manifestBytes: 65536, tmpfs: {quotaBytes: 256 * 2**20, floorBytes: 3 * 2**30, intervalMs: 1000}
+    },
     checkpointSoftBytes: 4194304,
     checkpointHardBytes: 134217728,
     volumeBudget: {

@@ -3,6 +3,10 @@ import {storageOperationContract} from '../contracts/storageOperations.js';
 
 // No query strings or paths from HTTP. The parent chooses a fixed operation.
 async function execute({databasePath,operation,input,requestId,configuration,targetDev}) {
+  if(operation==='lab.proof'||operation==='lab.restore'){
+    const {verifyImage}=await import('./generationProof.js');
+    return verifyImage(databasePath,input,operation==='lab.restore');
+  }
   if(operation==='file.inspect'){
     const {readDatabaseDiagnostics}=await import('./diagnostics.js');
     const {statSync}=await import('node:fs');
@@ -48,7 +52,7 @@ async function execute({databasePath,operation,input,requestId,configuration,tar
     let destination=dirname(input.destination||databasePath);
     while(!lstatSync(destination,{throwIfNoEntry:false}))destination=dirname(destination);
     if(realpathSync(destination)!==destination)throw Error('Invalid destination');
-    return {sourceDevice:file.dev,targetDevice:statSync(destination).dev,bytes:file.size+(wal?.size??0)};
+    return {sourceDevice:file.dev,...(input.lab?{sourceIno:file.ino}:{}),targetDevice:statSync(destination).dev,bytes:file.size+(wal?.size??0)};
   }
   if(operation==='file.check'){
     const {checkStorageCandidate}=await import('./backup.js');
@@ -67,7 +71,29 @@ async function execute({databasePath,operation,input,requestId,configuration,tar
     const fd=openSync(parent,constants.O_DIRECTORY|constants.O_NOFOLLOW);
     try{
       if(fstatSync(fd).dev!==targetDev||realpathSync('/proc/self/fd/'+fd)!==parent)throw Error('Destination changed');
-      const result=await copy(databasePath,join('/proc/self/fd/'+fd,relative(parent,input.destination)));
+      let pace,steps=0,restarts=0,pages=0,last;
+      if(input.lab){
+        const {RUNTIME_POLICY}=await import('../config/runtimePolicy.js');
+        const {pagesPerStep,stepDelayMs}=RUNTIME_POLICY.storage.generationLab;
+        const active=lstatSync(databasePath);
+        if(!active.isFile() || active.ino!==input.sourceIno || active.dev!==input.sourceDev ||
+          realpathSync(databasePath)!==databasePath)throw Error('Source changed');
+        if(fstatSync(fd).ino!==input.directoryIno || parent!==dirname(input.destination))throw Error('Destination changed');
+        // Only this disposable child waits. Parent cancellation still kills
+        // and reaps it if pressure, identity or the absolute deadline changes.
+        const cell=new Int32Array(new SharedArrayBuffer(4));
+        pace=({totalPages,remainingPages},pageBytes)=>{
+          if(totalPages*pageBytes>input.maxBytes)throw Object.assign(Error('Lab image too large'),{code:'EFBIG'});
+          if(last!==undefined && remainingPages>last)restarts++;
+          last=remainingPages;
+          pages=totalPages;
+          steps++;
+          Atomics.wait(cell,0,0,stepDelayMs);
+          return pagesPerStep;
+        };
+      }
+      const result=await copy(databasePath,join('/proc/self/fd/'+fd,relative(parent,input.destination)),pace);
+      if(pace)result.progress={steps,restarts,pages};
       return {...result,destination:input.destination};
     }finally{closeSync(fd);}
   }

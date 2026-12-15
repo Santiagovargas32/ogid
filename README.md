@@ -17,6 +17,15 @@ npm start -- --demo-local --run-for-ms=600000
 
 Desde otra terminal situada en la raíz, ejecuta `node backend/scripts/check-local-demo.js`. Para terminar, usa Ctrl+C o espera el cierre automático. La demo enlaza solo a loopback, sirve datos sintéticos en modo de lectura y elimina su base temporal al terminar. No requiere claves, captación de noticias ni servicios externos.
 
+Para ensayar la recuperación, inicia una sesión de demo con la opción explícita de copia. Desde la raíz ejecuta el primer comando y, en otra terminal, el segundo.
+
+```sh
+(cd backend && npm start -- --demo-local --ensayo-copia --run-for-ms=600000)
+node backend/scripts/check-local-demo.js --ensayo-copia
+```
+
+Al arrancar se hace un único ensayo sobre datos sintéticos. Admin muestra por separado la creación, verificación y restauración en tmpfs. Abrir la página solo consulta el estado. Si falta el montaje temporal independiente, hay presión o falta margen, la operación se aplaza. Al terminar se retiran los resultados desechables identificados del ensayo. Los intentos inciertos se conservan para conciliación. La programación operativa, rotación, importación y purga permanecen desactivadas.
+
 ## Contrato editorial
 
 El perfil habitual de OGID se inicia con `npm start` en `backend`. Usa almacenamiento persistente. El catálogo incluye 68 direcciones RSS y 435 búsquedas generadas. La existencia de una dirección en el catálogo no acredita disponibilidad ni habilita su consulta. La adquisición programada y Awareness quedan inactivas de forma predeterminada en este candidato.

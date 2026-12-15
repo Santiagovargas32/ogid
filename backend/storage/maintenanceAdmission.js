@@ -87,3 +87,55 @@ export async function admittedMaintenance(operation,filename,input={},manager,{s
     if(standalone){await volumes?.close();await pressure.close();}
   }
 }
+
+// A generation spans several native calls. Keep the same owner, deadline and
+// peak until the final child has exited, even on cancellation or loss of ACK.
+export async function admittedGeneration(manager,peaks,work,{signal}={}) {
+  const {pressure,volumes}=manager;
+  const id=randomUUID(),abort=new AbortController();
+  const timeout=RUNTIME_POLICY.storage.generationLab.timeoutMs;
+  const deadline=performance.now()+timeout;
+  const roles=Object.keys(peaks);
+  const refresh=()=>Promise.all(roles.map(role=>volumes.refresh(role)));
+  const cancel=()=>abort.abort(signal.reason);
+  const guard=()=>{
+    try {pressure.assert('maintenance');volumes.checkRunning(id);}
+    catch(error){abort.abort(error);}
+  };
+  const boundary=async()=>{
+    abort.signal.throwIfAborted();
+    await volumes.boundary(id);
+    guard();
+    abort.signal.throwIfAborted();
+  };
+  signal?.throwIfAborted();
+  pressure.assert('maintenance');
+  if(!pressure.acquire(id))throw diskError('maintenance-busy');
+  const timer=setTimeout(()=>abort.abort(Object.assign(Error('Generation deadline'),{code:'STORAGE_READ_TIMEOUT'})),timeout);
+  signal?.addEventListener('abort',cancel,{once:true});
+  let failure;
+  try {
+    await refresh();
+    pressure.assert('maintenance');
+    volumes.reserve(id,{peaks,writes:true,optional:true,walBytes:0});
+    pressure.dispatch('maintenance');
+    volumes.dispatch(id);
+    pressure.on('sample',guard);
+    volumes.on('sample',guard);
+    const native=async(job,spawn)=>{
+      await boundary();
+      const result=await nativeTask(job,{signal:abort.signal,spawn,timeoutMs:Math.max(1,deadline-performance.now())});
+      await boundary();
+      return result;
+    };
+    return await work({native,boundary});
+  }catch(error){failure=error.causeCode||error.code;throw error;}
+  finally{
+    clearTimeout(timer);
+    signal?.removeEventListener('abort',cancel);
+    pressure.off('sample',guard);
+    volumes.off('sample',guard);
+    volumes.finish(id,failure);
+    try{await refresh();}finally{pressure.release(id);}
+  }
+}

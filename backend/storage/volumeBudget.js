@@ -45,6 +45,18 @@ export class VolumeBudget extends EventEmitter {
       probe:probes?.[role]??new DeviceProbe({role,databasePath,mount:policy.archiveMount,directory:policy.archiveDirectory})}]));
     this.deferred=0;
   }
+  // The disposable tmpfs probe belongs to this manager and shares the
+  // admission ledger. It cannot replace either pilot disk or its policy.
+  async attachLab(directory){
+    if(this.disks.LAB || this.closed)throw diskError('maintenance-busy');
+    this.policy={...this.policy,LAB:RUNTIME_POLICY.storage.generationLab.tmpfs};
+    const config={role:'HDD',mount:'/tmp',directory};
+    const disk=this.disks.LAB={history:[],level:0,version:0,probe:new DeviceProbe(config)};
+    disk.timer=setInterval(()=>void this.refresh('LAB'),this.policy.LAB.intervalMs);
+    disk.timer.unref();
+    await this.refresh('LAB');
+    if(!this.status('LAB').valid || disk.last.type!=='tmpfs')throw diskError('wrong-mount');
+  }
   async start(){
     for(const role of roles){
       const disk=this.disks[role];
@@ -145,7 +157,7 @@ export class VolumeBudget extends EventEmitter {
     const ageMs=r?this.now()-r.sampledAt:null;
     return d.reason || (!r?'sample-unavailable':
       ageMs<0||ageMs>this.policy.staleMs?'sample-stale':
-      role==='HDD' && (!ssd || this.disks.SSD.reason || ssd.sampledAt>this.now() || this.now()-ssd.sampledAt>this.policy.staleMs ||
+      (role==='HDD'||role==='LAB') && (!ssd || this.disks.SSD.reason || ssd.sampledAt>this.now() || this.now()-ssd.sampledAt>this.policy.staleMs ||
         ssd.device===r.device || (ssd.dev!=null && ssd.dev===r.dev))?'wrong-mount':
       !r.writable?'read-only':r.freeInodes===0?'inodes':null);
   }
@@ -168,7 +180,7 @@ export class VolumeBudget extends EventEmitter {
       growthBytesPerSecond:rate,secondsToLimit:rate>0?Math.floor(margin/rate):null};
   }
   snapshot(){
-    return {SSD:this.status('SSD'),HDD:this.status('HDD'),deferred:this.deferred,lastDeferred:this.lastDeferred??null,
+    return {SSD:this.status('SSD'),HDD:this.status('HDD'),...(this.disks.LAB?{LAB:this.status('LAB')}:{}),deferred:this.deferred,lastDeferred:this.lastDeferred??null,
       recoveryMs:this.recoveryMs,warningPercent:this.policy.warningPercent,pausePercent:this.policy.pausePercent};
   }
   reject(reason,role,started){
@@ -178,7 +190,7 @@ export class VolumeBudget extends EventEmitter {
   check(plan,id,started=false){
     if(!plan?.peaks || !Object.keys(plan.peaks).length)throw TypeError('Missing volume plan');
     for(const [role,amount] of Object.entries(plan.peaks)){
-      if(!roles.includes(role)||!bytes(amount))throw TypeError('Invalid peak');
+      if(!Object.hasOwn(this.disks,role)||!bytes(amount))throw TypeError('Invalid peak');
       const disk=this.status(role);
       this.disks[role].lastPeak=amount;
       if(!disk.valid)this.reject(disk.reason,role,started);
@@ -231,7 +243,7 @@ export class VolumeBudget extends EventEmitter {
     // observation will reconcile the remainder. Never release on a timer.
     if(!this.reconcile)this.reconcile=setTimeout(()=>{
       this.reconcile=null;
-      for(const role of roles)if([...this.tickets.values()].some(t=>t.settled&&role in t.left))void this.refresh(role);
+      for(const role of Object.keys(this.disks))if([...this.tickets.values()].some(t=>t.settled&&role in t.left))void this.refresh(role);
     },25).unref();
   }
 }
