@@ -135,7 +135,7 @@ export class StorageManager extends EventEmitter {
     if(this.ownsVolumes){
       await this.volumes.start();
       const p=this.volumes.policy;
-      this.volumes.reserve('startup',{peaks:{SSD:p.batchBytes*2+p.scratchBytes+p.recoveryBytes},writes:true});
+      this.volumes.reserve('startup',{peaks:{SSD:p.batchBytes*2+p.scratchBytes+p.recoveryBytes},walBytes:p.batchBytes,writes:true});
       this.volumes.dispatch('startup');
     }
     this.state = "starting";
@@ -383,7 +383,10 @@ export class StorageManager extends EventEmitter {
     const controller=new AbortController();
     const signal=entry.signal?AbortSignal.any([controller.signal,entry.signal]):controller.signal;
     const cancel=()=>{
-      if(this.pressure.status().state!=='normal'||Atomics.load(new Int32Array(this.walPressureBuffer),0)===1||!this.volumes.status('SSD').valid){
+      if(signal.aborted)return;
+      try{this.volumes.checkRunning(entry.id);}
+      catch(reason){entry.cancelling=true;controller.abort(reason);return;}
+      if(this.pressure.status().state!=='normal'||Atomics.load(new Int32Array(this.walPressureBuffer),0)===1){
         entry.cancelling=true;
         controller.abort(pressureError(this.pressure.status(),false));
       }
@@ -503,10 +506,13 @@ export class StorageManager extends EventEmitter {
           const signal=entry.signal?AbortSignal.any([controller.signal,entry.signal]):controller.signal;
           signal.throwIfAborted();
           const cancel=()=>{
-            if(this.pressure.status().state!=='normal'||Object.keys(entry.plan.peaks).some(role=>!this.volumes.status(role).valid))
+            if(signal.aborted)return;
+            try{this.volumes.checkRunning(id);}catch(reason){controller.abort(reason);return;}
+            if(this.pressure.status().state!=='normal')
               controller.abort(pressureError(this.pressure.status(),false));
           };
           this.pressure.assert('maintenance');
+          this.volumes.checkRunning(id);
           this.pressure.on('sample',cancel);this.volumes.on('sample',cancel);
           const task=Promise.resolve().then(()=>nativeTask({operation:message.operation==='storage.importInputs'?'file.inputs':'storage.verify',
             databasePath:this.options.databasePath,input:message.input},{

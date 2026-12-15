@@ -42,7 +42,9 @@ export async function runDemo(limit){
   const stopped=new Promise(resolve=>{resolveStop=resolve;});
   let stopping=false;
   const stop=()=>{stopping=true;resolveStop();};
-  process.once('SIGINT',stop);process.once('SIGTERM',stop);
+  // npm can forward the signal already delivered to the terminal group.
+  // Keep shutdown idempotent until the writer and its files are closed.
+  process.on('SIGINT',stop);process.on('SIGTERM',stop);
   const disarm=armRuntimeLimit(limit,stop);
   storage.on('failed',()=>{process.exitCode=1;stop();});
   try {
@@ -60,12 +62,12 @@ export async function runDemo(limit){
     await sockets.close();
     if(server.listening)await new Promise(resolve=>server.close(resolve));
     await storage.close();
-    process.off('SIGINT',stop);process.off('SIGTERM',stop);
     const current=lstatSync(dir);
     if(current.ino!==identity.ino || current.dev!==identity.dev || !current.isDirectory() ||
       readdirSync(dir,{withFileTypes:true}).some(f=>!f.isFile()||!/^fixture\.sqlite(?:-wal|-shm|-journal)?$/.test(f.name)))
       throw Error('Demo directory changed. Preserved for inspection.');
     rmSync(dir,{recursive:true});
+    process.off('SIGINT',stop);process.off('SIGTERM',stop);
     console.log('OGID · demostración detenida · base de prueba liberada');
   }
 }

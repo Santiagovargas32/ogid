@@ -28,10 +28,16 @@ export async function admittedMaintenance(operation,filename,input={},manager,{s
   })):manager.volumes;
   const id=randomUUID(),abort=new AbortController();
   const options={signal:signal?AbortSignal.any([signal,abort.signal]):abort.signal,timeoutMs};
-  const stop=()=>abort.abort(pressureError(pressure.status(),!writing));
+  const stop=()=>abort.abort(pressureError(pressure.status(),!started));
   const check=()=>{
-    if(pressure.status().state!=='normal')stop();
-    for(const role of affected)if(volumes && !volumes.status(role).valid)stop();
+    if(options.signal.aborted)return;
+    if(pressure.status().state!=='normal')return stop();
+    if(reserved){
+      try{volumes.checkRunning(id);}catch(reason){abort.abort(reason);}
+    }else for(const role of affected){
+      const disk=volumes?.status(role);
+      if(disk&&!disk.valid)return abort.abort(diskError(disk.reason));
+    }
   };
   const affected=new Set([source,...(writing?[target]:[])]);
   if(legacy&&usesArchive(input.paths,policy.archiveMount))affected.add('HDD');
@@ -58,10 +64,13 @@ export async function admittedMaintenance(operation,filename,input={},manager,{s
         }
         peaks[target]=size+policy.recoveryBytes+policy.scratchBytes;
       }
-      volumes.reserve(id,{peaks,writes:writing,optional:true});reserved=true;
+      // Inspections also need scratch space and a recovery reserve.
+      if(!writing)peaks[source]=policy.scratchBytes+policy.recoveryBytes;
+      volumes.reserve(id,{peaks,writes:writing,optional:true,walBytes:0});reserved=true;
       volumes.dispatch(id);
     }
     options.signal.throwIfAborted();
+    pressure.dispatch('maintenance');
     started=true;
     const targetDev=writing&&volumes?volumes.disks[target].last.dev:null;
     return await nativeTask({operation,databasePath,targetDev,input:{...input,destination,maxBytes:policy.batchBytes*8}},options);

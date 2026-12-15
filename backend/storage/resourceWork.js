@@ -18,7 +18,7 @@ export function storagePeak(operation,input,encodedBytes,policy) {
   const wal=writes?Math.min(data,128*2**20):0;
   const peaks={SSD:data+wal+scratch+recovery};
   if(operation==='storage.import'&&usesArchive(input.paths,policy.archiveMount))peaks.HDD=0;
-  return {peaks,optional,costly,writes};
+  return {peaks,optional,costly,writes,walBytes:wal};
 }
 
 export function usesArchive(paths,mount){

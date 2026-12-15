@@ -155,3 +155,57 @@ test('preflight never creates a missing destination and full inspection obeys pr
   await assert.rejects(admittedMaintenance('file.inspect',f.databasePath,{full:true},m),refused);
   assert.equal(m.pressure.status().heavyActive,0);
 });
+
+test('valid SSD sample can cancel a running reader while preserving writer budget and local reads',async t=>{
+  const f=fixture(t),m=await f.start();
+  const items=await m.request('demo.seed');
+  await f.update({availableBytes:20*2**30+80*2**20});
+  const read=m.request('storage.verify');
+  const refusedRead=assert.rejects(read,{...refused,notExecuted:false,reason:'insufficient-space'});
+  for(let i=0;i<100&&!m.nativeReads.size;i++)await delay(2);
+  assert.equal(m.nativeReads.size,1);
+  m.volumes.reserve('writer',{peaks:{SSD:32*2**20},writes:true,walBytes:0});
+  m.volumes.dispatch('writer');
+  await f.update({availableBytes:20*2**30+64*2**20,usedBytes:20*2**20});
+  assert.equal(m.volumes.status('SSD').valid,true);
+  assert.equal(m.pressure.status().heavyActive,1);
+  assert.equal(m.volumes.status('SSD').pendingBytes,72*2**20);
+  await refusedRead;
+  assert.equal(m.nativeReads.size,0);
+  assert.equal(m.volumes.status('SSD').pendingBytes,32*2**20);
+  m.volumes.finish('writer','STORAGE_OUTCOME_UNKNOWN');
+  await f.update({availableBytes:30*2**30});
+  assert.equal(m.volumes.tickets.size,0);
+  assert.deepEqual(await m.request('demo.news'),items);
+  assert.equal((await m.request('storage.status')).synchronous,2);
+});
+
+test('native maintenance loses margin after dispatch and releases the slot only after exit',async t=>{
+  const f=fixture(t),m=await f.start();
+  const task=admittedMaintenance('file.inspect',f.databasePath,{full:true},m);
+  const stopped=assert.rejects(task,{...refused,notExecuted:false,reason:'insufficient-space'});
+  for(let i=0;i<100&&!m.volumes.tickets.size;i++)await delay(2);
+  assert.equal(m.volumes.status('SSD').pendingBytes,40*2**20);
+  await f.update({availableBytes:20*2**30+39*2**20});
+  assert.equal(m.volumes.status('SSD').valid,true);
+  assert.equal(m.pressure.status().heavyActive,1);
+  await stopped;
+  assert.equal(m.pressure.status().heavyActive,0);
+  await assert.rejects(admittedMaintenance('file.inspect',f.databasePath,{},m),refused);
+});
+
+test('interrupted copy reports uncertain effects and reconciles on a later probe',async t=>{
+  const f=fixture(t),m=await f.start();
+  const copy=join(f.dir,'candidate.sqlite');
+  const job=admittedMaintenance('file.copy',f.databasePath,{destination:copy,capture:true},m);
+  const stopped=assert.rejects(job,{code:'STORAGE_OUTCOME_UNKNOWN',causeCode:'STORAGE_RESOURCE_PRESSURE',notExecuted:false});
+  for(let i=0;i<500&&!m.volumes.tickets.size;i++)await delay(2);
+  assert.equal(m.volumes.tickets.size,1);
+  await f.update({availableBytes:20*2**30+1});
+  assert.equal(m.pressure.status().heavyActive,1);
+  await stopped;
+  assert.equal(m.pressure.status().heavyActive,0);
+  assert.ok(m.volumes.status('SSD').pendingBytes>0);
+  await f.update({availableBytes:30*2**30});
+  assert.equal(m.volumes.tickets.size,0);
+});

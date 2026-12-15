@@ -84,38 +84,49 @@ export class VolumeBudget extends EventEmitter {
     const previous=d.last;
     let reason=row?.reason;
     if(!reason&&(!row?.identity||!row.device||![row.sampledAt,row.usedBytes,row.availableBytes,row.capacityBytes].every(bytes)||
-        row.availableBytes>row.capacityBytes || row.sampledAt>now || now-row.sampledAt>p.staleMs))reason='sample-unavailable';
+        (row.freeInodes!=null&&!bytes(row.freeInodes)) || row.availableBytes>row.capacityBytes || row.sampledAt>now || now-row.sampledAt>p.staleMs))reason='sample-unavailable';
     if(!reason && previous && (previous.identity!==row.identity || previous.device!==row.device))reason='mount-changed';
     if(reason){d.reason=reason;d.history=[];d.healthySince=null;this.emit('sample',role);return;}
-    if(!previous||row.sampledAt-previous.sampledAt>p.staleMs){d.history=[];d.healthySince=null;}
+    if(!previous||row.sampledAt<previous.sampledAt||row.sampledAt-previous.sampledAt>p.staleMs){d.history=[];d.healthySince=null;}
     d.last=row;d.reason=null;
     // A settled command can be removed only by a probe started AFTER its
     // acknowledgement (or verified native exit). Older in-flight results cannot
     // reconcile it. Queue reservations are never consumed by unrelated growth.
-    let growth=Math.max(0,row.usedBytes-(previous?.usedBytes??row.usedBytes));
-    // Growth covered by an acknowledged command cannot also pay down
-    // another live command's outstanding reservation.
-    for(const ticket of this.tickets.values()){
-      if(ticket.settled&&ticket.left[role])growth=Math.max(0,growth-ticket.left[role]);
+    // Only the single writer can extend the active WAL. Image growth can
+    // also be a checkpoint. Never assign a directory delta to an archive job.
+    // Generic single-writer plans without a breakdown own the measured image.
+    const writers=[...this.tickets.values()].filter(t=>t.running&&t.plan.writes&&t.plan.peaks[role]>0);
+    if(role==='SSD'&&writers.length===1){
+      const [writer]=writers;
+      if(!writer.settled&&generation>writer.after[role]){
+        const field=writer.plan.walBytes==null?'usedBytes':'walBytes';
+        const start=writer.baseline[role];
+        if(bytes(start)&&bytes(row[field])){
+          const credit=Math.min(writer.plan.walBytes??writer.plan.peaks[role],Math.max(0,row[field]-start));
+          writer.left[role]=writer.plan.peaks[role]-credit;
+        }
+      }
+    }else if(writers.length>1){
+      // Overlap (including a lost ACK) makes ownership ambiguous until
+      // the next batch. Bound the hold by the original peak.
+      for(const t of writers)if(!t.settled){
+        t.baseline[role]=null;
+        t.left[role]=t.plan.peaks[role];
+      }
     }
     for(const [id,ticket] of this.tickets){
-      if(!Object.hasOwn(ticket.left,role)||generation<=ticket.after[role])continue;
-      if(ticket.settled){
-        delete ticket.left[role];
-        if(!Object.keys(ticket.left).length)this.tickets.delete(id);
-      }else if(ticket.running && growth){
-        const delta=Math.min(growth,ticket.left[role]);
-        ticket.left[role]-=delta;growth-=delta;
-      }
+      if(!ticket.settled||!Object.hasOwn(ticket.left,role)||generation<=ticket.after[role])continue;
+      delete ticket.left[role];
+      if(!Object.keys(ticket.left).length)this.tickets.delete(id);
     }
     const percent=100*row.usedBytes/p[role].quotaBytes;
     const level=percent>=p.pausePercent?90:percent>=p.warningPercent?75:0;
     if(level>d.level)this.emit('warning',{role,level});
     d.level=level;
     if(d.failed){
-      if(!row.writable || !this.free(role))d.healthySince=null;
-      else d.healthySince??=now;
-      if(d.healthySince!=null&&now-d.healthySince>=this.recoveryMs)d.failed=false;
+      if(generation<=d.failedAt || this.sampleError(role) || !this.free(role))d.healthySince=null;
+      else d.healthySince??=row.sampledAt;
+      if(d.healthySince!=null&&row.sampledAt-d.healthySince>=this.recoveryMs)d.failed=false;
     }
     if(!d.history.length || row.sampledAt-d.history.at(-1).sampledAt>=60000){
       d.history.push(row);if(d.history.length>61)d.history.shift();
@@ -129,26 +140,31 @@ export class VolumeBudget extends EventEmitter {
     for(const [id,t] of this.tickets)if(id!==except)pending+=t.left[role]||0;
     return marginBytes(p.quotaBytes,r.usedBytes,r.availableBytes,p.floorBytes,pending);
   }
-  status(role){
-    const d=this.disks[role],r=d.last,p=this.policy[role],ssd=this.disks.SSD.last;
+  sampleError(role){
+    const d=this.disks[role],r=d.last,ssd=this.disks.SSD.last;
     const ageMs=r?this.now()-r.sampledAt:null;
-    const reason=d.reason || (!r?'sample-unavailable':
+    return d.reason || (!r?'sample-unavailable':
       ageMs<0||ageMs>this.policy.staleMs?'sample-stale':
-      role==='HDD' && (!ssd || this.disks.SSD.reason || this.now()-ssd.sampledAt>this.policy.staleMs ||
+      role==='HDD' && (!ssd || this.disks.SSD.reason || ssd.sampledAt>this.now() || this.now()-ssd.sampledAt>this.policy.staleMs ||
         ssd.device===r.device || (ssd.dev!=null && ssd.dev===r.dev))?'wrong-mount':
-      !r.writable?'read-only':r.freeInodes===0?'inodes':
-      d.failed?'write-failed':null);
+      !r.writable?'read-only':r.freeInodes===0?'inodes':null);
+  }
+  status(role){
+    const d=this.disks[role],r=d.last,p=this.policy[role];
+    const ageMs=r?this.now()-r.sampledAt:null;
+    const reason=this.sampleError(role)||(d.failed?'write-failed':null);
+    const quotaPaused=d.level===90;
     const margin=reason?0:this.free(role);
     const low=role==='SSD'&&margin<this.policy.batchBytes*2+this.policy.scratchBytes+this.policy.recoveryBytes;
     const first=d.history[0],elapsed=r&&first?r.sampledAt-first.sampledAt:0;
     const rate=!reason&&d.history.length>=6&&elapsed>=300000?(r.usedBytes-first.usedBytes)*1000/elapsed:null;
     const pending=[...this.tickets.values()].reduce((s,t)=>s+(t.left[role]||0),0);
-    return {role,simulated:this.simulated,valid:!reason,reason:reason||(margin===0?'no-margin':d.level===90?'quota-pause':low?'insufficient-space':null),
+    return {role,simulated:this.simulated,valid:!reason,quotaPaused,recoveringSince:d.failed?d.healthySince:null,reason:reason||(margin===0?'no-margin':quotaPaused?'quota-pause':low?'insufficient-space':null),
       type:r?.type??null,deviceQueue:r?.deviceQueue??null,sampledAt:r?.sampledAt??null,ageMs,probeMs:r?.durationMs??null,quotaBytes:p.quotaBytes,
       floorBytes:p.floorBytes,usedBytes:r?.usedBytes??null,logicalBytes:r?.logicalBytes??null,
       allocatedBytes:r?.allocatedBytes??null,walBytes:r?.walBytes??null,freeInodes:r?.freeInodes??null,
       capacityBytes:r?.capacityBytes??null,availableBytes:r?.availableBytes??null,marginBytes:margin,
-      pendingBytes:pending,lastPeakBytes:d.lastPeak??null,archiveNeeded:d.level>=75,paused:!!reason||!margin||d.level===90||low,
+      pendingBytes:pending,lastPeakBytes:d.lastPeak??null,archiveNeeded:d.level>=75,paused:!!reason||!margin||quotaPaused||low,
       growthBytesPerSecond:rate,secondsToLimit:rate>0?Math.floor(margin/rate):null};
   }
   snapshot(){
@@ -165,7 +181,8 @@ export class VolumeBudget extends EventEmitter {
       if(!roles.includes(role)||!bytes(amount))throw TypeError('Invalid peak');
       const disk=this.status(role);
       this.disks[role].lastPeak=amount;
-      if(!disk.valid || (amount&&plan.optional&&disk.reason==='quota-pause'))this.reject(disk.reason,role,started);
+      if(!disk.valid)this.reject(disk.reason,role,started);
+      if(amount&&plan.optional&&disk.quotaPaused)this.reject('quota-pause',role,started);
       if(amount>this.free(role,id))this.reject('insufficient-space',role,started);
     }
   }
@@ -176,10 +193,21 @@ export class VolumeBudget extends EventEmitter {
   }
   dispatch(id){
     const t=this.tickets.get(id);
+    if(!t||t.settled)throw diskError('sample-unavailable',false);
     this.check(t.plan,id,t.running);
     t.left={...t.plan.peaks};
     t.running=true;
-    for(const role of Object.keys(t.left))t.after[role]=this.disks[role].version;
+    t.baseline={};
+    for(const role of Object.keys(t.left)){
+      const d=this.disks[role];
+      t.after[role]=d.version;
+      t.baseline[role]=t.plan.walBytes==null?d.last.usedBytes:d.last.walBytes;
+    }
+  }
+  checkRunning(id){
+    const t=this.tickets.get(id);
+    if(!t?.running||t.settled)throw diskError('sample-unavailable',false);
+    this.check({...t.plan,peaks:t.left},id,true);
   }
   async boundary(id){
     const t=this.tickets.get(id);
@@ -190,12 +218,13 @@ export class VolumeBudget extends EventEmitter {
   }
   finish(id,code){
     const t=this.tickets.get(id);
-    if(!t)return;
-    if(!t.running||!t.plan.writes){this.tickets.delete(id);return;}
+    if(!t||t.settled)return;
+    const failed=['ENOSPC','SQLITE_FULL','SQLITE_IOERR_WRITE'].includes(code);
+    if(!t.running||(!t.plan.writes&&!failed)){this.tickets.delete(id);return;}
     t.settled=true;
     for(const role of Object.keys(t.left)){
       const d=this.disks[role];
-      if(['ENOSPC','SQLITE_FULL','SQLITE_IOERR_WRITE'].includes(code)){d.failed=true;d.healthySince=null;}
+      if(failed&&t.plan.peaks[role]){d.failed=true;d.failedAt=d.version;d.healthySince=null;}
       t.after[role]=d.version;
     }
     // Coalesce bursts. If the sampler was already running, a later fresh
