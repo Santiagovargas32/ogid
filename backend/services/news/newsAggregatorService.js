@@ -1,3 +1,4 @@
+import {transportCause} from '../shared/transportCause.js';
 import apiQuotaTracker from "../admin/apiQuotaTrackerService.js";
 import { createLogger } from "../../utils/logger.js";
 import { normalizeNewsQueryPacks } from "./newsQueryPackService.js";
@@ -53,9 +54,11 @@ const PROVIDERS = {
       timeoutMs: config.timeoutMs
     }),
   rss: async (config) =>
-    fetchRss({
+    (config.rssWorkerFetch || fetchRss)({
       feeds: config.rssFeeds,
-      timeoutMs: config.timeoutMs
+      timeoutMs: config.timeoutMs,
+      lane: config.queryLane,
+      awarenessMode: config.awarenessMode
     }),
   gdelt: async (config) =>
     fetchGdelt({
@@ -198,6 +201,11 @@ function matchesKeywordFilter(article, keywordTokens = []) {
   return keywordTokens.some((token) => text.includes(token));
 }
 
+function isOfficialArticle(article = {}) {
+  const role = String(article.sourceRole || article.role || article.source?.role || "").trim().toLowerCase();
+  return role === "official";
+}
+
 function matchesSourceAllowlist(article, allowlist = []) {
   if (!allowlist.length) {
     return true;
@@ -225,7 +233,7 @@ function applyEditorialFilters(articles = [], { sourceAllowlist = [], domainAllo
   const normalizedDomains = normalizeAllowlist(domainAllowlist);
 
   return articles.filter((article) => {
-    if (!matchesKeywordFilter(article, keywordTokens)) {
+    if (!isOfficialArticle(article) && !matchesKeywordFilter(article, keywordTokens)) {
       return false;
     }
     if (!matchesSourceAllowlist(article, normalizedSources)) {
@@ -354,9 +362,8 @@ function composeNewsQueryWithinLimit({ query, queryPacks = {}, maxLength }) {
   };
 }
 
-function resolveNormalizedQueryPacks(queryPacks = {}, marketTickers = []) {
+function resolveNormalizedQueryPacks(queryPacks = {}) {
   return normalizeNewsQueryPacks(queryPacks, {
-    marketTickers,
     defaultEditorialPacks: {}
   }).flattened;
 }
@@ -372,11 +379,13 @@ function trimQueryToLimit(query = "", maxLength = GNEWS_MAX_QUERY_LENGTH) {
   return (lastBoundary > 0 ? sliced.slice(0, lastBoundary) : sliced).trim();
 }
 
-function resolveProviderQuery(providerName, { baseQuery, composedQuery, queryPacks }) {
+function resolveProviderQuery(providerName, { baseQuery, composedQuery, queryPacks, queryLane = "legacy" }) {
+  const selectedBaseQuery = baseQuery;
+  const selectedPacks = queryPacks;
   if (providerName === "newsapi") {
     const boundedQuery = composeNewsQueryWithinLimit({
-      query: baseQuery,
-      queryPacks,
+      query: selectedBaseQuery,
+      queryPacks: selectedPacks,
       maxLength: NEWSAPI_MAX_QUERY_LENGTH
     });
     return {
@@ -386,7 +395,7 @@ function resolveProviderQuery(providerName, { baseQuery, composedQuery, queryPac
   }
 
   if (providerName === "gnews" || providerName === "gdelt") {
-    const normalizedBaseQuery = String(baseQuery || "").trim();
+    const normalizedBaseQuery = String(selectedBaseQuery || "").trim();
     if (!normalizedBaseQuery) {
       return {
         query: "",
@@ -438,9 +447,13 @@ export async function fetchAggregatedNews({
   mediastackBaseUrl,
   gdeltBaseUrl,
   rssFeeds = [],
+  rssSnapshot = null,
+  rssWorkerFetch,
+  awarenessMode = "off",
   query,
   queryPacks = {},
-  marketTickers = [],
+  queryPackGroups = null,
+  queryLane = "legacy",
   language,
   pageSize,
   countries,
@@ -450,18 +463,27 @@ export async function fetchAggregatedNews({
   allowExhaustedProviders = true
 }) {
   const normalizedProviders = normalizeProviders(providers);
-  const normalizedQueryPacks = resolveNormalizedQueryPacks(queryPacks, marketTickers);
+  const normalizedQueryPacks = resolveNormalizedQueryPacks(queryPacks );
+  const normalizedLane = queryLane === "geopolitical" ? queryLane : "legacy";
+  const geopoliticalQueryPacks = normalizedLane === "geopolitical" && queryPackGroups?.editorial
+    ? resolveNormalizedQueryPacks(queryPackGroups.editorial )
+    : normalizedQueryPacks;
   const providerResolution = resolveProviderOrder(normalizedProviders, allowExhaustedProviders);
   const attempts = [];
   const aggregatedArticles = [];
-  const keywordTokens = buildKeywordTokens(query, normalizedQueryPacks);
+  const keywordTokens = buildKeywordTokens(query, geopoliticalQueryPacks);
   const baseQuery = String(query || "").trim();
-  const composedQuery = composeNewsQuery({ query, queryPacks: normalizedQueryPacks }) || baseQuery;
+  const composedQuery = composeNewsQuery({ query, queryPacks: geopoliticalQueryPacks }) || baseQuery;
   const rateLimitsByProvider = {};
   const providerRequests = Object.fromEntries(
     normalizedProviders.map((providerName) => [
       providerName,
-      resolveProviderQuery(providerName, { baseQuery, composedQuery, queryPacks: normalizedQueryPacks })
+      resolveProviderQuery(providerName, {
+        baseQuery,
+        composedQuery,
+        queryPacks: normalizedLane === "geopolitical" ? geopoliticalQueryPacks : normalizedQueryPacks,
+        queryLane: normalizedLane,
+      })
     ])
   );
   const upstreamRawArticles = [];
@@ -481,6 +503,7 @@ export async function fetchAggregatedNews({
   const filteredCountByProvider = Object.fromEntries(normalizedProviders.map((providerName) => [providerName, 0]));
   const dynamicProvidersSkipped = [];
   const rssFeedStatus = [];
+  let rssAcquisition=null;
   const policySkippedProviders = new Map(
     providerResolution.providersSkipped.map((provider) => [provider.provider, provider])
   );
@@ -546,7 +569,7 @@ export async function fetchAggregatedNews({
     });
 
     try {
-      const providerResult = await PROVIDERS[providerName]({
+      const providerResult = providerName === "rss" && rssSnapshot ? { provider: "rss", articles: rssSnapshot.items || [], sourceMeta: {provider:"rss",feedStatus:rssSnapshot.meta?.feedStatus || []} } : await PROVIDERS[providerName]({
         newsApiKey,
         newsApiBaseUrl,
         gnewsApiKey,
@@ -555,6 +578,10 @@ export async function fetchAggregatedNews({
         mediastackBaseUrl,
         gdeltBaseUrl,
         rssFeeds,
+  rssSnapshot,
+        rssWorkerFetch,
+        queryLane: normalizedLane,
+        awarenessMode,
         query: providerQuery,
         language,
         pageSize,
@@ -578,7 +605,7 @@ export async function fetchAggregatedNews({
       }).map((article) => ({
         ...article,
         synthetic: false,
-        dataMode: "observed"
+        dataMode: article.dataMode || "observed"
       }));
 
       rateLimitsByProvider[providerName] = rateLimit;
@@ -586,6 +613,7 @@ export async function fetchAggregatedNews({
       filteredCountByProvider[providerName] = filteredArticles.length;
       if (providerName === "rss" && Array.isArray(providerResult.sourceMeta?.feedStatus)) {
         rssFeedStatus.push(...providerResult.sourceMeta.feedStatus);
+        rssAcquisition=Object.fromEntries(["collectedCount","returnedCount","returnedCorpusBounded","catalogSize","queriedFeedCount","partial","acquisition","acquisitionOwner"].filter(key=>providerResult.sourceMeta[key]!==undefined).map(key=>[key,providerResult.sourceMeta[key]]));
       }
       attempts.push({
         provider: providerName,
@@ -645,7 +673,7 @@ export async function fetchAggregatedNews({
       });
       log.warn("news_provider_failed", {
         provider: providerName,
-        reason: error.message
+        reason: error.message,cause:transportCause(error)
       });
     }
   }
@@ -677,7 +705,9 @@ export async function fetchAggregatedNews({
         queryLengthByProvider,
         queryOriginalLengthByProvider,
         queryTruncatedByProvider,
-        rssFeedStatus
+        rssFeedStatus,
+        rssAcquisition,
+        queryLane: normalizedLane,
       }
     };
   }
@@ -708,7 +738,9 @@ export async function fetchAggregatedNews({
       queryLengthByProvider,
       queryOriginalLengthByProvider,
       queryTruncatedByProvider,
-      rssFeedStatus
+      rssFeedStatus,
+      rssAcquisition,
+      queryLane: normalizedLane,
     }
   };
 }

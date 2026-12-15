@@ -1,15 +1,8 @@
-import { api } from "./api.js";
-
-const POLL_INTERVAL_MS = 60_000;
-const RAW_PAGE_SIZE = 100;
+import { api, demo } from "./api.js";
+import { resourceCards } from "./resourceView.js";
+import { RealtimeSocket } from "./websocket.js";
 
 const elements = {};
-let pollHandle = null;
-const rawPaginationState = {
-  intel: 1,
-  rssAggregate: 1
-};
-
 function byId(id) {
   return document.getElementById(id);
 }
@@ -23,10 +16,6 @@ function cacheElements() {
   elements.pipelineGeneratedAt = byId("pipeline-generated-at");
   elements.pipelineStatusBody = byId("pipeline-status-body");
   elements.pipelineDiagnosticsBody = byId("pipeline-diagnostics-body");
-  elements.marketPrimaryDiagnosticsBody = byId("market-primary-diagnostics-body");
-  elements.marketFallbackDiagnosticsBody = byId("market-fallback-diagnostics-body");
-  elements.marketRouterDiagnosticsBody = byId("market-router-diagnostics-body");
-  elements.marketTransportDiagnosticsBody = byId("market-transport-diagnostics-body");
   elements.rssFeedStatusBody = byId("rss-feed-status-body");
   elements.recentCycleErrorsBody = byId("recent-cycle-errors-body");
   elements.apiLimitsUpdated = byId("api-limits-updated");
@@ -86,17 +75,6 @@ function formatDurationMs(value) {
   return `${minutes}m ${String(remainder).padStart(2, "0")}s`;
 }
 
-function formatPrice(value) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) {
-    return "--";
-  }
-  return number.toLocaleString([], {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2
-  });
-}
-
 function compactText(value = "", maxLength = 96) {
   const normalized = String(value || "").replace(/\s+/g, " ").trim();
   if (!normalized) {
@@ -136,127 +114,6 @@ function summarizeSocketConnection(connection = {}) {
   return closeParts.length ? `${summary} | ${closeParts.join(" | ")}` : summary;
 }
 
-function formatInlineList(items = [], emptyValue = "--") {
-  const values = (Array.isArray(items) ? items : [])
-    .map((item) => {
-      if (typeof item === "string") {
-        return item;
-      }
-      if (item && typeof item === "object") {
-        return item.provider ? `${item.provider}:${item.reason || item.code || "info"}` : JSON.stringify(item);
-      }
-      return "";
-    })
-    .map((value) => String(value || "").trim())
-    .filter(Boolean);
-
-  return values.length ? values.join(", ") : emptyValue;
-}
-
-function formatRequestUrls(items = [], emptyValue = "--") {
-  const values = (Array.isArray(items) ? items : []).map((value) => String(value || "").trim()).filter(Boolean);
-  return values.length ? values.join(" | ") : emptyValue;
-}
-
-function formatCountWithLimit(value, limit) {
-  const used = Number(value);
-  if (!Number.isFinite(used)) {
-    return "--";
-  }
-
-  const normalizedLimit = Number(limit);
-  return Number.isFinite(normalizedLimit) && normalizedLimit > 0 ? `${used}/${normalizedLimit}` : String(used);
-}
-
-function formatRemainingValue(value) {
-  const number = Number(value);
-  return Number.isFinite(number) ? String(number) : "--";
-}
-
-function formatLimitValue(value) {
-  const number = Number(value);
-  return Number.isFinite(number) && number > 0 ? String(number) : "--";
-}
-
-function formatQuotaReset(snapshot = {}) {
-  if (!snapshot || typeof snapshot !== "object") {
-    return "--";
-  }
-
-  const items = [];
-  if (snapshot.nextMinuteResetAt) {
-    items.push(`1m ${formatShortTime(snapshot.nextMinuteResetAt)}`);
-  }
-  if (snapshot.nextDailyResetAt) {
-    items.push(`24h ${formatShortTime(snapshot.nextDailyResetAt)}`);
-  }
-  return items.join(" | ") || "--";
-}
-
-function resolveHardLimit(snapshot = {}, period = "day") {
-  if (period === "minute") {
-    return snapshot.hardMinuteLimit ?? snapshot.configuredMinuteLimit ?? null;
-  }
-  return snapshot.hardDailyLimit ?? snapshot.configuredDailyLimit ?? snapshot.configuredLimit ?? null;
-}
-
-function resolveBudgetLimit(snapshot = {}, period = "day") {
-  return period === "minute" ? snapshot.budgetMinuteLimit ?? null : snapshot.budgetDailyLimit ?? null;
-}
-
-function formatBudgetPolicy(snapshot = {}) {
-  const hardDaily = formatLimitValue(resolveHardLimit(snapshot, "day"));
-  const budgetDaily = formatLimitValue(resolveBudgetLimit(snapshot, "day"));
-  const hardMinute = formatLimitValue(resolveHardLimit(snapshot, "minute"));
-  const budgetMinute = formatLimitValue(resolveBudgetLimit(snapshot, "minute"));
-  return `24h budget ${budgetDaily} / hard ${hardDaily} | 1m budget ${budgetMinute} / hard ${hardMinute}`;
-}
-
-function formatQuotaSnapshotSummary(snapshot = {}) {
-  if (!snapshot || typeof snapshot !== "object") {
-    return "--";
-  }
-
-  const parts = [
-    `1m used ${formatCountWithLimit(snapshot.unitsMinute ?? snapshot.callsMinute, resolveHardLimit(snapshot, "minute"))}`,
-    `24h used ${formatCountWithLimit(snapshot.units24h ?? snapshot.calls24h, resolveHardLimit(snapshot, "day"))}`,
-    `op rem ${formatRemainingValue(snapshot.effectiveRemainingMinute)}/${formatRemainingValue(snapshot.effectiveRemainingDay)}`,
-    `state ${snapshot.operationalStatus || "--"}`
-  ];
-
-  const policySummary = formatBudgetPolicy(snapshot);
-  if (policySummary !== "24h budget -- / hard -- | 1m budget -- / hard --") {
-    parts.push(policySummary);
-  }
-
-  if (Number.isFinite(Number(snapshot.apiCreditsUsed)) || Number.isFinite(Number(snapshot.apiCreditsLeft))) {
-    parts.push(
-      `credits ${formatRemainingValue(snapshot.apiCreditsUsed)} used / ${formatRemainingValue(snapshot.apiCreditsLeft)} left`
-    );
-  }
-
-  if (snapshot.exhaustedMinute || snapshot.exhaustedDay || snapshot.exhausted) {
-    parts.push("exhausted");
-  }
-
-  return parts.join(" | ");
-}
-
-function formatAttemptErrors(errors = [], emptyValue = "--") {
-  const values = (Array.isArray(errors) ? errors : [])
-    .map((error) => error?.code || error?.reason || error?.message || "")
-    .map((value) => String(value || "").trim())
-    .filter(Boolean);
-  return values.length ? values.join(", ") : emptyValue;
-}
-
-function normalizeDiagnosticStatus(value = "idle") {
-  const normalized = String(value || "idle").toLowerCase();
-  return ["ok", "partial", "error", "idle", "disabled", "empty", "skipped"].includes(normalized)
-    ? normalized
-    : "idle";
-}
-
 function renderEmptyRow(colspan, message) {
   return `<tr><td colspan="${colspan}" class="text-light-emphasis">${escapeHtml(message)}</td></tr>`;
 }
@@ -278,9 +135,7 @@ function renderSummaryCard(items = []) {
 }
 
 function renderServerSummary(health = {}, pipeline = {}) {
-  const market = pipeline?.market || {};
   const news = pipeline?.news || {};
-  const healthMarket = health?.market || {};
   const websocket = health?.websocket || {};
   const websocketClientCount = Number(websocket.clientCount ?? health.websocketClients ?? 0);
   const lastConnectionSummary = summarizeSocketConnection(websocket.lastConnection || {});
@@ -300,94 +155,25 @@ function renderServerSummary(health = {}, pipeline = {}) {
     },
     {
       label: "Source mode",
-      value: String(health.sourceMode || "--"),
+      value: demo ? "Demostración local" : String(health.sourceMode || "--"),
       meta: `News provider ${String(news.provider || "--")}`
-    },
-    {
-      label: "Market provider",
-      value: String(market.providerChain || healthMarket.providerChain || market.provider || "--"),
-      meta:
-        market.enabled === false
-          ? "Market disabled"
-          : `Configured ${String(healthMarket.configuredProvider || market.configuredProvider || "--")} -> ${String(healthMarket.configuredFallbackProvider || market.configuredFallbackProvider || "--")} | effective provider ${String(market.effectiveProvider || "--")}`
     },
     {
       label: "News cycle latency",
       value: formatDurationMs(news.lastDurationMs),
       meta: `Status ${String(news.lastStatus || "idle")}`
     },
-    {
-      label: "Market cycle latency",
-      value: formatDurationMs(market.lastDurationMs),
-      meta: `Status ${String(market.lastStatus || "idle")}`
-    },
-    {
-      label: "Market persistence",
-      value: market.historicalPersistence?.enabled ? "enabled" : "disabled",
-      meta: `Last save ${formatDate(market.historicalPersistence?.lastSavedAt)}`
-    }
-  ]);
-  elements.serverSummaryUpdated.textContent = `Updated: ${formatDate(new Date().toISOString())}`;
-}
 
-function renderMediaSummary(media = {}, health = {}) {
-  const summary = media.summary || {};
-  const youtube = health.youtube || {};
-  elements.mediaStreamSummaryBody.innerHTML = renderSummaryCard([
-    {
-      label: "Total streams",
-      value: String(summary.total ?? 0),
-      meta: `Enabled ${String(summary.enabled ?? 0)}`
-    },
-    {
-      label: "Live",
-      value: String(summary.live ?? 0),
-      meta: `Embedded ${String(summary.embedded ?? 0)}`
-    },
-    {
-      label: "Offline",
-      value: String(summary.offline ?? 0),
-      meta: `Link only ${String(summary.linkOnly ?? 0)}`
-    },
-    {
-      label: "Error",
-      value: String(summary.error ?? 0),
-      meta: `Unverified ${String(summary.unverified ?? 0)}`
-    },
-    {
-      label: "YouTube API",
-      value: youtube.hasApiKey ? "configured" : "missing",
-      meta:
-        `search ${String(youtube.searchCallsUsedToday ?? 0)}/${String(youtube.effectiveSearchLimit ?? youtube.searchDailyBudget ?? "--")} | ` +
-        `validation ${String(youtube.validationCallsUsedToday ?? 0)} | handles ${String(youtube.channelLookupCallsUsedToday ?? 0)}`
-    },
-    {
-      label: "Resolver cache",
-      value: String(youtube.cacheSize ?? 0),
-      meta: `in-flight ${String(youtube.inFlightCount ?? 0)} | hit ratio ${youtube.cacheHitRatio ?? "--"}`
-    }
+    ...resourceCards(health.storage).map(({title, lines}) => ({
+      label: title, value: lines[0], meta: lines.slice(1).join(" · ")
+    }))
   ]);
+  elements.serverSummaryUpdated.textContent = `Updated: ${formatDate(health.timestamp)}`;
 }
-
 function renderPipelineStatus(payload = {}) {
-  const market = payload.market || {};
   const news = payload.news || {};
   elements.pipelineGeneratedAt.textContent = `Generated: ${formatDate(payload.generatedAt)}`;
   const rows = [
-    {
-      pipeline: "market",
-      band: market.quotaBand || "--",
-      nextRun: market.nextRecommendedRunAt ? `${formatShortTime(market.nextRecommendedRunAt)} (${formatDurationMs(market.nextDelayMs)})` : "--",
-      lastRun: formatShortTime(market.lastCompletedAt),
-      duration: formatDurationMs(market.lastDurationMs),
-      status: market.lastStatus || "idle",
-      mode: market.requestMode || "--",
-      provider: market.provider || "--",
-      lastError:
-        market.disabledReason ||
-        market.lastUpstreamError ||
-        ((market.usedStaleQuotes || []).length ? `stale:${(market.usedStaleQuotes || []).length}` : "--")
-    },
     {
       pipeline: "news",
       band: news.quotaBand || "--",
@@ -419,332 +205,68 @@ function renderPipelineStatus(payload = {}) {
     )
     .join("");
 
-  renderPipelineDiagnostics(news, market);
-  renderRecentCycleErrors(payload.recentCycleErrors || []);
 }
 
-function buildNewsProviderDiagnostics(news = {}) {
-  const attemptByProvider = new Map(
-    (news.attempts || []).map((attempt) => [String(attempt.provider || "").toLowerCase(), attempt])
-  );
-  const rawCounts = news.rawCountByProvider || {};
-  const selectedCounts = news.selectedCountByProvider || {};
-  const queryLengths = news.queryLengthByProvider || {};
-  const providers = new Set([
-    ...Object.keys(rawCounts),
-    ...Object.keys(selectedCounts),
-    ...Object.keys(queryLengths),
-    ...(news.attempts || []).map((attempt) => String(attempt.provider || "").toLowerCase())
-  ]);
-
-  return [...providers]
-    .filter(Boolean)
-    .sort()
-    .map((provider) => {
-      const attempt = attemptByProvider.get(provider) || {};
-      const status = ["ok", "empty", "error", "skipped"].includes(String(attempt.status || "").toLowerCase())
-        ? String(attempt.status).toLowerCase()
-        : Number(news.selectedCountByProvider?.[provider] || 0) > 0
-          ? "ok"
-          : "empty";
-      return {
-        provider,
-        status,
-        rawCount: Number(rawCounts[provider] || attempt.rawCount || 0),
-        selectedCount: Number(selectedCounts[provider] || attempt.count || 0),
-        queryLength: Number(queryLengths[provider] || 0),
-        reason: attempt.reason || "",
-        nextAllowedAt: attempt.nextAllowedAt || ""
-      };
-    });
-}
-
-function renderMarketProviderDiagnostics(target, market = {}, slot = {}, emptyLabel = "provider") {
-  if (!target) {
-    return;
-  }
-
-  const status = normalizeDiagnosticStatus(slot.status || (market.enabled === false ? "disabled" : "idle"));
-  const displayProvider = slot.provider || emptyLabel || "provider";
-  const coverage = market.coverageByMode || {};
-  const sampleQuotes = Array.isArray(slot.sampleQuotes) ? slot.sampleQuotes : [];
-  const quotaSnapshot = slot.quotaSnapshot || {};
-  const offHoursStrategy = market.offHoursStrategy || "--";
-
-  const cards = [
-    `
-      <article class="diagnostic-item">
-        <div class="diagnostic-item-header">
-          <strong>${escapeHtml(displayProvider)}</strong>
-          <span class="diagnostic-pill ${status}">${escapeHtml(status)}</span>
-        </div>
-        <div class="diagnostic-item-meta">role: ${escapeHtml(slot.role || "--")} | transport: ${escapeHtml(slot.transport || "--")} | effective provider: ${escapeHtml(market.effectiveProvider || "--")}</div>
-        <div class="diagnostic-item-meta">configured base: ${escapeHtml(slot.configuredBaseUrl || "--")}</div>
-        <div class="diagnostic-item-meta">policy: off-hours ${escapeHtml(offHoursStrategy)} | ${escapeHtml(formatBudgetPolicy(quotaSnapshot))} | ${escapeHtml(quotaSnapshot.operationalStatus || "--")}</div>
-        <div class="diagnostic-item-meta">score: ${escapeHtml(String(slot.score ?? "--"))} | latency: ${escapeHtml(formatDurationMs(slot.latencyMs || 0))} | revision: ${escapeHtml((market.revision || "--").toString())}</div>
-        <div class="diagnostic-item-meta">mode: ${escapeHtml(slot.requestMode || "--")} | est units: ${escapeHtml(String(slot.estimatedUnits ?? "--"))} | returned: ${Number((slot.returnedTickers || []).length || 0)} | missing: ${Number((slot.missingTickers || []).length || 0)}</div>
-        <div class="diagnostic-item-meta">returned tickers: ${escapeHtml(formatInlineList(slot.returnedTickers || []))}</div>
-        <div class="diagnostic-item-meta">quota: ${escapeHtml(formatQuotaSnapshotSummary(quotaSnapshot))}</div>
-        <div class="diagnostic-item-meta">remaining: 1m ${escapeHtml(formatRemainingValue(slot.remainingMinute))} | 24h ${escapeHtml(formatRemainingValue(slot.remainingDay))} | reset: ${escapeHtml(formatQuotaReset(quotaSnapshot))}</div>
-      </article>
-    `,
-    `
-      <article class="diagnostic-item">
-        <div class="diagnostic-item-header">
-          <strong>Coverage</strong>
-          <span class="diagnostic-item-meta">batch ${Number(market.batchSize || 0) || "--"}</span>
-        </div>
-        <div class="diagnostic-item-meta">web delayed: ${Number(coverage.webDelayed || 0)} | live: ${Number(coverage.live || 0)}</div>
-        <div class="diagnostic-item-meta">stale: ${Number(coverage.routerStale || 0)} | synthetic: ${Number(coverage.syntheticFallback || 0)} | eod: ${Number(coverage.historicalEod || 0)}</div>
-      </article>
-    `,
-    `
-      <article class="diagnostic-item">
-        <div class="diagnostic-item-header">
-          <strong>Request</strong>
-          <span class="diagnostic-item-meta">${escapeHtml(formatDurationMs(slot.latencyMs || 0))}</span>
-        </div>
-        <div class="diagnostic-item-meta">last attempt: ${escapeHtml(formatDate(slot.lastAttemptAt))}</div>
-        <div class="diagnostic-item-meta">last success: ${escapeHtml(formatDate(slot.lastSuccessAt))}</div>
-        <div class="diagnostic-item-meta">http: ${escapeHtml(String(slot.httpStatus ?? "--"))} | session: ${escapeHtml(market.session?.state || "--")} | data: ${escapeHtml(market.sourceMode || "--")}</div>
-        <div class="diagnostic-item-meta">skip: ${escapeHtml(slot.skipReason || "--")}${slot.skipWindow ? ` | window: ${escapeHtml(slot.skipWindow)}` : ""} | upstream paused: ${escapeHtml(slot.upstreamPaused === true ? "yes" : "no")}</div>
-        <div class="diagnostic-item-meta">urls: ${escapeHtml(formatRequestUrls(slot.requestUrls || []))}</div>
-      </article>
-    `
-  ];
-
-  cards.push(
-    `
-      <article class="diagnostic-item">
-        <div class="diagnostic-item-header">
-          <strong>Response</strong>
-          <span class="diagnostic-item-meta">${escapeHtml(slot.errorCode || "--")}</span>
-        </div>
-        <div class="diagnostic-item-meta">${escapeHtml(slot.errorMessage || slot.responsePreview || "No response preview available.")}</div>
-      </article>
-    `
-  );
-
-  if (sampleQuotes.length) {
-    cards.push(
-      ...sampleQuotes.map(
-        (quote) => `
-          <article class="diagnostic-item">
-            <div class="diagnostic-item-header">
-              <strong>${escapeHtml(quote.ticker || "--")}</strong>
-              <span class="diagnostic-pill ${quote.dataMode === "web-delayed" ? "ok" : "partial"}">${escapeHtml(quote.dataMode || "--")}</span>
-            </div>
-            <div class="diagnostic-item-meta">price: ${escapeHtml(formatPrice(quote.price))} | source: ${escapeHtml(quote.source || "--")} / ${escapeHtml(quote.sourceDetail || "--")}</div>
-            <div class="diagnostic-item-meta">state: ${escapeHtml(quote.marketState || "--")} | score: ${escapeHtml(String(quote.providerScore ?? "--"))} | latency: ${escapeHtml(formatDurationMs(quote.providerLatencyMs || 0))}</div>
-            <div class="diagnostic-item-meta">as of: ${escapeHtml(formatShortTime(quote.asOf))}</div>
-          </article>
-        `
-      )
-    );
-  } else {
-    cards.push('<article class="diagnostic-item"><div class="diagnostic-item-meta">No market quotes available for preview.</div></article>');
-  }
-
-  target.innerHTML = cards.join("");
-}
-
-function renderMarketRouterDiagnostics(market = {}) {
-  if (!elements.marketRouterDiagnosticsBody) {
-    return;
-  }
-
-  const router = market.routerDecision || {};
-  const persistence = market.historicalPersistence || {};
-  elements.marketRouterDiagnosticsBody.innerHTML = [
-    `
-      <article class="diagnostic-item">
-        <div class="diagnostic-item-header">
-          <strong>Decision</strong>
-          <span class="diagnostic-item-meta">${escapeHtml(market.effectiveProvider || "--")}</span>
-        </div>
-        <div class="diagnostic-item-meta">configured: ${escapeHtml(market.configuredProvider || "--")} -> ${escapeHtml(market.configuredFallbackProvider || "--")}</div>
-        <div class="diagnostic-item-meta">chain: ${escapeHtml(market.providerChain || market.provider || "--")}</div>
-        <div class="diagnostic-item-meta">session: ${escapeHtml(market.session?.state || "--")} | data: ${escapeHtml(market.sourceMode || "--")} | upstream paused: ${escapeHtml(market.upstreamPaused === true ? "yes" : "no")}</div>
-        <div class="diagnostic-item-meta">score: ${escapeHtml(String(market.providerScore ?? "--"))} | latency: ${escapeHtml(formatDurationMs(market.providerLatencyMs || 0))} | pause reason: ${escapeHtml(market.pauseReason || "--")}</div>
-        <div class="diagnostic-item-meta">attempted: ${escapeHtml(formatInlineList(router.attemptedOrder || []))}</div>
-        <div class="diagnostic-item-meta">reason: ${escapeHtml(router.fallbackReason || "--")}</div>
-      </article>
-    `,
-    `
-      <article class="diagnostic-item">
-        <div class="diagnostic-item-header">
-          <strong>Fallbacks</strong>
-          <span class="diagnostic-item-meta">${escapeHtml(market.sourceMode || "--")}</span>
-        </div>
-        <div class="diagnostic-item-meta">stale: ${escapeHtml(formatInlineList(router.usedStaleQuotes || []))}</div>
-        <div class="diagnostic-item-meta">synthetic: ${escapeHtml(formatInlineList(router.syntheticFallbackTickers || []))}</div>
-        <div class="diagnostic-item-meta">skipped: ${escapeHtml(formatInlineList(router.providersSkipped || []))}</div>
-      </article>
-    `,
-    `
-      <article class="diagnostic-item">
-        <div class="diagnostic-item-header">
-          <strong>Persistence</strong>
-          <span class="diagnostic-item-meta">${persistence.enabled ? "enabled" : "disabled"}</span>
-        </div>
-        <div class="diagnostic-item-meta">last load: ${escapeHtml(formatDate(persistence.lastLoadedAt))}</div>
-        <div class="diagnostic-item-meta">last save: ${escapeHtml(formatDate(persistence.lastSavedAt))}</div>
-        <div class="diagnostic-item-meta">eligible: ${escapeHtml(String(market.persistenceEligible || false))} | reason: ${escapeHtml(market.persistReason || persistence.lastPersistReason || persistence.lastSkipReason || "--")}</div>
-        <div class="diagnostic-item-meta">last skip: ${escapeHtml(formatDate(persistence.lastSkippedAt))}</div>
-        <div class="diagnostic-item-meta">${escapeHtml(persistence.snapshotPath || "--")}</div>
-      </article>
-    `
-  ].join("");
-}
-
-function renderMarketTransportDiagnostics(market = {}) {
-  if (!elements.marketTransportDiagnosticsBody) return;
-  const transport = market.transportDiagnostics || {};
-  const queue = transport.client?.queue || {};
-  const operations = queue.operations || {};
-  const cooldowns = queue.cooldowns || {};
-  if (!transport.client) {
-    elements.marketTransportDiagnosticsBody.innerHTML =
-      '<article class="diagnostic-item"><div class="diagnostic-item-meta">Yahoo transport diagnostics are not available.</div></article>';
-    return;
-  }
-
-  const operationCards = ["search", "quote", "chart"].map((operation) => {
-    const metrics = operations[operation] || {};
-    const cooldownMs = Number(cooldowns[operation] || 0);
-    const lastError = metrics.lastError || null;
-    const lastFailureAt = metrics.lastFailureAt ? Date.parse(metrics.lastFailureAt) : NaN;
-    const lastSuccessAt = metrics.lastSuccessAt ? Date.parse(metrics.lastSuccessAt) : NaN;
-    const hasCurrentError = lastError && (!Number.isFinite(lastSuccessAt) || lastFailureAt > lastSuccessAt);
-    const status = cooldownMs > 0 ? "partial" : hasCurrentError ? "error" : metrics.lastSuccessAt ? "ok" : "idle";
-    const statusLabel = cooldownMs > 0 ? `limited ${Math.max(1, Math.ceil(cooldownMs / 1_000))}s` : status;
-    return `
-      <article class="diagnostic-item">
-        <div class="diagnostic-item-header">
-          <strong>${escapeHtml(operation)}</strong>
-          <span class="diagnostic-pill ${status}">${escapeHtml(statusLabel)}</span>
-        </div>
-        <div class="diagnostic-item-meta">logical: ${Number(metrics.requested || 0)} | upstream: ${Number(metrics.started || 0)} | ok: ${Number(metrics.completed || 0)} | failed: ${Number(metrics.failed || 0)}</div>
-        <div class="diagnostic-item-meta">retry: ${Number(metrics.retries || 0)} | dedup: ${Number(metrics.deduplicated || 0)} | cooldown blocks: ${Number(metrics.blockedByCooldown || 0)}</div>
-        <div class="diagnostic-item-meta">last attempt: ${escapeHtml(formatDate(metrics.lastAttemptAt))} | success: ${escapeHtml(formatDate(metrics.lastSuccessAt))}</div>
-        <div class="diagnostic-item-meta">last error: ${escapeHtml(lastError ? `${lastError.status || lastError.code || "error"} ${lastError.message || ""}` : "--")}</div>
-      </article>
-    `;
-  });
-
-  const search = transport.search || {};
-  const lastSearch = search.last || {};
-  const recentErrors = Array.isArray(queue.recentErrors) ? queue.recentErrors.slice(-5).reverse() : [];
-  elements.marketTransportDiagnosticsBody.innerHTML = [
-    `
-      <article class="diagnostic-item">
-        <div class="diagnostic-item-header">
-          <strong>Transport</strong>
-          <span class="diagnostic-pill ${queue.active > 0 ? "partial" : "ok"}">${escapeHtml(transport.transport || "server-library")}</span>
-        </div>
-        <div class="diagnostic-item-meta">active: ${Number(queue.active || 0)} | queued: ${Number(queue.queued || 0)} | in-flight: ${Number(queue.inFlight || 0)} | concurrency: ${Number(queue.concurrency || 0)}</div>
-        <div class="diagnostic-item-meta">search cache: ${Number(search.cacheEntries || 0)} | TTL: ${escapeHtml(formatDurationMs(search.cacheTtlMs || 0))}</div>
-        <div class="diagnostic-item-meta">last lookup: ${escapeHtml(lastSearch.source || "--")} | results: ${Number(lastSearch.resultCount || 0)} | degraded: ${lastSearch.degraded ? "yes" : "no"}</div>
-        <div class="diagnostic-item-meta">policy: ${escapeHtml(transport.symbolPolicy?.exactLookup || "--")}</div>
-        <div class="diagnostic-item-meta">allowed types: ${escapeHtml(formatInlineList(transport.supportedAssetTypes || []))}</div>
-      </article>
-    `,
-    ...operationCards,
-    ...recentErrors.map((item) => `
-      <article class="diagnostic-item">
-        <div class="diagnostic-item-header">
-          <strong>${escapeHtml(item.scope || "yahoo")}</strong>
-          <span class="diagnostic-pill ${item.blockedByCooldown ? "partial" : "error"}">${escapeHtml(item.error?.status || item.error?.code || "error")}</span>
-        </div>
-        <div class="diagnostic-item-meta">${escapeHtml(formatDate(item.at))} | ${item.blockedByCooldown ? "local cooldown" : "upstream response"}</div>
-        <div class="diagnostic-item-meta">${escapeHtml(item.error?.message || "Yahoo request failed")}</div>
-      </article>
-    `)
-  ].join("");
-}
-
-function renderPipelineDiagnostics(news = {}, market = {}) {
-  const diagnostics = buildNewsProviderDiagnostics(news);
-  if (!diagnostics.length) {
-    elements.pipelineDiagnosticsBody.innerHTML =
-      '<div class="diagnostic-item diagnostic-item-meta">No provider diagnostics available.</div>';
-  } else {
-    elements.pipelineDiagnosticsBody.innerHTML = diagnostics
-      .map((item) => {
-        const reasonLine = item.reason
-          ? `<div class="diagnostic-item-meta">reason: ${escapeHtml(item.reason)}${item.nextAllowedAt ? ` | next: ${escapeHtml(formatShortTime(item.nextAllowedAt))}` : ""}</div>`
-          : item.nextAllowedAt
-            ? `<div class="diagnostic-item-meta">next: ${escapeHtml(formatShortTime(item.nextAllowedAt))}</div>`
-            : "";
-        return `
-          <article class="diagnostic-item">
-            <div class="diagnostic-item-header">
-              <strong>${escapeHtml(item.provider)}</strong>
-              <span class="diagnostic-pill ${item.status}">${escapeHtml(item.status)}</span>
-            </div>
-            <div class="diagnostic-item-meta">raw: ${item.rawCount} | selected: ${item.selectedCount} | query length: ${item.queryLength}</div>
-            ${reasonLine}
-          </article>
-        `;
-      })
-      .join("");
-  }
-
-  const feedStatus = news.rssFeedStatus || [];
-  if (!feedStatus.length) {
-    elements.rssFeedStatusBody.innerHTML =
-      '<div class="diagnostic-item diagnostic-item-meta">No RSS diagnostics available.</div>';
-    renderMarketProviderDiagnostics(elements.marketPrimaryDiagnosticsBody, market, market.providerSlots?.[0] || {}, "primary");
-    renderMarketProviderDiagnostics(elements.marketFallbackDiagnosticsBody, market, market.providerSlots?.[1] || {}, "fallback");
-    renderMarketRouterDiagnostics(market);
-    renderMarketTransportDiagnostics(market);
-    return;
-  }
-  elements.rssFeedStatusBody.innerHTML = feedStatus
-    .map((feed) => {
-      const status = String(feed.status || "empty").toLowerCase();
-      const safeStatus = ["ok", "error", "empty", "invalid-feed", "skipped"].includes(status) ? status : "empty";
+function renderNewsRows(items = [], { linkTitles = false } = {}) {
+  return items
+    .map((item) => {
+      const title = escapeHtml(item.title || "--");
+      const titleMarkup =
+        linkTitles && /^https?:\/\//i.test(item.url)
+          ? `<a class="admin-table-title-link" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">${title}</a>`
+          : title;
       return `
-        <article class="diagnostic-item">
-          <div class="diagnostic-item-header">
-            <strong>${escapeHtml(feed.label || feed.url || "RSS feed")}</strong>
-            <span class="diagnostic-pill ${safeStatus}">${escapeHtml(status)}</span>
-          </div>
-          <div class="diagnostic-item-meta">count: ${Number(feed.count || 0)} | ${escapeHtml(feed.error || feed.url || "--")}</div>
-        </article>
+        <tr>
+          <td>${escapeHtml(formatDate(item.publishedAt))}</td>
+          <td>${escapeHtml(item.sourceName || "Unknown")}</td>
+          <td>${titleMarkup}</td>
+          <td>${escapeHtml(item.provider || "--")}</td>
+        </tr>
       `;
     })
     .join("");
-
-  renderMarketProviderDiagnostics(elements.marketPrimaryDiagnosticsBody, market, market.providerSlots?.[0] || {}, "primary");
-  renderMarketProviderDiagnostics(elements.marketFallbackDiagnosticsBody, market, market.providerSlots?.[1] || {}, "fallback");
-  renderMarketRouterDiagnostics(market);
-  renderMarketTransportDiagnostics(market);
 }
 
-function renderRecentCycleErrors(items = []) {
-  if (!(items || []).length) {
-    elements.recentCycleErrorsBody.innerHTML =
-      '<div class="diagnostic-item diagnostic-item-meta">No recent cycle errors recorded.</div>';
+function renderNewsTable(items = [], tbody, countLabel, options = {}) {
+  const {
+    countText = `${items.length} items`,
+    emptyMessage = "No news data available.",
+    limit = 50,
+    linkTitles = false
+  } = options;
+  countLabel.textContent = countText;
+  if (!items.length) {
+    tbody.innerHTML = renderEmptyRow(4, emptyMessage);
     return;
   }
 
-  elements.recentCycleErrorsBody.innerHTML = (items || [])
-    .slice(-10)
-    .reverse()
-    .map(
-      (item) => `
-        <article class="diagnostic-item">
-          <div class="diagnostic-item-header">
-            <strong>${escapeHtml(item.provider || item.cycle || "system")}</strong>
-            <span class="diagnostic-pill error">${escapeHtml(item.code || "error")}</span>
-          </div>
-          <div class="diagnostic-item-meta">${escapeHtml(item.cycle || "system")} | ${escapeHtml(formatShortTime(item.at))}</div>
-          <div class="diagnostic-item-meta">${escapeHtml(item.message || "unknown-error")}</div>
-        </article>
-      `
-    )
-    .join("");
+  tbody.innerHTML = renderNewsRows(items.slice(0, limit), { linkTitles });
+}
+
+const RAW_PAGE_SIZE = 100;
+const rawPaginationState = {
+  intel: 1,
+  rssAggregate: 1
+};
+function formatRemainingValue(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? String(number) : "--";
+}
+
+function formatLimitValue(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? String(number) : "--";
+}
+
+function resolveHardLimit(snapshot = {}, period = "day") {
+  if (period === "minute") {
+    return snapshot.hardMinuteLimit ?? snapshot.configuredMinuteLimit ?? null;
+  }
+  return snapshot.hardDailyLimit ?? snapshot.configuredDailyLimit ?? snapshot.configuredLimit ?? null;
+}
+
+function resolveBudgetLimit(snapshot = {}, period = "day") {
+  return period === "minute" ? snapshot.budgetMinuteLimit ?? null : snapshot.budgetDailyLimit ?? null;
 }
 
 function renderApiLimits(payload = {}) {
@@ -777,42 +299,6 @@ function renderApiLimits(payload = {}) {
       `;
     })
     .join("");
-}
-
-function renderNewsRows(items = [], { linkTitles = false } = {}) {
-  return items
-    .map((item) => {
-      const title = escapeHtml(item.title || "--");
-      const titleMarkup =
-        linkTitles && item.url
-          ? `<a class="admin-table-title-link" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">${title}</a>`
-          : title;
-      return `
-        <tr>
-          <td>${escapeHtml(formatDate(item.publishedAt))}</td>
-          <td>${escapeHtml(item.sourceName || "Unknown")}</td>
-          <td>${titleMarkup}</td>
-          <td>${escapeHtml(item.provider || "--")}</td>
-        </tr>
-      `;
-    })
-    .join("");
-}
-
-function renderNewsTable(items = [], tbody, countLabel, options = {}) {
-  const {
-    countText = `${items.length} items`,
-    emptyMessage = "No news data available.",
-    limit = 50,
-    linkTitles = false
-  } = options;
-  countLabel.textContent = countText;
-  if (!items.length) {
-    tbody.innerHTML = renderEmptyRow(4, emptyMessage);
-    return;
-  }
-
-  tbody.innerHTML = renderNewsRows(items.slice(0, limit), { linkTitles });
 }
 
 function renderRawPagination(pagination = {}, pageLabel, prevButton, nextButton) {
@@ -882,123 +368,77 @@ async function handleRawPaginationClick(datasetKey, direction) {
   }
 }
 
-function renderMediaStreams(payload = {}) {
-  elements.mediaStreamsUpdated.textContent = `Updated: ${formatDate(payload.generatedAt)}`;
-  const rows = []
-    .concat((payload?.sections?.situational || []).map((item) => ({ ...item, section: "situational" })))
-    .concat((payload?.sections?.webcams || []).map((item) => ({ ...item, section: "webcams" })));
 
-  if (!rows.length) {
-    elements.mediaStreamsBody.innerHTML = renderEmptyRow(11, "No media stream data available.");
-    return;
+let health;
+function display(sample) {
+  health = sample;
+  renderServerSummary(sample, sample.pipeline);
+  elements.adminLastRefresh.textContent = "Updated: " + formatDate(sample.timestamp);
+}
+
+async function refreshAll() {
+  try {
+    const sample = await api.getHealth();
+    display(sample);
+    renderPipelineStatus({...sample.pipeline, generatedAt:sample.timestamp});
+  } catch {
+    elements.adminLastRefresh.textContent = "Health unavailable";
+    elements.serverSummaryBody.textContent = "No data available.";
   }
-
-  elements.mediaStreamsBody.innerHTML = rows
-    .map(
-      (item) => `
-        <tr>
-          <td>${escapeHtml(item.section)}</td>
-          <td>${escapeHtml(item.name || "--")}</td>
-          <td>${escapeHtml(item.provider || item.kind || "--")}</td>
-          <td>${escapeHtml(item.channelId || item.handle || "--")}</td>
-          <td>${escapeHtml(item.priority || "--")}</td>
-          <td>${escapeHtml(item.availability || "--")}</td>
-          <td>${escapeHtml(item.mode || "--")}</td>
-          <td>${escapeHtml(item.videoId || "--")}</td>
-          <td>${escapeHtml(formatShortTime(item.resolvedAt))}</td>
-          <td>${escapeHtml(Number.isFinite(Number(item.cacheAgeSec)) ? `${Number(item.cacheAgeSec)}s` : "--")}</td>
-          <td>${escapeHtml(item.errorReason || "--")}</td>
-          <td>
-            ${item.fallbackUrl ? `<a class="btn btn-sm btn-outline-info" href="${escapeHtml(item.fallbackUrl)}" target="_blank" rel="noopener noreferrer">Open</a>` : "--"}
-          </td>
-        </tr>
-      `
-    )
-    .join("");
 }
 
-async function refreshAll({ forceMedia = false } = {}) {
-  const [
-    healthResult,
-    limitsResult,
-    pipelineResult,
-    intelNewsResult,
-    aggregateNewsResult,
-    intelRawResult,
-    aggregateRawResult,
-    mediaResult,
-    mediaHealthResult
-  ] =
-    await Promise.allSettled([
-      api.getHealth(),
-      api.getApiLimits(),
-      api.getPipelineStatus(),
-      api.getNews({ limit: 40, countries: "ALL" }),
-      api.getAggregateNews({ limit: 40 }),
-      api.getAdminNewsRaw({ dataset: "intel", page: rawPaginationState.intel, pageSize: RAW_PAGE_SIZE }),
-      api.getAdminNewsRaw({ dataset: "rss-aggregate", page: rawPaginationState.rssAggregate, pageSize: RAW_PAGE_SIZE }),
-      api.getMediaStreams(forceMedia ? { resolve: "all", force: 1 } : { resolve: "none" }),
-      api.getMediaStreamsHealth()
-    ]);
-
-  const health = healthResult.status === "fulfilled" ? healthResult.value : {};
-  const limits = limitsResult.status === "fulfilled" ? limitsResult.value : { providers: [] };
-  const pipeline = pipelineResult.status === "fulfilled" ? pipelineResult.value : {};
-  const intelNews = intelNewsResult.status === "fulfilled" ? intelNewsResult.value?.news || [] : [];
-  const aggregateNews =
-    aggregateNewsResult.status === "fulfilled" ? aggregateNewsResult.value?.items || [] : [];
-  const intelRaw = intelRawResult.status === "fulfilled" ? intelRawResult.value : null;
-  const aggregateRaw = aggregateRawResult.status === "fulfilled" ? aggregateRawResult.value : null;
-  const media = mediaResult.status === "fulfilled" ? mediaResult.value : {};
-  const mediaHealth = mediaHealthResult.status === "fulfilled" ? mediaHealthResult.value : {};
-
-  renderServerSummary(health, pipeline);
-  renderMediaSummary(media, mediaHealth);
-  renderPipelineStatus(pipeline);
-  renderApiLimits(limits);
-  renderNewsTable(intelNews, elements.intelNewsBody, elements.intelNewsCount);
-  renderNewsTable(aggregateNews, elements.aggregateNewsBody, elements.aggregateNewsCount);
-  applyRawNewsPayload("intel", intelRaw || {});
-  applyRawNewsPayload("rssAggregate", aggregateRaw || {});
-  renderMediaStreams(media);
-
-  const now = formatDate(new Date().toISOString());
-  elements.adminLastRefresh.textContent = `Updated: ${now}`;
-}
-
-function startPolling() {
-  window.clearInterval(pollHandle);
-  pollHandle = window.setInterval(() => {
-    refreshAll().catch((error) => {
-      console.error("admin refresh failed", error);
+async function refreshNews() {
+  const result = await api.getNews();
+  const rows = (Array.isArray(result) ? result : result.news).map(row=>({...row,sourceName:row.sourceName||row.source}));
+  if (demo) {
+    for (const key of ["intel","rssAggregate"]) applyRawNewsPayload(key,{
+      items:rows,summary:{rawTotal:rows.length,selectedTotal:rows.length},
+      pagination:{page:1,totalPages:1}
     });
-  }, POLL_INTERVAL_MS);
+    elements.rssFeedStatusBody.textContent="Demostración local · RSS sin conexión";
+  } else {
+    await Promise.all(["intel","rssAggregate"].map(refreshRawNewsDataset));
+  }
+  renderNewsTable(rows, elements.intelNewsBody, elements.intelNewsCount, {linkTitles:true});
+  renderNewsTable(rows.filter(row=>row.provider==="rss"), elements.aggregateNewsBody, elements.aggregateNewsCount, {linkTitles:true});
 }
 
-async function bootstrap() {
-  cacheElements();
-  elements.refreshMediaStreamsBtn?.addEventListener("click", async () => {
-    elements.refreshMediaStreamsBtn.disabled = true;
-    try {
-      await refreshAll({ forceMedia: true });
-    } finally {
-      elements.refreshMediaStreamsBtn.disabled = false;
+cacheElements();
+for (const el of [elements.mediaStreamSummaryBody, elements.pipelineDiagnosticsBody,
+  elements.rssFeedStatusBody, elements.recentCycleErrorsBody]) el.textContent = "No data available.";
+for (const el of [elements.intelNewsRawBody,elements.aggregateNewsRawBody,elements.apiLimitsBody,elements.mediaStreamsBody]) {
+  el.innerHTML = renderEmptyRow(el.closest("table").querySelectorAll("th").length, "No data available.");
+}
+for (const el of document.querySelectorAll("[id*='raw-prev'],[id*='raw-next']")) el.disabled=true;
+if (!demo) {
+  api.getLimits().then(renderApiLimits).catch(()=>{elements.apiLimitsUpdated.textContent="Unavailable";});
+  for (const [key,prev,next] of [
+    ["intel", elements.intelNewsRawPrev,elements.intelNewsRawNext],
+    ["rssAggregate",elements.aggregateNewsRawPrev,elements.aggregateNewsRawNext]
+  ]) {
+    prev.addEventListener("click",()=>handleRawPaginationClick(key,-1));
+    next.addEventListener("click",()=>handleRawPaginationClick(key,1));
+  }
+}
+let connected=false;
+const socket = new RealtimeSocket({
+  onStatusChange: status=>{
+    if (status==="reconnecting") elements.adminLastRefresh.textContent="WS: reconnecting · Last update " + formatDate(health?.timestamp);
+  },
+  onMessage: ({type,data})=>{
+    if (type==="storage:sample:v1" && health) {
+      display({...health, timestamp:data.volumes.SSD.sampledAt, storage:{...health.storage,...data}});
     }
-  });
-  elements.intelNewsRawPrev?.addEventListener("click", async () => handleRawPaginationClick("intel", -1));
-  elements.intelNewsRawNext?.addEventListener("click", async () => handleRawPaginationClick("intel", 1));
-  elements.aggregateNewsRawPrev?.addEventListener("click", async () => handleRawPaginationClick("rssAggregate", -1));
-  elements.aggregateNewsRawNext?.addEventListener("click", async () => handleRawPaginationClick("rssAggregate", 1));
-
-  await refreshAll();
-  startPolling();
-  window.addEventListener("beforeunload", () => {
-    window.clearInterval(pollHandle);
-  });
-}
-
-document.addEventListener("DOMContentLoaded", () => {
-  bootstrap().catch((error) => {
-    console.error("admin bootstrap failed", error);
-  });
+    if (type==="ws:ready:v2") {
+      if(connected) { void refreshAll(); refreshNews().catch(()=>{elements.intelNewsCount.textContent="News unavailable";}); }
+      connected=true;
+    }
+    if (type==="resync:required:v2") refreshAll();
+    if (type==="state:revision:v2") refreshNews().catch(()=>{ elements.intelNewsCount.textContent="News unavailable"; });
+  }
 });
+void refreshAll();
+refreshNews().catch(()=>{ elements.intelNewsCount.textContent="News unavailable"; });
+socket.connect();
+window.addEventListener("pagehide",()=>socket.close());
+window.addEventListener("pageshow",event=>{ if (event.persisted) socket.connect(); });

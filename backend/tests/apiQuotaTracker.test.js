@@ -8,7 +8,6 @@ test("api quota tracker computes effective remaining using env + headers", () =>
     newsapiDailyBudget: 4,
     gnewsDailyLimit: 5,
     mediastackDailyLimit: 5,
-    yahooDailyLimit: 5
   });
 
   apiQuotaTracker.recordCall("newsapi", {
@@ -34,16 +33,16 @@ test("api quota tracker computes effective remaining using env + headers", () =>
   assert.equal(snapshot.exhausted, false);
 });
 
-test("api quota tracker tracks twelve batch units per symbol and keeps daily and minute remaining separate", () => {
+test("api quota tracker tracks editorial batch units and keeps daily and minute remaining separate", () => {
   apiQuotaTracker.reset({
-    twelveDailyLimit: 800,
-    twelveDailyBudget: 600,
-    twelveMinuteLimit: 8,
-    yahooDailyLimit: 4,
-    yahooDailyBudget: 3
+    newsapiDailyLimit: 800,
+    newsapiDailyBudget: 600,
+    newsapiMinuteLimit: 8,
+    gnewsDailyLimit: 4,
+    gnewsDailyBudget: 3
   });
 
-  apiQuotaTracker.recordCall("twelve", {
+  apiQuotaTracker.recordCall("newsapi", {
     status: "success",
     headers: {
       "api-credits-used": "7",
@@ -51,31 +50,31 @@ test("api quota tracker tracks twelve batch units per symbol and keeps daily and
     },
     units: 7
   });
-  apiQuotaTracker.recordCall("yahoo", { status: "success", units: 2 });
+  apiQuotaTracker.recordCall("gnews", { status: "success", units: 2 });
 
-  const twelveSnapshot = apiQuotaTracker.getProviderSnapshot("twelve");
-  const yahooSnapshot = apiQuotaTracker.getProviderSnapshot("yahoo");
-  assert.equal(twelveSnapshot.calls24h, 1);
-  assert.equal(twelveSnapshot.callsMinute, 1);
-  assert.equal(twelveSnapshot.success24h, 1);
-  assert.equal(twelveSnapshot.units24h, 7);
-  assert.equal(twelveSnapshot.unitsMinute, 7);
-  assert.equal(twelveSnapshot.configuredMinuteLimit, 8);
-  assert.equal(twelveSnapshot.hardDailyLimit, 800);
-  assert.equal(twelveSnapshot.budgetDailyLimit, 600);
-  assert.equal(twelveSnapshot.hardMinuteLimit, 8);
-  assert.equal(twelveSnapshot.budgetMinuteLimit, null);
-  assert.equal(twelveSnapshot.apiCreditsLeft, 1);
-  assert.equal(twelveSnapshot.effectiveRemainingMinute, 1);
-  assert.equal(twelveSnapshot.effectiveRemainingDay, 593);
-  assert.equal(twelveSnapshot.effectiveRemaining, 1);
-  assert.equal(twelveSnapshot.operationalStatus, "budget-near-limit");
-  assert.equal(yahooSnapshot.calls24h, 1);
-  assert.equal(yahooSnapshot.success24h, 1);
-  assert.equal(yahooSnapshot.units24h, 2);
-  assert.equal(yahooSnapshot.hardRemainingDay, 2);
-  assert.equal(yahooSnapshot.budgetRemainingDay, 1);
-  assert.equal(yahooSnapshot.effectiveRemaining, 1);
+  const newsapiSnapshot = apiQuotaTracker.getProviderSnapshot("newsapi");
+  const gnewsSnapshot = apiQuotaTracker.getProviderSnapshot("gnews");
+  assert.equal(newsapiSnapshot.calls24h, 1);
+  assert.equal(newsapiSnapshot.callsMinute, 1);
+  assert.equal(newsapiSnapshot.success24h, 1);
+  assert.equal(newsapiSnapshot.units24h, 7);
+  assert.equal(newsapiSnapshot.unitsMinute, 7);
+  assert.equal(newsapiSnapshot.configuredMinuteLimit, 8);
+  assert.equal(newsapiSnapshot.hardDailyLimit, 800);
+  assert.equal(newsapiSnapshot.budgetDailyLimit, 600);
+  assert.equal(newsapiSnapshot.hardMinuteLimit, 8);
+  assert.equal(newsapiSnapshot.budgetMinuteLimit, null);
+  assert.equal(newsapiSnapshot.apiCreditsLeft, 1);
+  assert.equal(newsapiSnapshot.effectiveRemainingMinute, 1);
+  assert.equal(newsapiSnapshot.effectiveRemainingDay, 593);
+  assert.equal(newsapiSnapshot.effectiveRemaining, 1);
+  assert.equal(newsapiSnapshot.operationalStatus, "budget-near-limit");
+  assert.equal(gnewsSnapshot.calls24h, 1);
+  assert.equal(gnewsSnapshot.success24h, 1);
+  assert.equal(gnewsSnapshot.units24h, 2);
+  assert.equal(gnewsSnapshot.hardRemainingDay, 2);
+  assert.equal(gnewsSnapshot.budgetRemainingDay, 1);
+  assert.equal(gnewsSnapshot.effectiveRemaining, 1);
 });
 
 test("api quota tracker purges events older than 24h", () => {
@@ -83,7 +82,6 @@ test("api quota tracker purges events older than 24h", () => {
     newsapiDailyLimit: 100,
     gnewsDailyLimit: 100,
     mediastackDailyLimit: 100,
-    yahooDailyLimit: 100
   });
 
   const oldTimestamp = Date.now() - 25 * 60 * 60 * 1_000;

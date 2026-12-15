@@ -1,4 +1,4 @@
-const SIGNAL_TYPES = Object.freeze(["news", "military", "market", "cyber", "satellite", "prediction"]);
+const SIGNAL_TYPES = Object.freeze(["news", "military", "cyber", "satellite"]);
 
 function mean(values = []) {
   if (!values.length) {
@@ -41,8 +41,6 @@ function countMatching(items = [], predicate) {
 
 export function deriveSignalSnapshot(snapshot = {}, aggregateNews = { items: [] }) {
   const signalCorpus = snapshot.signalCorpus || [];
-  const impactItems = snapshot.impact?.items || [];
-  const predictionItems = snapshot.predictions?.tickers || [];
   const aggregateItems = aggregateNews.items || [];
 
   return {
@@ -50,16 +48,12 @@ export function deriveSignalSnapshot(snapshot = {}, aggregateNews = { items: [] 
     military:
       countMatching(signalCorpus, (item) => Number(item.conflict?.totalWeight || 0) > 0) +
       countMatching(aggregateItems, (item) => (item.topicTags || []).includes("conflict")),
-    market:
-      countMatching(impactItems, (item) => Number(item.impactScore || 0) > 0) +
-      countMatching(Object.values(snapshot.market?.quotes || {}), (quote) => Math.abs(Number(quote.changePct || 0)) >= 1),
     cyber:
       countMatching(signalCorpus, (item) => (item.conflict?.tags || []).some((tag) => tag.tag === "Cyber Operations")) +
       countMatching(aggregateItems, (item) => (item.topicTags || []).includes("cyber")),
     satellite:
       countMatching(aggregateItems, (item) => (item.topicTags || []).includes("space")) +
       countMatching(signalCorpus, (item) => /satellite|rocket|launch/i.test(`${item.title || ""} ${item.description || ""}`)),
-    prediction: countMatching(predictionItems, (item) => Number(item.predictionScore || 0) > 0)
   };
 }
 

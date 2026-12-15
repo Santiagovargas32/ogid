@@ -1,81 +1,154 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
-import { providerRuntime } from "../providers/providerRuntime.js";
-import { classifyRssArticle } from "./rssClassifier.js";
-import { deduplicateRssArticles } from "./rssDeduplicator.js";
-import { hasFeedEntries, hasFeedEnvelope, parseFeedArticles } from "./providers/rssProvider.js";
-
-class Semaphore {
-  constructor(limit) { this.limit = Math.max(1, limit); this.active = 0; this.waiters = []; }
-  async use(callback) { if (this.active >= this.limit) await new Promise((resolve) => this.waiters.push(resolve)); this.active += 1; try { return await callback(); } finally { this.active -= 1; this.waiters.shift()?.(); } }
-}
-
-function initialState() { return { etag: null, lastModified: null, lastAttemptAt: null, lastSuccessAt: null, nextEligibleAt: null, cooldownUntil: null, consecutiveErrors: 0, healthStatus: "unknown", articles: [] }; }
-
+import {readFileSync} from 'node:fs';
+import {providerRuntime} from '../providers/providerRuntime.js';
+import {Semaphore} from '../shared/cancellableSemaphore.js';
+import {readBoundedBody} from '../shared/boundedResponse.js';
+import {AtomicJsonWriter} from '../shared/atomicJsonWriter.js';
+import {classifyRssArticle} from './rssClassifier.js';
+import {deduplicateRssArticles} from './rssDeduplicator.js';
+import {hasFeedEnvelope,parseFeedArticles} from './providers/rssProvider.js';
+import {articleIdentity,suppliedTime} from './articleIdentity.js';
+import {performance} from 'node:perf_hooks';
+import {shareOperation,operationContext,checkOperation} from '../shared/operationContext.js';
+import {stableHash} from '../../utils/stableHash.js';
+import {NEWS_CLASSIFICATION_VERSION} from './newsClassification.js';
+function initialState(){return {etag:null,lastModified:null,lastAttemptAt:null,lastSuccessAt:null,nextEligibleAt:null,cooldownUntil:null,consecutiveErrors:0,healthStatus:'unknown',articles:[],status:'unqueried'};}
 export class RssCanonicalPipeline {
-  constructor({ catalog, fetchImpl, now = Date.now, persistencePath = null, globalConcurrency = 4, hostConcurrency = 1, maxFeedsPerCycle = 18, cycleDeadlineMs = 60_000, timeoutMs = 9_000, maxCorpusItems = 900 } = {}) {
-    this.catalog = catalog; this.fetchImpl = fetchImpl; this.now = now; this.persistencePath = persistencePath;
-    this.globalConcurrency = globalConcurrency; this.hostConcurrency = hostConcurrency; this.maxFeedsPerCycle = Math.min(18, Math.max(12, maxFeedsPerCycle));
-    this.cycleDeadlineMs = cycleDeadlineMs; this.timeoutMs = timeoutMs; this.maxCorpusItems = maxCorpusItems;
-    this.states = new Map(); this.hostSemaphores = new Map(); this.corpus = []; this.metrics = { cycles: 0, externalRequests: 0, notModified: 0, errors: 0, staleServed: 0, duplicates: 0, latencyMs: 0 };
-    this.hydrate();
+  constructor({catalog,fetchImpl,now=Date.now,random=Math.random,persistencePath=null,globalConcurrency=4,hostConcurrency=1,maxFeedsPerCycle=18,cycleDeadlineMs=25_000,timeoutMs=8_000,maxCorpusItems=900,maxResponseBytes=2_000_000,maxItemsPerFeed=200,onCollected=null}={}){
+    Object.assign(this,{catalog,fetchImpl,now,random,persistencePath,globalConcurrency,hostConcurrency,cycleDeadlineMs,timeoutMs,maxCorpusItems,maxResponseBytes,maxItemsPerFeed,onCollected});
+    this.maxFeedsPerCycle=Math.max(1,Math.min(18,maxFeedsPerCycle));this.states=new Map();this.hostSemaphores=new Map();this.corpus=[];this.inFlight=null;this.controller=null;
+    this.metrics={cycles:0,externalRequests:0,notModified:0,errors:0,staleServed:0,duplicates:0,latencyMs:0,lastDurationMs:0,deferred:0,queued:0,inFlight:0,newArticles:0,lastParseMs:0,lastClassifyMs:0,lastDedupeMs:0,lastArchiveMs:0};this.hostCooldowns=new Map();
+    this.hydrate();this.writer=new AtomicJsonWriter(persistencePath,()=>({version:1,states:Object.fromEntries(this.states),corpus:this.corpus,metrics:this.metrics}));
   }
-  state(feedId) { if (!this.states.has(feedId)) this.states.set(feedId, initialState()); return this.states.get(feedId); }
-  hostSemaphore(host) { if (!this.hostSemaphores.has(host)) this.hostSemaphores.set(host, new Semaphore(this.hostConcurrency)); return this.hostSemaphores.get(host); }
-  async fetch(url, options) {
-    if (!this.fetchImpl) return providerRuntime.fetch("rss", url, options);
-    const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(), options.timeoutMs);
-    try { return await this.fetchImpl(url, { ...options, signal: controller.signal }); } finally { clearTimeout(timeout); }
+  state(id){if(!this.states.has(id))this.states.set(id,initialState());return this.states.get(id);}
+  hostSemaphore(host){if(!this.hostSemaphores.has(host))this.hostSemaphores.set(host,new Semaphore(this.hostConcurrency));return this.hostSemaphores.get(host);}
+  selectEligible(nowMs=this.now(),{feedIds=null,maxFeedsPerCycle=this.maxFeedsPerCycle}={}){
+    const allowed=feedIds?new Set(feedIds):null;maxFeedsPerCycle=Math.min(this.maxFeedsPerCycle,maxFeedsPerCycle);
+    for(const feed of this.catalog.feeds){const until=this.states.get(feed.feedId)?.hostCooldownUntil;if(until>nowMs){const host=new URL(feed.canonicalUrl).host;this.hostCooldowns.set(host,Math.max(until,this.hostCooldowns.get(host) || 0));}}
+    const eligible=this.catalog.feeds.filter(f=>!f.disabled && (!allowed || allowed.has(f.feedId))).filter(f=>{const s=this.state(f.feedId);return (!s.nextEligibleAt||s.nextEligibleAt<=nowMs)&&(!s.cooldownUntil||s.cooldownUntil<=nowMs)&&(!this.hostCooldowns.get(new URL(f.canonicalUrl).host)||this.hostCooldowns.get(new URL(f.canonicalUrl).host)<=nowMs);})
+      .sort((a,b)=> (this.state(a.feedId).nextEligibleAt||0)-(this.state(b.feedId).nextEligibleAt||0)||b.priority-a.priority||a.feedId.localeCompare(b.feedId));
+    // Round-robin por host: una cola de búsquedas no impide empezar publishers libres.
+    const hosts=new Map();for(const f of eligible){const host=new URL(f.canonicalUrl).host;if(!hosts.has(host))hosts.set(host,[]);hosts.get(host).push(f);}
+    const selected=[];while(hosts.size&&selected.length<maxFeedsPerCycle){for(const [host,queue] of hosts){selected.push(queue.shift());if(!queue.length)hosts.delete(host);if(selected.length===maxFeedsPerCycle)break;}}
+    return selected;
   }
-  selectEligible(nowMs = this.now()) {
-    return this.catalog.feeds.filter((feed) => !feed.disabled).filter((feed) => {
-      const state = this.state(feed.feedId); return (!state.nextEligibleAt || state.nextEligibleAt <= nowMs) && (!state.cooldownUntil || state.cooldownUntil <= nowMs);
-    }).sort((left, right) => {
-      const leftState = this.state(left.feedId); const rightState = this.state(right.feedId);
-      const leftOverdue = nowMs - (leftState.nextEligibleAt || 0); const rightOverdue = nowMs - (rightState.nextEligibleAt || 0);
-      return rightOverdue - leftOverdue || right.priority - left.priority || left.feedId.localeCompare(right.feedId);
-    }).slice(0, this.maxFeedsPerCycle);
-  }
-  async runCycle() {
-    const startedAt = this.now(); const deadlineAt = startedAt + this.cycleDeadlineMs; const selected = this.selectEligible(startedAt); const global = new Semaphore(this.globalConcurrency);
-    const results = await Promise.all(selected.map((feed) => global.use(() => this.#pollFeed(feed, deadlineAt))));
-    const incoming = results.flatMap((result) => result.articles || []);
-    const merged = deduplicateRssArticles([...this.corpus, ...incoming], { maxItems: this.maxCorpusItems });
-    this.metrics.cycles += 1; this.metrics.duplicates += Math.max(0, this.corpus.length + incoming.length - merged.items.length); this.metrics.latencyMs += Math.max(0, this.now() - startedAt);
-    this.corpus = merged.items; this.persist();
-    return { generatedAt: new Date(this.now()).toISOString(), items: this.corpus, meta: { provider: "rss-canonical", selectedFeedCount: selected.length, feedStatus: results.map(({ articles, ...result }) => {
-      const state = this.state(result.feedId); return { ...result, healthStatus: state.healthStatus, nextEligibleAt: state.nextEligibleAt ? new Date(state.nextEligibleAt).toISOString() : null, cooldownUntil: state.cooldownUntil ? new Date(state.cooldownUntil).toISOString() : null, hasEtag: Boolean(state.etag), hasLastModified: Boolean(state.lastModified) };
-    }), metrics: structuredClone(this.metrics), catalogStats: this.catalog.stats } };
-  }
-  async #pollFeed(feed, deadlineAt) {
-    const state = this.state(feed.feedId); const nowMs = this.now();
-    if (nowMs >= deadlineAt) return { feedId: feed.feedId, url: feed.canonicalUrl, status: "deadline", count: 0 };
-    state.lastAttemptAt = nowMs; state.nextEligibleAt = nowMs + feed.minPollIntervalMs;
-    const headers = { "User-Agent": "ogid/1.0" }; if (state.etag) headers["If-None-Match"] = state.etag; if (state.lastModified) headers["If-Modified-Since"] = state.lastModified;
+  runCycle(options={}){if(this.inFlight)return shareOperation(this.inFlight);this.inFlight=this.collect(options).finally(()=>{this.inFlight=null;});return shareOperation(this.inFlight);}
+  async collect(options={}){
+    const started=this.now(),deadline=started+this.cycleDeadlineMs,timeoutMs=Math.min(options.timeoutMs || this.timeoutMs,this.timeoutMs),selected=this.selectEligible(started,options),global=new Semaphore(this.globalConcurrency);
+    this.controller=new AbortController();const signal=AbortSignal.any([this.controller.signal,...(operationContext.getStore()?.signal?[operationContext.getStore().signal]:[])]);const timer=setTimeout(()=>this.controller.abort(new DOMException('RSS cycle deadline','TimeoutError')),this.cycleDeadlineMs);
+    this.metrics.queued=selected.length;this.metrics.deferred=0;const known=new Set([...this.corpus,...[...this.states.values()].flatMap(s=>s.articles||[])].map(articleIdentity));
+    const before={states:new Map(selected.map(feed=>[feed.feedId,structuredClone(this.state(feed.feedId))])),corpus:this.corpus,generatedAt:this.generatedAt};
+    this.metrics.lastParseMs=0;this.metrics.lastClassifyMs=0;
     try {
-      return await this.hostSemaphore(new URL(feed.canonicalUrl).host).use(async () => {
-        this.metrics.externalRequests += 1;
-        const response = await this.fetch(feed.canonicalUrl, { headers, retries: 0, timeoutMs: Math.min(this.timeoutMs, Math.max(1, deadlineAt - this.now())) });
-        if (response.status === 304) { this.metrics.notModified += 1; state.healthStatus = "healthy"; state.consecutiveErrors = 0; return { feedId: feed.feedId, url: feed.canonicalUrl, status: "not-modified", count: state.articles.length, articles: state.articles }; }
-        if (!response.ok) throw new Error(`rss-upstream-${response.status}`);
-        const xml = await response.text(); if (!hasFeedEnvelope(xml) || !hasFeedEntries(xml)) throw new Error("rss-malformed-xml");
-        const fetchedAt = new Date(this.now()).toISOString();
-        const articles = parseFeedArticles(xml, feed.label, feed).map((article, index) => classifyRssArticle({ ...article, id: article.id || `${feed.feedId}-${index}`, provenance: { ...article.provenance, feedId: feed.feedId, sourceId: feed.sourceId, sourceType: feed.type, queryProvider: feed.queryProvider, canonicalUrl: feed.canonicalUrl, fetchedAt, pipeline: "canonical-rss", stale: false, methodVersion: feed.provenance?.methodVersion || "rss-canonical-v1" } }));
-        state.etag = response.headers.get("etag") || state.etag; state.lastModified = response.headers.get("last-modified") || state.lastModified;
-        state.lastSuccessAt = this.now(); state.consecutiveErrors = 0; state.healthStatus = "healthy"; state.cooldownUntil = null; state.articles = articles;
-        return { feedId: feed.feedId, url: feed.canonicalUrl, status: articles.length ? "ok" : "empty", count: articles.length, articles };
-      });
-    } catch (error) {
-      state.consecutiveErrors += 1; state.healthStatus = state.consecutiveErrors >= 3 ? "unhealthy" : "degraded";
-      const cooldownMs = Math.min(6 * 60 * 60_000, 15 * 60_000 * (2 ** (state.consecutiveErrors - 1))); state.cooldownUntil = this.now() + cooldownMs; this.metrics.errors += 1;
-      if (state.articles.length) { this.metrics.staleServed += state.articles.length; const articles = state.articles.map((article) => ({ ...article, provenance: { ...article.provenance, stale: true }, dataMode: "stale" })); return { feedId: feed.feedId, url: feed.canonicalUrl, status: "stale", count: articles.length, error: error.message, articles }; }
-      return { feedId: feed.feedId, url: feed.canonicalUrl, status: "error", count: 0, error: error.message, articles: [] };
-    }
+      const results=await Promise.all(selected.map(async feed=>{
+        let startedFeed=false;const host=new URL(feed.canonicalUrl).host;
+        try{return await this.hostSemaphore(host).use(()=>global.use(async()=>{
+          signal.throwIfAborted();if(this.now()>=deadline||this.hostCooldowns.get(host)>this.now())return {feedId:feed.feedId,status:'deferred',articles:[]};
+          startedFeed=true;this.metrics.queued--;this.metrics.inFlight++;
+          try{return await this.pollFeed(feed,deadline,signal,timeoutMs);}finally{this.metrics.inFlight--;}
+        },signal),signal);}catch(error){if(!startedFeed)return {feedId:feed.feedId,status:'deferred',articles:[]};throw error;}
+        finally{if(!startedFeed)this.metrics.queued--;}
+      }));
+      checkOperation();
+      this.metrics.deferred=results.filter(r=>r.status==='deferred').length;
+      const incoming=results.filter(r=>r.status==='ok'||r.status==='empty').flatMap(r=>r.acquiredArticles || r.articles || []);
+      this.metrics.newArticles=new Set(incoming.map(articleIdentity).filter(id=>!known.has(id))).size;
+      // Un callback por lote; 304/fallo/deferred no reingieren el corpus antiguo.
+      const archiveStarted=performance.now();
+      if(incoming.length)await this.onCollected?.(incoming);
+      this.metrics.lastArchiveMs=performance.now()-archiveStarted;
+      for(const result of results)if(['ok','empty','not-modified'].includes(result.status)){
+        const state=this.state(result.feedId);state.lastCommittedAt=this.now();
+        // This receipt acknowledges every parsed item, including items beyond
+        // the preview cap. Never persist it before onCollected has committed.
+        if(result.acquisitionHash && this.onCollected)state.committedAcquisitionHash=result.acquisitionHash;
+      }
+      const dedupeStarted=performance.now();
+      const merged=deduplicateRssArticles([...this.corpus,...results.flatMap(r=>r.articles||[])],{maxItems:this.maxCorpusItems});
+      this.metrics.lastDedupeMs=performance.now()-dedupeStarted;
+      this.corpus=merged.items;this.metrics.cycles++;this.metrics.lastDurationMs=Math.max(0,this.now()-started);this.metrics.latencyMs+=this.metrics.lastDurationMs;
+      this.generatedAt=new Date(this.now()).toISOString();await this.persist(selected.map(feed=>feed.feedId));
+      const successful=results.filter(r=>['ok','empty','not-modified'].includes(r.status));
+      const changed=selected.filter(f=>this.state(f.feedId).lastContentChangeAt && this.state(f.feedId).contentHash!==before.states.get(f.feedId)?.contentHash);
+      this.lastAcquisition={attempted:results.filter(r=>r.status!=='deferred').length,successfulChecks:successful.length,
+        contentChanges:changed.length,notModified:results.filter(r=>r.status==='not-modified').length,
+        lastAttemptAt:selected.map(f=>this.state(f.feedId).lastAttemptAt).filter(Boolean).sort((a,b)=>a-b).at(-1) || null,
+        lastSuccessfulCheckAt:successful.length?new Date(Math.max(...successful.map(r=>this.state(r.feedId).lastSuccessAt))).toISOString():null,
+        lastContentChangeAt:changed.length?new Date(Math.max(...changed.map(f=>this.state(f.feedId).lastContentChangeAt))).toISOString():null,
+        lastCommittedAt:successful.length?this.generatedAt:null};
+      return { ...this.snapshot(selected.length), selectedFeedIds: selected.map(f=>f.feedId) };
+    }catch(error){
+      // A 200 response must not leave a new ETag behind when its articles failed
+      // to commit: a subsequent 304 would otherwise hide the unarchived change.
+      for(const [id,state]of before.states)this.states.set(id,state);
+      this.corpus=before.corpus;this.generatedAt=before.generatedAt;throw error;
+    }finally{clearTimeout(timer);this.controller=null;this.metrics.queued=0;}
   }
-  persist() { if (!this.persistencePath) return; mkdirSync(dirname(this.persistencePath), { recursive: true }); const temporary = `${this.persistencePath}.${process.pid}.tmp`; writeFileSync(temporary, JSON.stringify({ version: 1, states: Object.fromEntries(this.states), corpus: this.corpus, metrics: this.metrics }), { mode: 0o600 }); renameSync(temporary, this.persistencePath); }
-  hydrate() { if (!this.persistencePath) return false; try { const payload = JSON.parse(readFileSync(this.persistencePath, "utf8")); this.states = new Map(Object.entries(payload.states || {})); this.corpus = payload.corpus || []; this.metrics = { ...this.metrics, ...(payload.metrics || {}) }; return true; } catch (error) { if (error?.code === "ENOENT") return false; throw error; } }
-  rollback() { return { mode: "legacy", corpusPreserved: this.corpus.length, statePreserved: this.states.size }; }
+  snapshot(selectedFeedCount=0){
+    const feedStatus=this.catalog.feeds.map(feed=>{const s=this.state(feed.feedId);const iso=n=>n?new Date(n).toISOString():null;return {feedId:feed.feedId,label:feed.label,url:feed.canonicalUrl,disabled:feed.disabled,status:feed.disabled?"skipped":s.status,healthStatus:s.healthStatus,count:s.articles.length,acquiredCount:s.acquiredCount ?? null,previewTruncated:s.previewTruncated || false,lastAttemptAt:iso(s.lastAttemptAt),lastSuccessAt:iso(s.lastSuccessAt),lastSuccessfulCheckAt:iso(s.lastSuccessAt),lastContentChangeAt:iso(s.lastContentChangeAt),lastCommittedAt:iso(s.lastCommittedAt),outcome:s.outcome || null,httpStatus:s.lastHttpStatus || null,nextEligibleAt:iso(s.nextEligibleAt),cooldownUntil:iso(s.cooldownUntil),consecutiveErrors:s.consecutiveErrors,error:feed.disabled?feed.reason:s.error||null,hasEtag:Boolean(s.etag),hasLastModified:Boolean(s.lastModified)};});
+    const enabled=feedStatus.filter(f=>!f.disabled),checked=enabled.filter(f=>f.lastAttemptAt).length;
+    return {generatedAt:this.generatedAt||null,items:this.corpus,meta:{provider:'rss-canonical',selectedFeedCount,feedStatus,acquisition:this.lastAcquisition || {attempted:0,successfulChecks:0,contentChanges:0},metrics:{...this.metrics,hostsLimited:[...this.hostCooldowns.values()].filter(t=>t>this.now()).length,persistence:{...this.writer?.metrics,error:this.writer?.lastError?.message||null}},catalogStats:this.catalog.stats,coverage:{enabled:enabled.length,checked,unqueried:enabled.length-checked},availability:this.corpus.length?(enabled.some(f=>f.healthStatus!=='healthy')?'degraded':'healthy'):'no-recoverable-data'}};
+  }
+  async pollFeed(feed,deadline,cycleSignal,timeoutMs=this.timeoutMs){
+    const state=this.state(feed.feedId),host=new URL(feed.canonicalUrl).host,now=this.now();
+    state.lastAttemptAt=now;state.nextEligibleAt=now+feed.minPollIntervalMs*(0.95+this.random()*.1);
+    const controller=new AbortController(),signal=AbortSignal.any([controller.signal,cycleSignal]);
+    const timer=setTimeout(()=>controller.abort(new DOMException('RSS feed timeout','TimeoutError')),Math.min(timeoutMs,Math.max(1,deadline-now)));
+    const headers={'User-Agent':'ogid/1.0',Accept:'application/rss+xml, application/atom+xml, application/xml'};
+    if(state.etag)headers['If-None-Match']=state.etag;if(state.lastModified)headers['If-Modified-Since']=state.lastModified;
+    try{
+      this.metrics.externalRequests++;
+      const options={headers,signal,retries:0,timeoutMs:Math.min(timeoutMs,deadline-now),bufferResponse:true,maxResponseBytes:this.maxResponseBytes,circuitKey:`rss:${host}`};
+      const response=await (this.fetchImpl?this.fetchImpl(feed.canonicalUrl,options):providerRuntime.fetch('rss',feed.canonicalUrl,options));
+      signal.throwIfAborted();state.lastHttpStatus=response.status;
+      if(response.status===304){this.metrics.notModified++;state.lastSuccessAt=this.now();state.healthStatus='healthy';state.consecutiveErrors=0;state.cooldownUntil=null;state.error=null;state.status='not-modified';state.outcome='not-modified';return {feedId:feed.feedId,status:'not-modified',articles:state.articles.map(a=>({...a,dataMode:'observed',provenance:{...a.provenance,stale:false}}))};}
+      if(!response.ok){await response.body?.cancel();const error=Error(`rss-upstream-${response.status}`);const retry=response.headers.get('retry-after');error.retryAfterMs=/^\d+$/.test(retry||'')?Number(retry)*1000:Math.max(0,Date.parse(retry)-this.now());if([429,503].includes(response.status)&&error.retryAfterMs){state.hostCooldownUntil=this.now()+error.retryAfterMs;this.hostCooldowns.set(host,state.hostCooldownUntil);}throw error;}
+      const body=await readBoundedBody(response,{signal,maxBytes:this.maxResponseBytes});signal.throwIfAborted();const xml=body.toString('utf8');
+      if(!hasFeedEnvelope(xml)||!(/<\/(?:[\w.-]+:)?(?:rss|feed)\s*>/i.test(xml)||/<(?:[\w.-]+:)?(?:rss|feed)\b[^>]*\/\s*>/i.test(xml)) || ((xml.match(/<(?:[\w.-]+:)?(?:item|entry)\b/g)||[]).length !== (xml.match(/<\/(?:[\w.-]+:)?(?:item|entry)\s*>/g)||[]).length))throw Error('rss-malformed-xml');
+      const fetchedAt=new Date(this.now()).toISOString();
+      const parseStarted=performance.now();
+      // The response byte budget bounds acquisition; per-feed item limits only bound the retained preview.
+      const parsed=parseFeedArticles(xml,feed.label,feed,Number.MAX_SAFE_INTEGER,now);
+      this.metrics.lastParseMs+=performance.now()-parseStarted;
+      // Validation quality belongs to the receipt: reprocess a transition once,
+      // but keep the material hash and lastContentChangeAt tied to source data.
+      const acquisitionHash=stableHash(['rss-acquisition-v2',NEWS_CLASSIFICATION_VERSION,this.maxItemsPerFeed,
+        feed.feedId,feed.sourceId,feed.type,feed.queryProvider,feed.canonicalUrl,parsed]);
+      signal.throwIfAborted();
+      if(this.now()>=Math.min(deadline,now+timeoutMs))throw new DOMException('RSS parse budget exceeded','TimeoutError');
+      if(this.onCollected && state.lastCommittedAt>0 && state.committedAcquisitionHash===acquisitionHash){
+        // A byte-equivalent parsed acquisition is the same committed content,
+        // even when the upstream omits validators and returns HTTP 200. Refresh
+        // poll health without replacing original item acquisition timestamps.
+        state.etag=response.headers.get('etag')||null;state.lastModified=response.headers.get('last-modified')||null;
+        state.lastSuccessAt=this.now();state.consecutiveErrors=0;state.healthStatus='healthy';state.cooldownUntil=null;state.error=null;
+        state.outcome='unchanged';state.status=parsed.length?'ok':'empty';state.acquiredCount=parsed.length;state.previewTruncated=parsed.length>state.articles.length;
+        const articles=state.articles.map(a=>({...a,dataMode:'observed',provenance:{...a.provenance,stale:false}}));
+        return {feedId:feed.feedId,status:state.status,articles,acquiredArticles:[],acquisitionHash};
+      }
+      const classifyStarted=performance.now();
+      const contentHash=stableHash(parsed.map(a=>[a.url,a.title,a.description,a.content,suppliedTime(a),a.provenance.sourceDate?.instant??a.updatedAt,a.provenance.guidHash]));
+      const articles=parsed.map(a=>classifyRssArticle({...a,id:articleIdentity(a),receivedAt:fetchedAt,provenance:{...a.provenance,feedId:feed.feedId,sourceId:feed.sourceId,sourceType:feed.type,queryProvider:feed.queryProvider,canonicalUrl:feed.canonicalUrl,fetchedAt,pipeline:'canonical-rss',stale:false}}));
+      this.metrics.lastClassifyMs+=performance.now()-classifyStarted;
+      signal.throwIfAborted();
+      if (this.now() >= Math.min(deadline, now + timeoutMs)) throw new DOMException('RSS parse budget exceeded','TimeoutError');
+      if(state.contentHash!==contentHash && (parsed.length || state.contentHash)){state.lastContentChangeAt=this.now();}
+      state.outcome=!parsed.length?'empty':state.contentHash===contentHash?'unchanged':'changed';
+      state.contentHash=contentHash;
+      state.etag=response.headers.get('etag')||null;state.lastModified=response.headers.get('last-modified')||null;state.lastSuccessAt=this.now();state.consecutiveErrors=0;state.healthStatus='healthy';state.cooldownUntil=null;state.error=null;state.articles=articles.slice(0,this.maxItemsPerFeed);state.acquiredCount=articles.length;state.previewTruncated=articles.length>state.articles.length;state.status=articles.length?'ok':'empty';
+      return {feedId:feed.feedId,status:state.status,articles:state.articles,acquiredArticles:articles,acquisitionHash};
+    }catch(error){
+      state.outcome=/malformed/.test(error.message)?'contract-error':/circuit/.test(error.message)?'circuit-open':'transport-error';
+      state.consecutiveErrors++;state.healthStatus=state.consecutiveErrors>=3?'unhealthy':'degraded';state.error=error.message;
+      state.cooldownUntil=this.now()+Math.max(error.retryAfterMs||0,Math.min(6*3600_000,900_000*2**(state.consecutiveErrors-1)));this.metrics.errors++;
+      state.status=state.articles.length?'stale':'error';const articles=state.articles.map(a=>({...a,dataMode:'stale',provenance:{...a.provenance,stale:true}}));this.metrics.staleServed+=articles.length;
+      return {feedId:feed.feedId,status:state.status,articles};
+    }finally{clearTimeout(timer);}
+  }
+  persist(){this.writer.mark();}
+  async flush(){await this.writer.flush();}
+  async stop(){this.controller?.abort(new DOMException('RSS shutdown','AbortError'));await this.inFlight;await this.flush();}
+  hydrate(){if(!this.persistencePath)return false;try{const data=JSON.parse(readFileSync(this.persistencePath,'utf8'));if(data.version!==1||!Array.isArray(data.corpus))throw Error('invalid-rss-state');this.states=new Map(Object.entries(data.states||{}));this.corpus=data.corpus;this.metrics={...this.metrics,...data.metrics,queued:0,inFlight:0};this.generatedAt=[...this.states.values()].reduce((latest,s)=>Math.max(latest,s.lastAttemptAt||0),0);this.generatedAt=this.generatedAt?new Date(this.generatedAt).toISOString():null;return true;}catch(error){if(error.code==='ENOENT')return false;throw error;}}
+  rollback(){return {mode:'legacy',corpusPreserved:this.corpus.length,statePreserved:this.states.size};}
 }
-
-export function projectCanonicalToProvider(snapshot) { return { provider: "rss", articles: snapshot.items || [], sourceMeta: { provider: "rss", totalResults: snapshot.items?.length || 0, feedStatus: snapshot.meta?.feedStatus || [], canonical: true, metrics: snapshot.meta?.metrics || {} } }; }
-export function compareRssSnapshots(legacy, canonical) { const legacyKeys = new Set((legacy?.articles || []).map((item) => `${item.url || ""}|${item.title || ""}`.toLowerCase())); const canonicalKeys = new Set((canonical?.items || []).map((item) => `${item.url || ""}|${item.title || ""}`.toLowerCase())); const overlap = [...legacyKeys].filter((key) => canonicalKeys.has(key)).length; return { legacyCount: legacyKeys.size, canonicalCount: canonicalKeys.size, overlap, coverage: legacyKeys.size ? overlap / legacyKeys.size : 1, crossPipelineDuplicates: overlap }; }
+export function projectCanonicalToProvider(snapshot){const ids=new Set(snapshot.selectedFeedIds||[]);return {provider:'rss',articles:snapshot.items||[],sourceMeta:{provider:'rss',totalResults:snapshot.items?.length||0,feedStatus:(snapshot.meta?.feedStatus||[]).filter(f=>ids.has(f.feedId)),acquisition:snapshot.meta?.acquisition,canonical:true,metrics:snapshot.meta?.metrics||{}}};}
+export function compareRssSnapshots(legacy,canonical){const keys=items=>new Set(items.map(a=>`${a.url||''}|${a.title||''}`.toLowerCase()));const l=keys(legacy?.articles||[]),c=keys(canonical?.items||[]),overlap=[...l].filter(k=>c.has(k)).length;return {legacyCount:l.size,canonicalCount:c.size,overlap,coverage:l.size?overlap/l.size:1,crossPipelineDuplicates:overlap};}

@@ -19,13 +19,6 @@ const policies = {
     reserve: { month: 20 }, cost: { mode: "operation", units: 1 }, constraints: { requiresHttps: true },
     documentation: "https://mediastack.com/product", verifiedAt: VERIFIED_AT
   },
-  twelve: {
-    provider: "twelve", plan: "Basic", quotaPeriod: "minute+day",
-    declaredLimit: { minute: 8, day: 800 },
-    internalBudget: { soft: { minute: 7, day: 600 }, hard: { minute: 8, day: 700 } },
-    reserve: { minute: 1, day: 100 }, cost: { mode: "symbol", units: 1 },
-    documentation: "https://twelvedata.com/docs/advanced/api-usage", verifiedAt: VERIFIED_AT
-  },
   "youtube-search": {
     provider: "youtube-search", plan: "Development budget", quotaPeriod: "day",
     declaredLimit: { day: 100 }, internalBudget: { soft: { day: 54 }, hard: { day: 60 } },
@@ -34,7 +27,6 @@ const policies = {
   },
   rss: { provider: "rss", plan: null, quotaPeriod: null, declaredLimit: null, internalBudget: null, reserve: null, cost: null, documentation: null, verifiedAt: VERIFIED_AT },
   gdelt: { provider: "gdelt", plan: null, quotaPeriod: null, declaredLimit: null, internalBudget: null, reserve: null, cost: null, documentation: null, verifiedAt: VERIFIED_AT },
-  yahoo: { provider: "yahoo", plan: null, quotaPeriod: null, declaredLimit: null, internalBudget: null, reserve: null, cost: null, documentation: null, verifiedAt: VERIFIED_AT },
   carto: { provider: "carto", plan: null, quotaPeriod: null, declaredLimit: null, internalBudget: null, reserve: null, cost: null, documentation: null, verifiedAt: VERIFIED_AT }
 };
 

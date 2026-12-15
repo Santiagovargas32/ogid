@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import WebSocket from "ws";
-import { createAppServer } from "../server.js";
+import {editorialFixture,publication} from "./fixtures/editorial.js";
+import { validateWebSocketUpgradeOrigin } from "../websocket/socketServer.js";
 
 function waitForMessage(socket, expectedType, timeoutMs = 8_000) {
   return new Promise((resolve, reject) => {
@@ -38,78 +39,109 @@ function closeSocket(socket) {
   });
 }
 
-test("WebSocket emits snapshot and update envelopes", async () => {
-  const originalFetch = global.fetch;
-  global.fetch = async (url, options) => {
-    const value = String(url);
-    if (value.includes("127.0.0.1") || value.includes("localhost")) {
-      return originalFetch(url, options);
-    }
-
-    return new Response(
-      `<?xml version="1.0" encoding="UTF-8"?>
-      <rss version="2.0">
-        <channel>
-          <title>WS Test Feed</title>
-          <item>
-            <title>Conflict alert in Jerusalem</title>
-            <description>Missile defenses remain active.</description>
-            <link>https://example.com/ws-test</link>
-            <pubDate>${new Date().toUTCString()}</pubDate>
-          </item>
-        </channel>
-      </rss>`,
-      {
-        status: 200,
-        headers: { "content-type": "application/xml" }
-      }
+function expectUpgradeRejected(url, options = {}, timeoutMs = 4_000) {
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(url, options);
+    let settled = false;
+    const finish = (callback) => (...values) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      callback(...values);
+    };
+    const timer = setTimeout(
+      finish(() => {
+        socket.terminate();
+        reject(new Error("Timed out waiting for rejected WebSocket upgrade"));
+      }),
+      timeoutMs
     );
-  };
 
-  const runtime = createAppServer({
-    port: 0,
-    disableBackgroundRefresh: true,
-    refreshIntervalMs: 300_000,
-    wsHeartbeatMs: 60_000,
-    market: { provider: "", fallbackProvider: "", refreshIntervalMs: 300_000, requestReserve: 0 },
-    news: {
-      providers: ["rss"],
-      rssFeeds: [{ label: "WS Test Feed", url: "https://example.com/rss.xml" }],
-      newsApiKey: "",
-      gnewsApiKey: "",
-      mediastackApiKey: "",
-      timeoutMs: 200
-    }
+    socket.once(
+      "unexpected-response",
+      finish((_request, response) => {
+        response.resume();
+        socket.terminate();
+        resolve(response.statusCode);
+      })
+    );
+    socket.once(
+      "open",
+      finish(() => {
+        socket.close();
+        reject(new Error("Cross-origin WebSocket upgrade was accepted"));
+      })
+    );
+    socket.once("error", finish(reject));
   });
+}
 
-  await runtime.start();
-  await runtime.orchestrator.runCycle("test-bootstrap");
+test("WebSocket origin policy requires same-origin or an originless loopback client", () => {
+  const request = (headers, remoteAddress = "203.0.113.20") => ({ headers, socket: { remoteAddress } });
+
+  assert.deepEqual(
+    validateWebSocketUpgradeOrigin(request({ host: "dashboard.example:8080", origin: "http://dashboard.example:8080" })),
+    { allowed: true, reason: "same-origin" }
+  );
+  assert.equal(
+    validateWebSocketUpgradeOrigin(request({ host: "dashboard.example:8080", origin: "https://cross-origin.example" })).allowed,
+    false
+  );
+  assert.deepEqual(validateWebSocketUpgradeOrigin(request({ host: "dashboard.example:8080" })), {
+    allowed: false,
+    reason: "origin-required"
+  });
+  assert.deepEqual(validateWebSocketUpgradeOrigin(request({ host: "127.0.0.1:8080" }, "127.0.0.1")), {
+    allowed: true,
+    reason: "originless-loopback"
+  });
+  assert.deepEqual(
+    validateWebSocketUpgradeOrigin(
+      request({ host: "dashboard.example:8080", "x-forwarded-for": "198.51.100.8" }, "127.0.0.1")
+    ),
+    { allowed: false, reason: "origin-required" }
+  );
+  assert.deepEqual(
+    validateWebSocketUpgradeOrigin(
+      request({ host: "rebinding.example:8080", origin: "http://rebinding.example:8080" }, "127.0.0.1")
+    ),
+    { allowed: false, reason: "untrusted-loopback-host" }
+  );
+  assert.equal(validateWebSocketUpgradeOrigin(request({ host: "dashboard.example:8080", origin: "null" })).allowed, false);
+});
+
+test("WebSocket v2 emits revisions and recovers snapshots over HTTP", async t => {
+  const {runtime}=await editorialFixture(t,{wsHeartbeatMs:60000});
 
   const address = runtime.server.address();
-  const socket = new WebSocket(`ws://127.0.0.1:${address.port}/ws`, {
+  const wsUrl = `ws://127.0.0.1:${address.port}/ws`;
+  assert.equal(
+    await expectUpgradeRejected(wsUrl, { headers: { origin: "https://cross-origin.example" } }),
+    403
+  );
+
+  const originlessSocket = new WebSocket(wsUrl);
+  try {
+    const originlessSnapshot = await waitForMessage(originlessSocket, "ws:ready:v2");
+    assert.equal(originlessSnapshot.type, "ws:ready:v2");
+  } finally {
+    await closeSocket(originlessSocket);
+  }
+
+  const socket = new WebSocket(wsUrl, {
     headers: {
       "user-agent": "OGID WS Integration Test/1.0",
-      origin: "http://127.0.0.1"
+      origin: `http://127.0.0.1:${address.port}`
     }
   });
 
   try {
-    const bootstrapPromise = waitForMessage(socket, "market:quotes-bootstrap:v1");
-    const snapshotPromise = waitForMessage(socket, "snapshot");
-
-    const bootstrapMessage = await bootstrapPromise;
-    assert.equal(bootstrapMessage.type, "market:quotes-bootstrap:v1");
-    assert.ok(bootstrapMessage.data.market);
-    assert.ok("session" in bootstrapMessage.data.market);
-
-    const snapshotMessage = await snapshotPromise;
-    assert.equal(snapshotMessage.type, "snapshot");
+    const ready = await waitForMessage(socket, "ws:ready:v2");
+    assert.equal(ready.data.protocol, 2);
+    assert.ok(ready.data.resources);
+    const snapshotMessage = {data: await (await fetch(`http://127.0.0.1:${address.port}/api/intel/snapshot?countries=ALL`)).json().then(p=>p.data)};
     assert.ok(Array.isArray(snapshotMessage.data.hotspots));
-    assert.ok(snapshotMessage.data.mapAssets);
-    assert.ok(Array.isArray(snapshotMessage.data.mapAssets.staticPoints));
     assert.ok(snapshotMessage.data.meta.dataQuality);
-    assert.ok(snapshotMessage.data.meta.refreshStatus);
-    assert.ok(snapshotMessage.data.predictions);
 
     const healthResponse = await fetch(`http://127.0.0.1:${address.port}/api/health`);
     const healthPayload = await healthResponse.json();
@@ -122,20 +154,16 @@ test("WebSocket emits snapshot and update envelopes", async () => {
     assert.equal(healthPayload.data.websocket.activeConnections.length, 1);
     assert.equal(healthPayload.data.websocket.lastConnection.clientIp, "127.0.0.1");
     assert.equal(healthPayload.data.websocket.lastConnection.userAgent, "OGID WS Integration Test/1.0");
-    assert.equal(healthPayload.data.websocket.lastConnection.origin, "http://127.0.0.1");
+    assert.equal(healthPayload.data.websocket.lastConnection.origin, `http://127.0.0.1:${address.port}`);
 
-    const updatePromise = waitForMessage(socket, "update");
-    await runtime.orchestrator.runCycle("test-websocket-update");
+    const updatePromise = waitForMessage(socket, "state:revision:v2");
+    await runtime.app.locals.business.news.ingest([publication()]);
     const updateMessage = await updatePromise;
 
-    assert.equal(updateMessage.type, "update");
-    assert.ok(Array.isArray(updateMessage.data.news));
-    assert.ok(updateMessage.data.mapAssets);
-    assert.ok(Array.isArray(updateMessage.data.mapAssets.movingSeeds));
-    assert.ok(updateMessage.data.market);
-    assert.ok(updateMessage.data.impact);
-    assert.ok(updateMessage.data.predictions);
-    assert.ok(Array.isArray(updateMessage.data.impactHistory));
+    assert.equal(updateMessage.type, "state:revision:v2");
+    assert.ok(updateMessage.data.revision > ready.data.revision);
+    assert.ok("news" in updateMessage.data.resources);
+    assert.ok(Buffer.byteLength(JSON.stringify(updateMessage)) < 65536);
 
     await closeSocket(socket);
     const postCloseHealthResponse = await fetch(`http://127.0.0.1:${address.port}/api/health`);
@@ -145,7 +173,6 @@ test("WebSocket emits snapshot and update envelopes", async () => {
     assert.equal(postCloseHealthPayload.data.websocket.lastDisconnection.clientIp, "127.0.0.1");
     assert.equal(postCloseHealthPayload.data.websocket.lastDisconnection.closeCode, 1000);
   } finally {
-    global.fetch = originalFetch;
     await closeSocket(socket);
     await runtime.stop();
   }

@@ -1,0 +1,43 @@
+import {fileURLToPath} from 'node:url';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+
+const frontend = fileURLToPath(new URL('../frontend/', import.meta.url));
+const dependencies = fileURLToPath(new URL('./node_modules/', import.meta.url));
+const files = [
+  'assets/ogid-logo.svg', 'assets/news-placeholder.svg', 'css/styles.css',
+  'js/dashboard.js', 'js/admin.js', 'js/map.js', 'js/api.js',
+  ...['worldBrief','threatClassifier','riskEngine','trendDetector','escalationHotspots','signalAnomalies']
+    .map(name=>'js/intelligence/'+name+'.js'),
+  'js/websocket.js', 'js/resourceView.js'
+];
+const packages = {
+  'bootstrap.min.css':'bootstrap/dist/css/bootstrap.min.css',
+  'bootstrap.bundle.min.js':'bootstrap/dist/js/bootstrap.bundle.min.js',
+  'chart.umd.js':'chart.js/dist/chart.umd.js',
+  'leaflet.css':'leaflet/dist/leaflet.css', 'leaflet.js':'leaflet/dist/leaflet.js',
+  'topojson-client.min.js':'topojson-client/dist/topojson-client.min.js',
+  'countries-110m.json':'world-atlas/countries-110m.json'
+};
+
+export function mountClassic(app, authorize, {demo=false}={}) {
+  const template = file => readFileSync(join(frontend,file),'utf8').replace('<!--lab-->',
+    demo ? '<span data-laboratory class="badge text-bg-secondary">Demostración local</span>' : '');
+  const dashboard = template('index.html'), admin = template('admin.html');
+  app.get('/',  (req,res)=>{
+    const keys = Object.keys(req.query);
+    if (keys.length && !(demo && keys.length===1 && req.query.escenario==='mapa')) return res.sendStatus(400);
+    res.type('html').send(dashboard);
+  });
+  app.get('/admin', authorize, (_req,res)=>res.type('html').send(admin));
+  for (const file of files) app.get('/'+file,(_req,res)=>res.sendFile(join(frontend,file)));
+  for (const font of ['ibm-plex-mono','ibm-plex-sans','barlow-condensed']) {
+    for (const weight of font==='barlow-condensed' ? [600,700] : [400,500,600]) {
+      app.get('/vendor/'+font+'-'+weight+'.woff2', (_req,res)=>
+        res.sendFile(join(dependencies,'@fontsource',font,'files',font+'-latin-'+weight+'-normal.woff2')));
+    }
+  }
+  for (const [file,source] of Object.entries(packages)) {
+    app.get('/vendor/'+file,(_req,res)=>res.sendFile(join(dependencies,source)));
+  }
+}

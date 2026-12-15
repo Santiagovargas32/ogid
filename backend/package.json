@@ -7,22 +7,40 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node --watch server.js",
-    "dev:rss-lab": "node --watch --import ./scripts/rss-lab-setup.js server.js",
-    "rss:probe": "node scripts/probe-rss.js",
     "rss:audit": "node scripts/audit-rss-catalog.js",
     "check": "node scripts/check-source.js",
-    "test": "node --require ./tests/testSetup.cjs --test",
-    "build": "npm run check"
+    "test": "node --require ./tests/testSetup.cjs --test --test-concurrency=2",
+    "build": "npm run check",
+    "storage:status": "node scripts/storage-status.js",
+    "storage:volume-check": "node scripts/storage-volume-check.js",
+    "storage:inspect": "node scripts/storage-inspect.js"
   },
   "engines": {
-    "node": ">=22.0.0 <27"
+    "node": ">=26.13.1 <27",
+    "npm": ">=12.2.2 <13"
   },
   "dependencies": {
-    "dotenv": "^16.6.1",
-    "express": "^5.1.0",
-    "helmet": "^8.1.0",
-    "ws": "^8.21.0",
-    "yahoo-finance2": "4.0.0"
+    "@fontsource/barlow-condensed": "5.3.1",
+    "@fontsource/ibm-plex-mono": "5.3.2",
+    "@fontsource/ibm-plex-sans": "5.3.1",
+    "ajv": "^8.20.0",
+    "better-sqlite3": "13.2.0",
+    "bootstrap": "5.3.3",
+    "chart.js": "4.4.3",
+    "dom-serializer": "2.0.0",
+    "dotenv": "18.0.10",
+    "express": "^5.3.0",
+    "helmet": "^8.3.0",
+    "htmlparser2": "10.1.0",
+    "leaflet": "1.9.4",
+    "parse5": "7.3.0",
+    "parse5-htmlparser2-tree-adapter": "7.1.0",
+    "topojson-client": "3.1.0",
+    "world-atlas": "2.0.2",
+    "ws": "8.23.0"
+  },
+  "packageManager": "npm@12.2.2",
+  "allowScripts": {
+    "better-sqlite3@13.2.0": true
   }
 }

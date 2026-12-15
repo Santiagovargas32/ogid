@@ -5,10 +5,12 @@ import { getProviderPolicy } from "../providers/providerPolicies.js";
 const WINDOW_MS = 24 * 60 * 60 * 1_000;
 const RETENTION_MS = 32 * WINDOW_MS;
 const MINUTE_WINDOW_MS = 60 * 1_000;
-const PROVIDERS = ["newsapi", "gnews", "mediastack", "rss", "gdelt", "twelve", "yahoo"];
+const PROVIDERS = ["newsapi", "gnews", "mediastack", "rss", "gdelt"];
 const PROVIDER_LIMIT_FIELDS = Object.freeze({
   newsapi: {
     hardDaily: "newsapiDailyLimit",
+    hardMinute: "newsapiMinuteLimit",
+    budgetMinute: "newsapiMinuteBudget",
     budgetDaily: "newsapiDailyBudget"
   },
   gnews: {
@@ -27,16 +29,6 @@ const PROVIDER_LIMIT_FIELDS = Object.freeze({
     hardDaily: "gdeltDailyLimit",
     budgetDaily: "gdeltDailyBudget"
   },
-  twelve: {
-    hardDaily: "twelveDailyLimit",
-    budgetDaily: "twelveDailyBudget",
-    hardMinute: "twelveMinuteLimit",
-    budgetMinute: "twelveMinuteBudget"
-  },
-  yahoo: {
-    hardDaily: "yahooDailyLimit",
-    budgetDaily: "yahooDailyBudget"
-  }
 });
 
 function toPositiveInt(value) {

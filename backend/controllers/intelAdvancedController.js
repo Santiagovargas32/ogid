@@ -1,8 +1,5 @@
-import stateManager from "../state/stateManager.js";
 import { parseCountries, parsePositiveInt } from "../utils/filters.js";
 import { computeCountryInstability } from "../services/intel/countryInstabilityService.js";
-import { computeHotspotEscalation } from "../services/intel/hotspotEscalationService.js";
-import { normalizeOsintEvents } from "../services/intel/osintFusion.js";
 
 function mapResponse(data) {
   return {
@@ -21,14 +18,14 @@ function filterRankedCountries(ranking = [], countries = []) {
 
 export async function getCountryInstability(req, res) {
   const config = res.app.locals.config;
-  const aggregator = res.app.locals.rssAggregator;
+  const aggregator = res.app.locals.business.news;
   const countries = req.query.countries ? parseCountries(req.query.countries, config.watchlistCountries || []) : [];
-  const aggregateNews = await aggregator.getSnapshot({
+  const aggregateNews = await aggregator.getFeed({
     force: req.query.force === "1" || req.query.force === "true",
     countries,
     limit: 250
   });
-  const snapshot = stateManager.getSnapshot();
+  const snapshot = res.app.locals.stateManager.getSnapshot();
   const result = computeCountryInstability({ snapshot, aggregateNews });
   const ranking = filterRankedCountries(result.ranking, countries);
   res.json(
@@ -42,44 +39,20 @@ export async function getCountryInstability(req, res) {
 
 export async function getHotspotsV2(req, res) {
   const config = res.app.locals.config;
-  const aggregator = res.app.locals.rssAggregator;
+  const aggregator = res.app.locals.business.news;
   const countries = req.query.countries ? parseCountries(req.query.countries, config.watchlistCountries || []) : [];
-  const aggregateNews = await aggregator.getSnapshot({
+  const aggregateNews = await aggregator.getFeed({
     force: req.query.force === "1" || req.query.force === "true",
     countries,
     limit: 300
   });
-  const snapshot = stateManager.getSnapshot();
-  const countryInstability = computeCountryInstability({ snapshot, aggregateNews });
-  const fusedEvents = normalizeOsintEvents({
-    snapshot,
-    aggregateNews,
-    maxEvents: parsePositiveInt(req.query.maxEvents, 450, { min: 50, max: 1000 })
-  });
-  const hotspots = computeHotspotEscalation({
-    fusedEvents,
-    countryInstability,
-    gridSize: 1,
-    windowHours: 24
-  });
-  res.json(
-    mapResponse({
-      generatedAt: new Date().toISOString(),
-      hotspots: filterRankedCountries(hotspots, countries),
-      eventCount: fusedEvents.length
-    })
-  );
+  const snapshot = res.app.locals.stateManager.getSnapshot();
+  // Country mentions and centroids are not event coordinates.
+  res.json(mapResponse({generatedAt:aggregateNews.generatedAt,hotspots:snapshot.hotspots,eventCount:0}));
 }
 
 export async function getIntelAnomalies(req, res) {
   const signalCorrelator = res.app.locals.signalCorrelator;
-  const aggregator = res.app.locals.rssAggregator;
-  const snapshot = stateManager.getSnapshot();
-  const aggregateNews = await aggregator.getSnapshot({
-    force: false,
-    limit: 200
-  });
-  signalCorrelator.recordSnapshot(snapshot, aggregateNews);
   res.json(
     mapResponse(
       signalCorrelator.getAnomalies({

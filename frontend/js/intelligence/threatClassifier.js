@@ -1,5 +1,3 @@
-import { SmartPollLoop } from "../smartPollLoop.js";
-
 function escapeHtml(value = "") {
   return String(value)
     .replaceAll("&", "&amp;")
@@ -9,17 +7,13 @@ function escapeHtml(value = "") {
     .replaceAll("'", "&#39;");
 }
 
-export function startThreatClassifier({ api, rootId = "threat-classifier-body" }) {
+export function renderThreatClassifier({ data, rootId = "threat-classifier-body" }) {
   const root = document.getElementById(rootId);
   if (!root) {
     return () => {};
   }
 
-  const loop = new SmartPollLoop({
-    intervalMs: 100_000,
-    hiddenIntervalMs: 180_000,
-    task: () => api.getAggregateNews({ limit: 120 }),
-    onData: (payload) => {
+  const render = (payload) => {
       const levelCounts = (payload.items || []).reduce((accumulator, item) => {
         const key = String(item.threatLevel || "low").toLowerCase();
         accumulator[key] = (accumulator[key] || 0) + 1;
@@ -47,12 +41,6 @@ export function startThreatClassifier({ api, rootId = "threat-classifier-body" }
           ${topTopics.map(([tag, count]) => `<span class="driver-pill">${escapeHtml(tag)}:${count}</span>`).join("")}
         </div>
       `;
-    },
-    onError: () => {
-      root.innerHTML = '<div class="small text-warning">Threat classifier unavailable.</div>';
-    }
-  });
-
-  loop.start();
-  return () => loop.stop();
+  };
+  render(data);
 }

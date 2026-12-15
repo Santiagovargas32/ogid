@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -11,14 +14,28 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version-file: .node-version
           cache: npm
-          cache-dependency-path: backend/package-lock.json
+          cache-dependency-path: |
+            backend/package-lock.json
+            integrations/ogid-mcp/package-lock.json
+      - name: Use pinned npm
+        run: npm install --global npm@12.2.2 --ignore-scripts
       - run: npm ci
+      - run: npm ci --prefix ../integrations/ogid-mcp
       - run: npm run check
+      - run: npm --prefix ../integrations/ogid-mcp run check
+      - run: npm --prefix ../integrations/ogid-mcp run inventory:check
       - run: npm test
+      - name: Test bounded host observers
+        run: python3 -m unittest discover -s tests -p 'observe*_test.py'
+      - run: npm --prefix ../integrations/ogid-mcp test
       - run: npm run build
-      - run: npm audit --omit=dev
+      # Check both runtime dependency graphs without lowering the security gate.
+      - name: Audit backend runtime dependencies
+        run: npm audit --omit=dev --audit-level=low
+      - name: Audit MCP runtime dependencies
+        run: npm --prefix ../integrations/ogid-mcp audit --omit=dev --audit-level=low

@@ -201,7 +201,7 @@ test("news aggregator skips gnews when NEWS_QUERY base is missing", async () => 
   }
 });
 
-test("news aggregator normalizes nested query packs and injects market signal terms for newsapi-style providers", async () => {
+test("news aggregator normalizes nested query packs and excludes market signal terms for newsapi-style providers", async () => {
   apiQuotaTracker.reset({
     newsapiDailyLimit: 10
   });
@@ -254,8 +254,8 @@ test("news aggregator normalizes nested query packs and injects market signal te
 
     assert.equal(result.sourceMode, "live");
     assert.equal(capturedQuery.includes("defense contractor"), true);
-    assert.equal(capturedQuery.includes("upgrade OR downgrade"), true);
-    assert.equal(capturedQuery.includes("GD OR BA"), true);
+    assert.equal(capturedQuery.includes("upgrade OR downgrade"), false);
+    assert.equal(capturedQuery.includes("GD OR BA"), false);
     assert.equal(result.sourceMeta.queryTruncatedByProvider.newsapi, false);
   } finally {
     global.fetch = originalFetch;
@@ -302,7 +302,8 @@ test("news aggregator bounds NewsAPI queries at complete boolean terms", async (
           sanctions: "sanctions OR export controls OR secondary sanctions",
           shipping: "shipping lane OR tanker OR strait OR maritime security",
           macro: "central bank OR inflation OR tariffs OR sovereign risk",
-          semiconductors: "semiconductor OR chip export OR foundry OR fab"
+          semiconductors: "semiconductor OR chip export OR foundry OR fab",
+          transit: Array.from({length:40},(_,i)=>"canal "+i).join(" OR ") + ""
         },
         marketSignals: {
           priceAction: "shares OR stock OR stocks OR equity OR equities OR premarket OR \"after hours\" OR \"price target\" OR upgrade OR downgrade OR guidance OR earnings OR selloff OR rally"
@@ -315,22 +316,22 @@ test("news aggregator bounds NewsAPI queries at complete boolean terms", async (
     });
 
     assert.equal(result.sourceMode, "live");
-    assert.equal(result.sourceMeta.queryOriginalLengthByProvider.newsapi, 571);
+    assert.ok(result.sourceMeta.queryOriginalLengthByProvider.newsapi > 500);
     assert.equal(result.sourceMeta.queryLengthByProvider.newsapi, capturedQuery.length);
     assert.equal(result.sourceMeta.queryTruncatedByProvider.newsapi, true);
     assert.equal(capturedQuery.length <= 500, true);
     assert.equal(capturedQuery.endsWith(")"), true);
     assert.equal((capturedQuery.match(/\(/g) || []).length, (capturedQuery.match(/\)/g) || []).length);
-    assert.equal(capturedQuery.includes("\"after hours\""), true);
+    assert.equal(capturedQuery.includes("\"after hours\""), false);
     assert.equal(capturedQuery.includes("\"price target\""), false);
     assert.equal(result.sourceMeta.attempts[0].queryTruncated, true);
-    assert.equal(result.sourceMeta.attempts[0].queryOriginalLength, 571);
+    assert.equal(result.sourceMeta.attempts[0].queryOriginalLength, result.sourceMeta.queryOriginalLengthByProvider.newsapi);
   } finally {
     global.fetch = originalFetch;
   }
 });
 
-test("news aggregator bounds NewsAPI ticker clauses from an unlimited watchlist", async () => {
+test("news aggregator ignores an unlimited legacy watchlist", async () => {
   apiQuotaTracker.reset({
     newsapiDailyLimit: 10
   });
@@ -375,9 +376,49 @@ test("news aggregator bounds NewsAPI ticker clauses from an unlimited watchlist"
 
     assert.equal(result.sourceMode, "live");
     assert.equal(capturedQuery.length <= 500, true);
-    assert.equal(capturedQuery.includes("LONG-TICKER-1"), true);
+    assert.equal(capturedQuery.includes("LONG-TICKER-1"), false);
     assert.equal(capturedQuery.includes("LONG-TICKER-60"), false);
-    assert.equal(result.sourceMeta.queryTruncatedByProvider.newsapi, true);
+    assert.equal(result.sourceMeta.queryTruncatedByProvider.newsapi, false);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test("a retired financial lane cannot replace the geopolitical query", async () => {
+  apiQuotaTracker.reset({ newsapiDailyLimit: 10, gnewsDailyLimit: 10 });
+  const originalFetch = global.fetch;
+  const captured = {};
+  global.fetch = async (url) => {
+    const requestUrl = new URL(String(url));
+    const provider = requestUrl.hostname.includes("gnews") ? "gnews" : "newsapi";
+    captured[provider] = requestUrl.searchParams.get("q") || "";
+    const body = provider === "gnews"
+      ? { articles: [{ source: { name: "Markets" }, title: "NVDA earnings guidance", description: "Quarterly results", url: "https://example.test/gnews-financial", publishedAt: new Date().toISOString() }] }
+      : { totalResults: 1, articles: [{ source: { name: "Markets" }, title: "NVDA earnings guidance", description: "Quarterly results", url: "https://example.test/newsapi-financial", publishedAt: new Date().toISOString() }] };
+    return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const result = await fetchAggregatedNews({
+      providers: ["newsapi", "gnews"],
+      newsApiKey: "test-key",
+      gnewsApiKey: "test-key",
+      newsApiBaseUrl: "https://newsapi.example/v2",
+      gnewsBaseUrl: "https://gnews.example/v4",
+      query: "geopolitics OR military",
+      queryLane: "financial",
+      financialQueryPackKey: "corporate-watchlist",
+      marketTickers: ["NVDA", "AAPL", "MSFT"],
+      language: "en",
+      pageSize: 10,
+      timeoutMs: 1_000
+    });
+    assert.ok(captured.newsapi.length <= 500);
+    assert.ok(captured.gnews.length <= 180);
+    for (const query of Object.values(captured)) {
+      assert.doesNotMatch(query,/NVDA|earnings/);
+      assert.match(query,/geopolitics/);
+    }
+    assert.equal(result.sourceMeta.financialQueryPackKey,undefined);
   } finally {
     global.fetch = originalFetch;
   }

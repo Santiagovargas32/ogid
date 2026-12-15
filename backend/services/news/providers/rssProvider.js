@@ -1,6 +1,9 @@
+import { Semaphore } from "../../shared/cancellableSemaphore.js";
+import { publicationDate, sourceDate, guidDigest } from "../articleIdentity.js";
 import { parseRateLimitHeaders } from "../../admin/apiQuotaTrackerService.js";
 import { providerRuntime } from "../../providers/providerRuntime.js";
 import { sanitizeArticleContent } from "../newsContentSanitizer.js";
+import {resolveEditorialIdentity} from '../publisherIdentity.js';
 
 const INVALID_FEED_CACHE_MS = 6 * 60 * 60 * 1_000;
 const invalidFeedCache = new Map();
@@ -19,13 +22,14 @@ function stripCdata(value = "") {
 }
 
 function extractTag(block, tagName) {
-  const pattern = new RegExp(`<${tagName}[^>]*>([\\s\\S]*?)<\\/${tagName}>`, "i");
+  const name = tagName.includes(":") ? tagName : `(?:[A-Za-z_][\\w.-]*:)?${tagName}`;
+  const pattern = new RegExp(`<(${name})(?=[\\s>])[^>]*>([\\s\\S]*?)<\\/\\1\\s*>`, "i");
   const match = String(block || "").match(pattern);
-  return match ? decodeEntities(stripCdata(match[1]).trim()) : "";
+  return match ? decodeEntities(stripCdata(match[2]).trim()) : "";
 }
 
 function extractAtomLink(block) {
-  const match = String(block || "").match(/<link[^>]+href="([^"]+)"[^>]*\/?>/i);
+  const match = String(block || "").match(/<(?:[A-Za-z_][\w.-]*:)?link\b[^>]+href="([^"]+)"[^>]*\/?>/i);
   return match ? decodeEntities(match[1].trim()) : "";
 }
 
@@ -39,25 +43,12 @@ function extractImage(block) {
   return enclosureMatch ? decodeEntities(enclosureMatch[1].trim()) : null;
 }
 
-function resolvePublishedAt(value, fallbackMs) {
-  const candidate = String(value || "").trim();
-  const parsed = candidate ? new Date(candidate) : null;
-  if (parsed && Number.isFinite(parsed.getTime())) {
-    return { value: candidate, quality: "source" };
-  }
-
-  return {
-    value: new Date(fallbackMs).toISOString(),
-    quality: candidate ? "fallback-invalid" : "fallback-missing"
-  };
-}
-
-export function parseFeedArticles(xml = "", feedLabel = "RSS Feed", sourceDefinition = {}) {
+export function parseFeedArticles(xml = "", feedLabel = "RSS Feed", sourceDefinition = {}, maxItems = 200, now = Date.now()) {
   const sourceName = extractTag(xml, "title") || feedLabel;
   const sourceType = sourceDefinition.type || "rss";
-  const items = String(xml || "").match(/<item\b[\s\S]*?<\/item>/gi) || String(xml || "").match(/<entry\b[\s\S]*?<\/entry>/gi) || [];
+  const items = String(xml || "").match(/<((?:[A-Za-z_][\w.-]*:)?item)\b[\s\S]*?<\/\1\s*>/gi) || String(xml || "").match(/<((?:[A-Za-z_][\w.-]*:)?entry)\b[\s\S]*?<\/\1\s*>/gi) || [];
 
-  return items.map((item, index) => {
+  return items.slice(0, maxItems).map(item => {
     const title = extractTag(item, "title");
     const description =
       extractTag(item, "description") ||
@@ -72,20 +63,37 @@ export function parseFeedArticles(xml = "", feedLabel = "RSS Feed", sourceDefini
       urlToImage: imageUrl
     });
     const link = extractTag(item, "link") || extractAtomLink(item);
-    const rawPublishedAt =
-      extractTag(item, "pubDate") ||
-      extractTag(item, "published") ||
-      extractTag(item, "updated");
-    const publishedAt = resolvePublishedAt(rawPublishedAt, Date.now() - index * 60_000);
+    const dateTags = ["pubDate", "dc:date", "published", "cb:publicationDate", "cb:occurrenceDate", "updated"];
+    const publishedAtBasis = dateTags.find(tag => extractTag(item, tag)) || null;
+    const rawPublishedAt = publishedAtBasis ? extractTag(item, publishedAtBasis) : "";
+    const publishedAt = publicationDate(publishedAtBasis === "updated" ? null : rawPublishedAt, now);
+    const date=sourceDate(rawPublishedAt);
+    const guidHash=guidDigest(extractTag(item,'guid') || extractTag(item,'id'));
+    const sourceUrl = item.match(/<(?:[\w.-]+:)?source\b[^>]*\burl=["']([^"']+)["']/i)?.[1];
+    const publisherCandidate = {name: extractTag(item,'source') || sourceDefinition.publisher || null,
+      url: sourceUrl ? decodeEntities(sourceUrl) : null};
+    const identity = resolveEditorialIdentity({provider:'rss',url:link,sourceId:sourceDefinition.sourceId,
+      publisherCandidate,sourceName:sourceName,source:{type:sourceType}});
 
     return {
       provider: "rss",
       source: {
         name: sourceName,
         sourceId: sourceDefinition.sourceId || null,
-        type: sourceType
+        type: sourceType,
+        role: sourceDefinition.role || null,
+        publisher: sourceDefinition.publisher || null,
+        topics: Array.isArray(sourceDefinition.topics) ? sourceDefinition.topics : [],
+        instrumentIds: Array.isArray(sourceDefinition.instrumentIds) ? sourceDefinition.instrumentIds : []
       },
-      publisher: sourceType === "generated_search" ? null : sourceDefinition.publisher || sourceName,
+      sourceRole: sourceDefinition.role || null,
+      role: sourceDefinition.role || null,
+      topics: Array.isArray(sourceDefinition.topics) ? sourceDefinition.topics : [],
+      instrumentIds: Array.isArray(sourceDefinition.instrumentIds) ? sourceDefinition.instrumentIds : [],
+      ...identity,
+      publisherCandidate,
+      // Catalog languages describe expected coverage, not the item's language.
+      language: extractTag(item,'dc:language') || extractTag(item,'language') || null,
       title: sanitized.title,
       description: sanitized.description,
       content: sanitized.content,
@@ -94,7 +102,8 @@ export function parseFeedArticles(xml = "", feedLabel = "RSS Feed", sourceDefini
       url: link,
       urlToImage: sanitized.leadImageUrl,
       leadImageUrl: sanitized.leadImageUrl,
-      publishedAt: publishedAt.value,
+      publishedAt: publishedAt.publishedAt,
+      updatedAt: publishedAtBasis === "updated" ? publicationDate(rawPublishedAt, now).publishedAt : null,
       usagePolicy: "headline-only-link-out",
       dataMode: "observed",
       provenance: {
@@ -102,18 +111,21 @@ export function parseFeedArticles(xml = "", feedLabel = "RSS Feed", sourceDefini
         sourceType,
         queryProvider: sourceDefinition.queryProvider || null,
         methodVersion: sourceDefinition.provenance?.methodVersion || "rss-parser-v1",
-        publishedAtQuality: publishedAt.quality
+        publishedAtQuality: publishedAt.publishedAtQuality,
+        publishedAtBasis,
+        ...(date ? {sourceDate:date} : {}),
+        ...(guidHash ? {guidHash} : {})
       }
     };
   });
 }
 
 export function hasFeedEntries(xml = "") {
-  return /<item\b[\s\S]*?<\/item>/i.test(String(xml || "")) || /<entry\b[\s\S]*?<\/entry>/i.test(String(xml || ""));
+  return /<((?:[A-Za-z_][\w.-]*:)?(?:item|entry))\b[\s\S]*?<\/\1\s*>/i.test(String(xml || ""));
 }
 
 export function hasFeedEnvelope(xml = "") {
-  return /<rss\b/i.test(String(xml || "")) || /<feed\b/i.test(String(xml || ""));
+  return /<(?:[A-Za-z_][\w.-]*:)?(?:rss|feed)\b/i.test(String(xml || ""));
 }
 
 function shouldSkipInvalidFeed(url) {
@@ -135,19 +147,40 @@ function markInvalidFeed(url) {
 }
 
 async function fetchWithTimeout(url, options, timeoutMs, retries) {
-  return providerRuntime.fetch("rss", url, { ...options, timeoutMs, retries });
+  return providerRuntime.fetch("rss", url, { ...options, circuitKey:`rss:${new URL(url).host}`, timeoutMs, retries });
 }
 
 export async function fetchRss({
   feeds = [],
   timeoutMs = 9_000,
-  retries
+  retries,
+  concurrency = 4,
+  deadlineMs = 60000
 }) {
   const activeFeeds = Array.isArray(feeds) ? feeds.filter(Boolean) : [];
   if (!activeFeeds.length) {
     throw new Error("rss-feeds-missing");
   }
 
+  if (activeFeeds.length > 1) {
+    const deadline = Date.now() + deadlineMs, results = new Array(activeFeeds.length);
+    const global=new Semaphore(concurrency),hosts=new Map();
+    await Promise.all(activeFeeds.map(async(feed,index)=>{
+      let host;try{host=new URL(String(feed.url || feed)).host;}catch{host='invalid';}
+      if(!hosts.has(host))hosts.set(host,new Semaphore(1));
+      await hosts.get(host).use(()=>global.use(async()=>{
+        const remaining=deadline-Date.now();
+        results[index]=remaining<=0
+          ? {articles:[],sourceMeta:{feedStatus:[{label:feed.label || 'RSS',url:String(feed.url || feed),status:'deadline',count:0}]}}
+          : await fetchRss({feeds:[feed],timeoutMs:Math.min(timeoutMs,remaining),retries:retries ?? 0,concurrency:1,deadlineMs:remaining});
+      }));
+    }));
+    const articles = results.flatMap(r => r.articles);
+    return { provider: "rss", articles, sourceMeta: { provider: "rss", totalResults: articles.length,
+      timestampFallbackCount: results.reduce((n,r)=>n+(r.sourceMeta.timestampFallbackCount || 0),0),
+      rateLimit: results.map(r=>r.sourceMeta.rateLimit).filter(Boolean).at(-1) || null,
+      feedStatus: results.flatMap(r=>r.sourceMeta.feedStatus || []), reason: articles.length ? null : "no-valid-rss-feed-results" } };
+  }
   const articles = [];
   let lastRateLimit = null;
   const feedStatus = [];
@@ -201,7 +234,7 @@ export async function fetchRss({
           headers: {
             Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.1",
             "User-Agent": "ogid/1.0"
-          }
+          }, bufferResponse: true, maxResponseBytes: 2097152
         },
         timeoutMs,
         retries
@@ -215,6 +248,7 @@ export async function fetchRss({
         redirected: Boolean(response.redirected)
       };
 
+      if(response.status===304){feedStatus.push({label,url:urlValue,status:'not-modified',count:0,error:null,...responseMeta});await response.body?.cancel();continue;}
       if (!response.ok) {
         feedStatus.push({
           label,
@@ -224,6 +258,7 @@ export async function fetchRss({
           error: `rss-upstream-${response.status}`,
           ...responseMeta
         });
+        await response.body?.cancel();
         continue;
       }
 
@@ -249,16 +284,17 @@ export async function fetchRss({
           url: urlValue,
           status: "empty",
           count: 0,
-          error: "feed-without-items",
+          error: null,
+          reason: "feed-without-items",
           payloadBytes,
           ...responseMeta
         });
         continue;
       }
 
-      const parsedArticles = parseFeedArticles(payload, label, feed);
+      const parsedArticles = parseFeedArticles(payload, label, feed, Number.MAX_SAFE_INTEGER);
       const timestampFallbackCount = parsedArticles.filter((article) =>
-        String(article.provenance?.publishedAtQuality || "").startsWith("fallback-")
+        !article.publishedAt
       ).length;
       articles.push(...parsedArticles);
       feedStatus.push({
@@ -272,11 +308,15 @@ export async function fetchRss({
         ...responseMeta
       });
     } catch (error) {
+      const circuit=providerRuntime.getCircuitSnapshot(`rss:${new URL(urlValue).host}`);
+      const cooldownUntil=circuit.state==='open'?new Date(circuit.openedAt+providerRuntime.recoveryMs).toISOString():null;
       feedStatus.push({
         label,
         url: urlValue,
         status: "error",
         count: 0,
+        cooldownUntil,
+        nextEligibleAt:cooldownUntil,
         error: error?.name === "AbortError" ? "rss-timeout" : error?.message || "rss-fetch-failed"
       });
     }
@@ -289,7 +329,7 @@ export async function fetchRss({
       provider: "rss",
       totalResults: articles.length,
       timestampFallbackCount: articles.filter((article) =>
-        String(article.provenance?.publishedAtQuality || "").startsWith("fallback-")
+        !article.publishedAt
       ).length,
       rateLimit: lastRateLimit,
       feedStatus,

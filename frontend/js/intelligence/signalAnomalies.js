@@ -1,5 +1,3 @@
-import { SmartPollLoop } from "../smartPollLoop.js";
-
 function escapeHtml(value = "") {
   return String(value)
     .replaceAll("&", "&amp;")
@@ -9,17 +7,13 @@ function escapeHtml(value = "") {
     .replaceAll("'", "&#39;");
 }
 
-export function startSignalAnomalies({ api, rootId = "signal-anomalies-body" }) {
+export function renderSignalAnomalies({ data, rootId = "signal-anomalies-body" }) {
   const root = document.getElementById(rootId);
   if (!root) {
     return () => {};
   }
 
-  const loop = new SmartPollLoop({
-    intervalMs: 105_000,
-    hiddenIntervalMs: 180_000,
-    task: () => api.getIntelAnomalies({}),
-    onData: (payload) => {
+  const render = (payload) => {
       const items = (payload.items || []).slice(0, 5);
 
       root.innerHTML = `
@@ -37,12 +31,6 @@ export function startSignalAnomalies({ api, rootId = "signal-anomalies-body" }) 
           )
           .join("")}
       `;
-    },
-    onError: () => {
-      root.innerHTML = '<div class="small text-warning">Signal anomalies unavailable.</div>';
-    }
-  });
-
-  loop.start();
-  return () => loop.stop();
+  };
+  render(data);
 }

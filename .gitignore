@@ -1,7 +1,98 @@
 backend/node_modules/
+backend/.ogid-demo-*/
 backend/.env
 backend/data/market/
 backend/backend/data/market/
 backend/data/market-credit-state.json
 backend/data/provider-quota-state.json
+backend/data/ai/
+backend/data/intel/
 *.log
+/docs/*
+!/docs/llamacpp-deployment.md
+!/docs/ai-market-history.md
+!/docs/research-cartera/
+!/docs/research-cartera/**
+# MCP: dependencias, secretos y diagnóstico local de la integración.
+integrations/ogid-mcp/**/node_modules/
+integrations/ogid-mcp/**/.env
+integrations/ogid-mcp/**/*.local
+integrations/ogid-mcp/**/DIAGNOSTICO-LOCAL.md
+
+!/docs/news-first/
+!/docs/news-first/**
+backend/data/rss-canonical-state.json
+
+backend/data/logs
+backend/data/sqlite
+backend/data/storage-backups/
+backend/data/storage-volume-migration/
+# Artifacts created by explicit P0 validation; no operator data in commits.
+backend/data/maintenance/p0-recovery-validation/
+/data/market/
+!/docs/performance/
+!/docs/performance/**
+docs
+docs/performance
+# Mantener los nuevos Markdown fuera del repositorio.
+*.md
+# Instrucciones, planes, seguimiento y evidencias personales de esta implementación.
+/docs/agentic-intelligence/
+/docs/OGID-Analisis-y-Prompt-Codex-6.1-xhigh.md
+/docs/OGID — Production Hardening & Agentic .md
+# Local agent validation artifacts; keep outside backend's recursive test scan.
+/.agent-validation/
+/.agent-validation
+/backend/data/maintenance
+/backend/data/agent-runtime/
+# Auditoría solicitada: sólo informes redactados, sin bases, logs ni credenciales.
+!/docs/
+/docs/*
+!/docs/audits/
+/docs/audits/*
+!/docs/audits/2026-10-20/
+!/docs/audits/2026-10-20/*.md
+!/docs/audits/2026-10-20/*.json
+!/docs/audits/2026-10-20/*.csv
+# Seguimiento de la implementación shadow y referencias para su revisión.
+!/docs/OGID-Prompt-Codex-GPT-6.1-xhigh.md
+!/docs/audits/2026-10-21/
+!/docs/audits/2026-10-21/current-run-evaluation-action-plan.md
+!/docs/audits/2026-10-23/
+!/docs/audits/2026-10-23/shadow-implementation.md
+!/docs/audits/2026-10-23/live-sec-etf-diagnosis.md
+docs/OGID-Prompt-Codex-GPT-6.1-xhigh.md
+!/docs/audits/2026-10-23/local-increment-implementation.md
+!/docs/audits/2026-10-23/writer-stall-correction.md
+# Diagnóstico y runbook de la siguiente prueba shadow.
+!/docs/audits/2026-10-24/
+!/docs/audits/2026-10-24/live-stability-diagnosis.md
+# Plan aprobado y continuidad; no incluye evidencias operativas privadas.
+!/docs/OGID-diagnostico-direccion-y-plan-2026-10-25.md
+!/docs/implementation/
+/docs/implementation/*
+!/docs/implementation/ogid-evidence/
+/docs/implementation/ogid-evidence/*
+!/docs/implementation/ogid-evidence/PLAN.md
+!/docs/implementation/ogid-evidence/ESTADO.md
+!/docs/implementation/ogid-evidence/DECISIONES.md
+!/docs/implementation/ogid-evidence/PROMPTS.md
+!/docs/implementation/ogid-evidence/FUENTES.md
+!/docs/implementation/ogid-evidence/ENTREGA-D.md
+!/docs/implementation/ogid-evidence/RECUPERACION.md
+!/docs/implementation/ogid-evidence/CIERRE-FINAL.md
+!/docs/implementation/ogid-evidence/CIERRE-C.md
+!/docs/implementation/ogid-evidence/CIERRE-D.md
+!/docs/implementation/ogid-evidence/EJECUCION-D-2026-10-27.md
+# Evidencias privadas del ciclo cuando el enlace HDD de .agent-validation es ro.
+/.implementation-evidence/
+
+# Continuidad histórica fechada; el estado vigente vive en ESTADO.md.
+!/docs/implementation/ogid-evidence/HISTORICO-CONTINUIDAD.md
+
+!/docs/implementation/ogid-evidence/RESUMEN-ACTUAL-2026-10-28.md
+!/docs/implementation/ogid-evidence/CIERRE-D02.md
+!/docs/implementation/ogid-evidence/CIERRE-D02-IO.md
+
+# Instrucciones del proyecto solicitadas por el usuario; excepción acotada.
+!/AGENTS.md

@@ -1,5 +1,3 @@
-import { SmartPollLoop } from "../smartPollLoop.js";
-
 const STOPWORDS = new Set(["the", "and", "for", "with", "that", "from", "into", "amid", "after", "over", "this", "have", "will", "news", "live"]);
 
 function escapeHtml(value = "") {
@@ -24,23 +22,13 @@ function extractKeywords(items = []) {
   return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
 }
 
-export function startTrendDetector({ api, rootId = "trend-detector-body" }) {
+export function renderTrendDetector({ data, rootId = "trend-detector-body" }) {
   const root = document.getElementById(rootId);
   if (!root) {
     return () => {};
   }
 
-  const loop = new SmartPollLoop({
-    intervalMs: 110_000,
-    hiddenIntervalMs: 180_000,
-    task: async () => {
-      const [news, anomalies] = await Promise.all([
-        api.getAggregateNews({ limit: 80 }),
-        api.getIntelAnomalies({})
-      ]);
-      return { news, anomalies };
-    },
-    onData: ({ news, anomalies }) => {
+  const render = ({ news, anomalies }) => {
       const keywords = extractKeywords(news.items || []);
       const anomalyItems = (anomalies.items || []).slice(0, 4);
       root.innerHTML = `
@@ -60,12 +48,6 @@ export function startTrendDetector({ api, rootId = "trend-detector-body" }) {
             .join("")}
         </div>
       `;
-    },
-    onError: () => {
-      root.innerHTML = '<div class="small text-warning">Trend detector unavailable.</div>';
-    }
-  });
-
-  loop.start();
-  return () => loop.stop();
+  };
+  render(data);
 }

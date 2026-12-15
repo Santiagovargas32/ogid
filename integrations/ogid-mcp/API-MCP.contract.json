@@ -1,0 +1,2773 @@
+{
+  "contractVersion": "2.0.0",
+  "routes": 30,
+  "operations": [
+    {
+      "retention": "stable domain-sequence cut; candidate situations and explicitly reviewed incidents; event time may be unknown",
+      "id": "situations.list",
+      "method": "GET",
+      "path": "/api/situations",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "situation",
+              "incident"
+            ]
+          },
+          "timeField": {
+            "type": "string",
+            "enum": [
+              "changed",
+              "occurred",
+              "published"
+            ]
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 4096,
+            "maximum": 262144
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "effects": "stored/local-calculation",
+      "cost": "no-provider",
+      "fixed": {},
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_query"
+    },
+    {
+      "retention": "durable source cursors, bootstrap and explicit backlog/error; no provider or model calls",
+      "id": "situations.status",
+      "method": "GET",
+      "path": "/api/situations/status",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "effects": "stored/local-calculation",
+      "cost": "no-provider",
+      "fixed": {},
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_query"
+    },
+    {
+      "retention": "durable idempotent outbox; historical changes explicit; reading does not ACK delivery",
+      "id": "situations.changes",
+      "method": "GET",
+      "path": "/api/situation-changes",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "sinceSequence": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 4096,
+            "maximum": 262144
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "effects": "stored/local-calculation",
+      "cost": "no-provider",
+      "fixed": {},
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_query"
+    },
+    {
+      "pathParameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "retention": "exact evidence at a frozen domain cut; corrections invalidate current use without rewriting history",
+      "id": "situations.detail",
+      "method": "GET",
+      "path": "/api/situations/:id",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "atSequence": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 4096,
+            "maximum": 262144
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "effects": "stored/local-calculation",
+      "cost": "no-provider",
+      "fixed": {},
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_query"
+    },
+    {
+      "pathParameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "retention": "immutable domain revisions; occurrence, publication, reception and knowledge changes are distinct",
+      "id": "situations.revisions",
+      "method": "GET",
+      "path": "/api/situations/:id/revisions",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 4096,
+            "maximum": 262144
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "effects": "stored/local-calculation",
+      "cost": "no-provider",
+      "fixed": {},
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_query"
+    },
+    {
+      "profile": "operator",
+      "scope": "situations:write",
+      "effects": "mutation",
+      "cost": "attributed idempotent incident creation/association/review; exact processed evidence required; no providers",
+      "body": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "create-incident",
+              "link-incident",
+              "verification"
+            ]
+          },
+          "entityId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "reviewer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "references": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            }
+          },
+          "sourceRefs": {
+            "type": "array",
+            "maxItems": 25,
+            "items": {
+              "type": "object",
+              "properties": {
+                "stream": {
+                  "type": "string",
+                  "enum": [
+                    "news",
+                    "awareness"
+                  ]
+                },
+                "sourceId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9._:-]+$"
+                },
+                "sourceRevision": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                }
+              },
+              "required": [
+                "stream",
+                "sourceId",
+                "sourceRevision"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "verification": {
+            "type": "string",
+            "enum": [
+              "unverified",
+              "reviewed-supported",
+              "reviewed-disputed",
+              "retracted"
+            ]
+          },
+          "occurredAt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "format": "date-time"
+          },
+          "occurrenceBasis": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "requestId",
+          "action",
+          "entityId",
+          "reviewer",
+          "reason",
+          "references"
+        ],
+        "additionalProperties": false
+      },
+      "bodyRequired": [
+        "requestId",
+        "action",
+        "entityId",
+        "reviewer",
+        "reason",
+        "references"
+      ],
+      "id": "situations.review",
+      "method": "POST",
+      "path": "/api/admin/situations/review",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_operator"
+    },
+    {
+      "retention": "append-only derived coverage; cursor freezes revisions and window; at most 31 days",
+      "id": "news.comparisons",
+      "method": "GET",
+      "path": "/api/news/comparisons",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "articleId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 4096,
+            "maximum": 262144
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "effects": "stored/local-calculation",
+      "cost": "no-provider",
+      "fixed": {},
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_query"
+    },
+    {
+      "retention": "durable ordered revision log; no consumer ACK; follow every nextCursor",
+      "id": "news.comparison.changes",
+      "method": "GET",
+      "path": "/api/news/comparisons/changes",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "sinceSequence": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 4096,
+            "maximum": 262144
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "effects": "stored/local-calculation",
+      "cost": "no-provider",
+      "fixed": {},
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_query"
+    },
+    {
+      "pathParameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "retention": "frozen member page with attributed claims; relation hints only for returned publications",
+      "id": "news.comparison",
+      "method": "GET",
+      "path": "/api/news/comparisons/:id",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 4096,
+            "maximum": 262144
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "effects": "stored/local-calculation",
+      "cost": "no-provider",
+      "fixed": {},
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_query"
+    },
+    {
+      "pathParameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "retention": "immutable publication revision and paginated reviewer links; currentness explicit",
+      "id": "news.claim",
+      "method": "GET",
+      "path": "/api/news/claims/:id",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 4096,
+            "maximum": 262144
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "effects": "stored/local-calculation",
+      "cost": "no-provider",
+      "fixed": {},
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_query"
+    },
+    {
+      "profile": "operator",
+      "scope": "news:comparisons:write",
+      "effects": "mutation",
+      "cost": "audited idempotent merge/split/origin/claim-link; at most 500 publications per merge; no providers",
+      "body": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "merge",
+              "split",
+              "origin",
+              "claim-link"
+            ]
+          },
+          "reviewer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 1000
+          },
+          "references": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            },
+            "minItems": 1,
+            "maxItems": 5,
+            "uniqueItems": true
+          },
+          "groupIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            },
+            "minItems": 2,
+            "maxItems": 10,
+            "uniqueItems": true
+          },
+          "groupId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "articleIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "uniqueItems": true
+          },
+          "originChainId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "leftClaimId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "rightClaimId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "relation": {
+            "type": "string",
+            "enum": [
+              "support",
+              "contradiction",
+              "context"
+            ]
+          }
+        },
+        "required": [
+          "requestId",
+          "action",
+          "reviewer",
+          "reason",
+          "references"
+        ],
+        "additionalProperties": false
+      },
+      "bodyRequired": [
+        "requestId",
+        "action",
+        "reviewer",
+        "reason",
+        "references"
+      ],
+      "id": "news.comparison.review",
+      "method": "POST",
+      "path": "/api/admin/news/comparisons/review",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_operator"
+    },
+    {
+      "effects": "pure stored temporal source assessments; no providers",
+      "retention": "append-only revisions; asOf and knownAt distinguish validity and knowledge",
+      "id": "news.source-assessments",
+      "method": "GET",
+      "path": "/api/news/source-assessments",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "publisherIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "uniqueItems": true
+          },
+          "edition": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "politicalScope": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "subjects",
+              "records"
+            ]
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "knownAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 4096,
+            "maximum": 262144
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "cost": "no-provider",
+      "fixed": {},
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_query"
+    },
+    {
+      "pathParameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "effects": "pure stored assessment detail; no providers",
+      "id": "news.source-assessment",
+      "method": "GET",
+      "path": "/api/news/source-assessments/:id",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "knownAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "cost": "no-provider",
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_query"
+    },
+    {
+      "effects": "bounded normalized archive facets; no providers; pending backfill explicit",
+      "id": "news.source-coverage",
+      "method": "GET",
+      "path": "/api/news/source-coverage",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "knownAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "politicalScope": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 4096,
+            "maximum": 262144
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "cost": "no-provider",
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_query"
+    },
+    {
+      "profile": "operator",
+      "scope": "news:assessments:write",
+      "effects": "mutation",
+      "cost": "max 25 assessments and 25 profiles / 64 KiB; dry-run default; redistribution permission required",
+      "body": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "permission": {
+            "type": "object",
+            "properties": {
+              "basis": {
+                "type": "string",
+                "enum": [
+                  "self-authored",
+                  "licensed",
+                  "permission"
+                ]
+              },
+              "reference": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "redistributionAllowed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "basis",
+              "reference",
+              "redistributionAllowed"
+            ],
+            "additionalProperties": false
+          },
+          "assessments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "assessmentId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                },
+                "revision": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000000
+                },
+                "publisherId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                },
+                "edition": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "evaluatorId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                },
+                "evaluatorName": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160
+                },
+                "politicalScope": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "methodId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                },
+                "methodVersion": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "methodUrl": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                },
+                "originalRating": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160
+                },
+                "rating": {
+                  "type": "string",
+                  "enum": [
+                    "left",
+                    "center-left",
+                    "center",
+                    "center-right",
+                    "right",
+                    "not-applicable",
+                    "unmapped"
+                  ]
+                },
+                "scaleVersion": {
+                  "type": "string",
+                  "enum": [
+                    "political-five-v1",
+                    "external-unmapped"
+                  ]
+                },
+                "assessedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "validFrom": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "validUntil": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "published",
+                    "withdrawn"
+                  ]
+                },
+                "evidenceUrls": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "maxItems": 5,
+                  "uniqueItems": true
+                },
+                "licenseName": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160
+                },
+                "licenseUrl": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                }
+              },
+              "required": [
+                "assessmentId",
+                "revision",
+                "publisherId",
+                "edition",
+                "evaluatorId",
+                "evaluatorName",
+                "politicalScope",
+                "methodId",
+                "methodVersion",
+                "methodUrl",
+                "originalRating",
+                "rating",
+                "scaleVersion",
+                "assessedAt",
+                "validFrom",
+                "state",
+                "evidenceUrls",
+                "licenseName",
+                "licenseUrl"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 25,
+            "uniqueItems": true
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "publisherId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                },
+                "edition": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "revision": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000000
+                },
+                "verifiedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "editorialCountries": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Z]{2}$"
+                  },
+                  "maxItems": 10,
+                  "uniqueItems": true
+                },
+                "languages": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z]{2,3}$"
+                  },
+                  "maxItems": 10,
+                  "uniqueItems": true
+                },
+                "ownerGroupId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                },
+                "ownerGroupName": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160
+                },
+                "evidenceUrls": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "maxItems": 5,
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "publisherId",
+                "edition",
+                "revision",
+                "verifiedAt",
+                "editorialCountries",
+                "languages",
+                "evidenceUrls"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 25,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "requestId",
+          "permission"
+        ],
+        "additionalProperties": false
+      },
+      "bodyRequired": [
+        "requestId",
+        "permission"
+      ],
+      "id": "news.source-assessments.import",
+      "method": "POST",
+      "path": "/api/admin/news/source-assessments/import",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_operator"
+    },
+    {
+      "effects": "stored human-approved evaluations only; political and journalism dimensions separate",
+      "id": "news.source-evaluations",
+      "method": "GET",
+      "path": "/api/news/source-evaluations",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "publisherId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "edition": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "knownAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 4096,
+            "maximum": 262144
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "cost": "no-provider",
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_query"
+    },
+    {
+      "pathParameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "effects": "stored approved evidence and frozen sample pages; no providers",
+      "id": "news.source-evaluation",
+      "method": "GET",
+      "path": "/api/news/source-evaluations/:id",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "section": {
+            "type": "string",
+            "enum": [
+              "overview",
+              "evidence",
+              "sample",
+              "observations"
+            ]
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "knownAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 4096,
+            "maximum": 262144
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "cost": "no-provider",
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_query"
+    },
+    {
+      "profile": "operator",
+      "scope": "news:assessments:write",
+      "effects": "stored proposals and review status; read only",
+      "id": "news.source-evaluations.pending",
+      "method": "GET",
+      "path": "/api/admin/news/source-evaluations",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "publisherId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "edition": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "knownAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 4096,
+            "maximum": 262144
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "cost": "no-provider",
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_operator"
+    },
+    {
+      "profile": "operator",
+      "scope": "news:assessments:write",
+      "pathParameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "effects": "stored draft pages; read only",
+      "id": "news.source-evaluation.pending",
+      "method": "GET",
+      "path": "/api/admin/news/source-evaluations/:id",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "section": {
+            "type": "string",
+            "enum": [
+              "overview",
+              "evidence",
+              "sample",
+              "observations"
+            ]
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "knownAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 4096,
+            "maximum": 262144
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "cost": "no-provider",
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_operator"
+    },
+    {
+      "profile": "operator",
+      "scope": "news:assessments:write",
+      "effects": "mutation",
+      "cost": "one immutable dossier / 64 KiB; no model or provider calls",
+      "body": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+          },
+          "dossier": {
+            "type": "object",
+            "properties": {
+              "dossierId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "methodVersion": {
+                "type": "string",
+                "enum": [
+                  "ogid-source-review-v1"
+                ]
+              },
+              "author": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "asOf": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "validFrom": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "permission": {
+                "type": "object",
+                "properties": {
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "self-authored",
+                      "licensed",
+                      "permission"
+                    ]
+                  },
+                  "reference": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "redistributionAllowed": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "basis",
+                  "reference",
+                  "redistributionAllowed"
+                ],
+                "additionalProperties": false
+              },
+              "profile": {
+                "type": "object",
+                "properties": {
+                  "publisherId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                  },
+                  "edition": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000
+                  },
+                  "verifiedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "editorialCountries": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Z]{2}$"
+                    },
+                    "maxItems": 10,
+                    "uniqueItems": true
+                  },
+                  "languages": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z]{2,3}$"
+                    },
+                    "maxItems": 10,
+                    "uniqueItems": true
+                  },
+                  "ownerGroupId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                  },
+                  "ownerGroupName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  "evidenceUrls": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "maxItems": 5,
+                    "uniqueItems": true
+                  }
+                },
+                "required": [
+                  "publisherId",
+                  "edition",
+                  "revision",
+                  "verifiedAt",
+                  "editorialCountries",
+                  "languages",
+                  "evidenceUrls"
+                ],
+                "additionalProperties": false
+              },
+              "profileStatements": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    },
+                    "value": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 600
+                    },
+                    "basis": {
+                      "type": "string",
+                      "enum": [
+                        "publisher-declared",
+                        "observed",
+                        "external-document"
+                      ]
+                    },
+                    "evidenceIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                      },
+                      "maxItems": 10
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "value",
+                    "basis",
+                    "evidenceIds"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 15
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                    },
+                    "url": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "retrievedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "basis": {
+                      "type": "string",
+                      "enum": [
+                        "publisher-declared",
+                        "observed",
+                        "external-document"
+                      ]
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 600
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "url",
+                    "retrievedAt",
+                    "basis",
+                    "note"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 40
+              },
+              "sample": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                    },
+                    "articleId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                    },
+                    "articleRevision": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "url": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 600
+                    },
+                    "publishedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "receivedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "originChainId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "maxLength": 160
+                    },
+                    "textScope": {
+                      "type": "string",
+                      "enum": [
+                        "headline",
+                        "excerpt",
+                        "permitted-text"
+                      ]
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "news",
+                        "analysis",
+                        "opinion",
+                        "institutional",
+                        "unknown"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "url",
+                    "title",
+                    "publishedAt",
+                    "receivedAt",
+                    "originChainId",
+                    "textScope",
+                    "type"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 30
+              },
+              "selection": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "limitations": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 600
+                },
+                "maxItems": 15
+              },
+              "political": {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "supported",
+                      "mixed",
+                      "insufficient-evidence",
+                      "not-applicable"
+                    ]
+                  },
+                  "rating": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "left",
+                      "center-left",
+                      "center",
+                      "center-right",
+                      "right",
+                      null
+                    ]
+                  },
+                  "summary": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  "sampleIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                    },
+                    "maxItems": 30
+                  },
+                  "evidenceIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                    },
+                    "maxItems": 15
+                  },
+                  "counterEvidenceIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                    },
+                    "maxItems": 15
+                  }
+                },
+                "required": [
+                  "scope",
+                  "status",
+                  "rating",
+                  "summary",
+                  "sampleIds",
+                  "evidenceIds",
+                  "counterEvidenceIds"
+                ],
+                "additionalProperties": false
+              },
+              "journalism": {
+                "type": "object",
+                "properties": {
+                  "attribution": {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "backed",
+                          "mixed",
+                          "problems",
+                          "insufficient-evidence"
+                        ]
+                      },
+                      "summary": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                      },
+                      "evidenceIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                        },
+                        "maxItems": 10
+                      },
+                      "observations": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "sampleId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                            },
+                            "outcome": {
+                              "type": "string",
+                              "enum": [
+                                "supported",
+                                "problem",
+                                "unobservable"
+                              ]
+                            },
+                            "note": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            "evidenceIds": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                              },
+                              "maxItems": 10
+                            }
+                          },
+                          "required": [
+                            "sampleId",
+                            "outcome",
+                            "note",
+                            "evidenceIds"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "maxItems": 30
+                      }
+                    },
+                    "required": [
+                      "status",
+                      "summary",
+                      "evidenceIds",
+                      "observations"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "verifiability": {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "backed",
+                          "mixed",
+                          "problems",
+                          "insufficient-evidence"
+                        ]
+                      },
+                      "summary": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                      },
+                      "evidenceIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                        },
+                        "maxItems": 10
+                      },
+                      "observations": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "sampleId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                            },
+                            "outcome": {
+                              "type": "string",
+                              "enum": [
+                                "supported",
+                                "problem",
+                                "unobservable"
+                              ]
+                            },
+                            "note": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            "evidenceIds": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                              },
+                              "maxItems": 10
+                            }
+                          },
+                          "required": [
+                            "sampleId",
+                            "outcome",
+                            "note",
+                            "evidenceIds"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "maxItems": 30
+                      }
+                    },
+                    "required": [
+                      "status",
+                      "summary",
+                      "evidenceIds",
+                      "observations"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "time-and-place": {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "backed",
+                          "mixed",
+                          "problems",
+                          "insufficient-evidence"
+                        ]
+                      },
+                      "summary": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                      },
+                      "evidenceIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                        },
+                        "maxItems": 10
+                      },
+                      "observations": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "sampleId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                            },
+                            "outcome": {
+                              "type": "string",
+                              "enum": [
+                                "supported",
+                                "problem",
+                                "unobservable"
+                              ]
+                            },
+                            "note": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            "evidenceIds": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                              },
+                              "maxItems": 10
+                            }
+                          },
+                          "required": [
+                            "sampleId",
+                            "outcome",
+                            "note",
+                            "evidenceIds"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "maxItems": 30
+                      }
+                    },
+                    "required": [
+                      "status",
+                      "summary",
+                      "evidenceIds",
+                      "observations"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "content-labels": {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "backed",
+                          "mixed",
+                          "problems",
+                          "insufficient-evidence"
+                        ]
+                      },
+                      "summary": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                      },
+                      "evidenceIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                        },
+                        "maxItems": 10
+                      },
+                      "observations": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "sampleId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                            },
+                            "outcome": {
+                              "type": "string",
+                              "enum": [
+                                "supported",
+                                "problem",
+                                "unobservable"
+                              ]
+                            },
+                            "note": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            "evidenceIds": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                              },
+                              "maxItems": 10
+                            }
+                          },
+                          "required": [
+                            "sampleId",
+                            "outcome",
+                            "note",
+                            "evidenceIds"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "maxItems": 30
+                      }
+                    },
+                    "required": [
+                      "status",
+                      "summary",
+                      "evidenceIds",
+                      "observations"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "corrections": {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "backed",
+                          "mixed",
+                          "problems",
+                          "insufficient-evidence"
+                        ]
+                      },
+                      "summary": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                      },
+                      "evidenceIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                        },
+                        "maxItems": 10
+                      },
+                      "observations": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "sampleId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                            },
+                            "outcome": {
+                              "type": "string",
+                              "enum": [
+                                "supported",
+                                "problem",
+                                "unobservable"
+                              ]
+                            },
+                            "note": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            "evidenceIds": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+                              },
+                              "maxItems": 10
+                            }
+                          },
+                          "required": [
+                            "sampleId",
+                            "outcome",
+                            "note",
+                            "evidenceIds"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "maxItems": 30
+                      }
+                    },
+                    "required": [
+                      "status",
+                      "summary",
+                      "evidenceIds",
+                      "observations"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "attribution",
+                  "verifiability",
+                  "time-and-place",
+                  "content-labels",
+                  "corrections"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "dossierId",
+              "revision",
+              "methodVersion",
+              "author",
+              "asOf",
+              "validFrom",
+              "permission",
+              "profile",
+              "profileStatements",
+              "evidence",
+              "sample",
+              "selection",
+              "limitations",
+              "political",
+              "journalism"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "requestId",
+          "dossier"
+        ],
+        "additionalProperties": false
+      },
+      "bodyRequired": [
+        "requestId",
+        "dossier"
+      ],
+      "id": "news.source-evaluations.propose",
+      "method": "POST",
+      "path": "/api/admin/news/source-evaluations/propose",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_operator"
+    },
+    {
+      "profile": "operator",
+      "scope": "news:assessments:write",
+      "effects": "mutation",
+      "cost": "human review bound to exact revision and content hash; atomic publication",
+      "body": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+          },
+          "dossierId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,100}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "contentHash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "reject",
+              "changes-requested",
+              "withdraw"
+            ]
+          },
+          "reviewer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "requestId",
+          "dossierId",
+          "revision",
+          "contentHash",
+          "decision",
+          "reviewer",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "bodyRequired": [
+        "requestId",
+        "dossierId",
+        "revision",
+        "contentHash",
+        "decision",
+        "reviewer",
+        "reason"
+      ],
+      "id": "news.source-evaluations.review",
+      "method": "POST",
+      "path": "/api/admin/news/source-evaluations/review",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_operator"
+    },
+    {
+      "tool": "ogid_health",
+      "projection": "health",
+      "id": "health",
+      "method": "GET",
+      "path": "/api/health",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "effects": "stored/local-calculation",
+      "cost": "no-provider",
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values"
+    },
+    {
+      "projection": "health",
+      "id": "health.live",
+      "method": "GET",
+      "path": "/api/health/live",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "effects": "stored/local-calculation",
+      "cost": "no-provider",
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "tool": "ogid_query"
+    },
+    {
+      "projection": "health",
+      "id": "health.ready",
+      "method": "GET",
+      "path": "/api/health/ready",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "effects": "stored/local-calculation",
+      "cost": "no-provider",
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "tool": "ogid_query"
+    },
+    {
+      "tool": "ogid_get_capabilities",
+      "id": "capabilities",
+      "method": "GET",
+      "path": "/api/capabilities",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "effects": "stored/local-calculation",
+      "cost": "no-provider",
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public"
+    },
+    {
+      "projection": "news",
+      "tool": "ogid_get_news",
+      "id": "intel.news",
+      "method": "GET",
+      "path": "/api/intel/news",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "countries": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(ALL|[A-Z]{2})$"
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "uniqueItems": true
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "uniqueItems": true
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "order": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "recent"
+            ]
+          },
+          "q": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "windowHours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 720
+          },
+          "includeOlder": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "effects": "stored/local-calculation",
+      "cost": "no-provider",
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values"
+    },
+    {
+      "tool": "ogid_get_awareness",
+      "projection": "awareness",
+      "retention": "backend retention policy (365-day default); public admission only",
+      "id": "awareness",
+      "method": "GET",
+      "path": "/api/intel/awareness-snapshot",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "macro",
+                "regulatory",
+                "geopolitical",
+                "security"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "uniqueItems": true
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "macro_scheduled",
+                "macro_release",
+                "regulatory_filing",
+                "official_security_release",
+                "maritime_alert"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "uniqueItems": true
+          },
+          "status": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "scheduled",
+                "live",
+                "released",
+                "updated",
+                "cancelled"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "uniqueItems": true
+          },
+          "countries": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z]{2}$"
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "uniqueItems": true
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "effects": "stored/local-calculation",
+      "cost": "no-provider",
+      "fixed": {},
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values"
+    },
+    {
+      "fixed": {
+        "stored": true
+      },
+      "projection": "aggregate",
+      "id": "news.aggregate",
+      "method": "GET",
+      "path": "/api/news/aggregate",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "countries": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z]{2}$"
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "uniqueItems": true
+          },
+          "topic": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "threat": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "elevated",
+              "monitoring",
+              "low"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "effects": "stored/local-calculation",
+      "cost": "no-provider",
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "tool": "ogid_query"
+    },
+    {
+      "tool": "ogid_search_news",
+      "retention": "30 days of permitted metadata, starting on activation",
+      "projection": "archive",
+      "id": "news.search",
+      "method": "GET",
+      "path": "/api/news/search",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "countries": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z]{2}$"
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "uniqueItems": true
+          },
+          "q": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "topics": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "minItems": 1,
+            "maxItems": 20,
+            "uniqueItems": true
+          },
+          "sectors": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "minItems": 1,
+            "maxItems": 20,
+            "uniqueItems": true
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "minItems": 1,
+            "maxItems": 30,
+            "uniqueItems": true
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            },
+            "minItems": 1,
+            "maxItems": 20,
+            "uniqueItems": true
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "timeField": {
+            "type": "string",
+            "enum": [
+              "publishedAt",
+              "updatedAt",
+              "receivedAt",
+              "archiveChangedAt"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 4096,
+            "maximum": 524288
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "effects": "stored/local-calculation",
+      "cost": "no-provider",
+      "fixed": {},
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values"
+    },
+    {
+      "pathParameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "tool": "ogid_get_news_item",
+      "projection": "archive",
+      "id": "news.item",
+      "method": "GET",
+      "path": "/api/news/items/:id",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "effects": "stored/local-calculation",
+      "cost": "no-provider",
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values"
+    }
+  ],
+  "localTransports": []
+}

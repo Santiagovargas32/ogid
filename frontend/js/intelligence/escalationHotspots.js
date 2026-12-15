@@ -1,5 +1,3 @@
-import { SmartPollLoop } from "../smartPollLoop.js";
-
 function escapeHtml(value = "") {
   return String(value)
     .replaceAll("&", "&amp;")
@@ -9,17 +7,13 @@ function escapeHtml(value = "") {
     .replaceAll("'", "&#39;");
 }
 
-export function startEscalationHotspots({ api, rootId = "escalation-hotspots-body" }) {
+export function renderEscalationHotspots({ data, rootId = "escalation-hotspots-body" }) {
   const root = document.getElementById(rootId);
   if (!root) {
     return () => {};
   }
 
-  const loop = new SmartPollLoop({
-    intervalMs: 95_000,
-    hiddenIntervalMs: 180_000,
-    task: () => api.getHotspotsV2({}),
-    onData: (payload) => {
+  const render = (payload) => {
       const hotspots = (payload.hotspots || []).slice(0, 5);
 
       root.innerHTML = `
@@ -35,12 +29,6 @@ export function startEscalationHotspots({ api, rootId = "escalation-hotspots-bod
           )
           .join("")}
       `;
-    },
-    onError: () => {
-      root.innerHTML = '<div class="small text-warning">Escalation hotspots unavailable.</div>';
-    }
-  });
-
-  loop.start();
-  return () => loop.stop();
+  };
+  render(data);
 }
