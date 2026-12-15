@@ -1,4 +1,5 @@
-import { articleIdentity, publisherScope } from "./articleIdentity.js";
+import {permitsExcerpt,minimumPolicy,withdrawn} from './publicationRights.js';
+import { articleIdentity, publisherScope, guidWitness, canonicalizeArticleUrl } from "./articleIdentity.js";
 // Compatibility for older previews without RSS source timestamps or GUIDs.
 // Only coalesce nearby repeats from the same source, never archive by this key.
 export function previewKey(item,recent){
@@ -19,8 +20,19 @@ export function deduplicateRssArticles(items = [], { maxItems = 800 } = {}) {
   const deduped = new Map(), recent=new Map();
   const clusters = new Map();
 
+  const links=new Map();
   for (const item of items) {
-    const key = item.url?articleIdentity(item):previewKey(item,recent);
+    const witness=guidWitness(item);
+    const url=canonicalizeArticleUrl(item.url);
+    if (!witness || !url) continue;
+    if (!links.has(witness)) links.set(witness,new Set());
+    links.get(witness).add(url);
+  }
+  for (const item of items) {
+    const candidates=links.get(guidWitness(item));
+    const key = !item.url && candidates?.size===1
+      ? articleIdentity({...item,url:[...candidates][0]})
+      : item.url?articleIdentity(item):previewKey(item,recent);
     if (!key || key.endsWith(":")) {
       continue;
     }
@@ -42,6 +54,7 @@ export function deduplicateRssArticles(items = [], { maxItems = 800 } = {}) {
     const existing = deduped.get(key);
     if (!existing) {
       deduped.set(key, { ...item,
+        ...(!permitsExcerpt(item)?{usagePolicy:minimumPolicy}:{}),
         receivedAt: item.receivedAt,
         firstSeenAt: item.firstSeenAt || item.receivedAt,
         provenances: [...new Map(routes(item).map(p => [provenanceKey(p), p])).values()],
@@ -53,6 +66,9 @@ export function deduplicateRssArticles(items = [], { maxItems = 800 } = {}) {
     const provenances = new Map([...routes(existing), ...routes(item)].map(p => [provenanceKey(p), p]));
     const preferExisting = existing.provenance?.sourceType !== "generated_search" && item.provenance?.sourceType === "generated_search";
     deduped.set(key, { ...(preferExisting ? { ...item, ...existing } : { ...existing, ...item }), id: existing.id || item.id,
+      url: item.url || existing.url,
+      ...(!permitsExcerpt(item)||!permitsExcerpt(existing)?{usagePolicy:minimumPolicy}:{}),
+      ...(withdrawn(item)||withdrawn(existing)?{publicationStatus:'withdrawn'}:{}),
       receivedAt: existing.receivedAt || item.receivedAt,
       firstSeenAt: existing.firstSeenAt || existing.receivedAt || item.firstSeenAt || item.receivedAt,
       provenances: [...provenances.values()],

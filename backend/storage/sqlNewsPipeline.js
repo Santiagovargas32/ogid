@@ -97,8 +97,10 @@ export class SqlNewsPipeline {
     this.projectionDiagnostics={stage:"reading-corpus",startedAt:new Date().toISOString()};
     this.runtime.progress("news.projection","running");
     const context=this.runtime.context, snapshot=context.snapshot || {};
+    const epoch=this.corpus.epoch();
     const corpus=await this.corpus.read({countries:input.countries || this.config.watchlistCountries || [], awarenessMode:input.awarenessMode || this.config.awarenessMode || "off"});
-    const cacheKey=stableHash([input,corpus.meta.revision,corpus.meta.asOf,this.diagnostics?.lastSuccessfulCheckAt,this.diagnostics?.lastAttemptAt,snapshot.countries,Math.floor(Date.now()/30000)]);
+    this.corpus.checkRights(epoch);
+    const cacheKey=stableHash([epoch,input,corpus.meta.revision,corpus.meta.asOf,this.diagnostics?.lastSuccessfulCheckAt,this.diagnostics?.lastAttemptAt,snapshot.countries,Math.floor(Date.now()/30000)]);
     if(this.projectionCache?.key===cacheKey){
       this.runtime.progress('news.projection','completed',{processed:this.projectionCache.result.news.length,revision:corpus.meta.revision});
       return structuredClone(this.projectionCache.result);
@@ -106,6 +108,7 @@ export class SqlNewsPipeline {
     this.projectionDiagnostics={...this.projectionDiagnostics,stage:"country-risk",corpusMs:Math.round(performance.now()-started)};
     const riskResult=riskWithPrevious(corpus.riskResult, snapshot.countries);
     const analytical=await this.corpus.readAnalytical({asOf:corpus.meta.asOf,windowHours:this.config.candidateWindowHours || 36,awarenessMode:input.awarenessMode || this.config.awarenessMode || 'off'});
+    this.corpus.checkRights(epoch);
     const freshnessPolicy={...NEWS_FRESHNESS_POLICY,publicationMs:this.config.freshnessMs||NEWS_FRESHNESS_POLICY.publicationMs,acquisitionMs:this.config.acquisitionFreshnessMs||NEWS_FRESHNESS_POLICY.acquisitionMs};
     const freshness=newsFreshness({...corpus.meta,lastSuccessfulCheckAt:this.diagnostics?.lastSuccessfulCheckAt},Date.now(),freshnessPolicy);
     const sourceMode=freshness.sourceMode;
@@ -121,6 +124,7 @@ export class SqlNewsPipeline {
     else this.runtime.persistDerived({type:"news-projection",checkpoint,record});
     this.projectionDiagnostics={...this.projectionDiagnostics,stage:"completed",completedAt:new Date().toISOString(),durationMs:Math.round(performance.now()-started)};
     this.runtime.progress("news.projection","completed",{processed:result.news.length,revision:meta.revision});
+    this.corpus.checkRights(epoch);
     this.projectionCache={key:cacheKey,result:structuredClone(result)};
     return result;
   }

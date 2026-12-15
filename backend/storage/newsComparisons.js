@@ -1,3 +1,5 @@
+import {visibleMember,inaccessible} from './publicationAccess.js';
+import {projectPublication,withdrawn} from '../services/news/publicationRights.js';
 import {AppError} from '../utils/error.js';
 import {validateValue,OPERATIONS_VERSION,OPERATIONS_HASH} from '../contracts/ogidOperations.js';
 import {COMPARISON_REVIEW_SCHEMA} from '../services/news/comparisonSchema.js';
@@ -32,14 +34,22 @@ export class NewsComparisons{
   upper(){return this.db.prepare('SELECT coalesce(max(sequence),0) AS n FROM news_comparison_changes').get().n;}
   change(kind,id,payload){return Number(this.db.prepare('INSERT INTO news_comparison_changes(kind,entity_id,changed_at,payload_json) VALUES(?,?,?,?)').run(kind,id,new Date(this.now()).toISOString(),JSON.stringify(payload)).lastInsertRowid);}
   group(id,upper=this.upper()){
-    return parse(this.db.prepare('SELECT payload_json FROM news_comparison_group_versions WHERE group_id=? AND change_sequence<=? ORDER BY change_sequence DESC LIMIT 1').get(id,upper));
+    const group=parse(this.db.prepare('SELECT payload_json FROM news_comparison_group_versions WHERE group_id=? AND change_sequence<=? ORDER BY change_sequence DESC LIMIT 1').get(id,upper));
+    if (!group) return group;
+    // Older groups may lack an attributed representative. Resolve the first
+    // assignment at that cut, never reuse the title of a vacated group.
+    const representative=group.representativeId || this.db.prepare(
+      'SELECT article_id FROM news_comparison_assignments WHERE group_id=? AND change_sequence<=? ORDER BY article_id LIMIT 1'
+    ).pluck().get(id,upper);
+    if (!representative || inaccessible(this.db,representative)) return {...group,title:null};
+    return group;
   }
   version(id,seq,extra={}){
     const old=this.group(id,seq),rows=this.db.prepare('SELECT m.origin_override,p.publisher_id,p.origin_chain_id FROM news_comparison_members m JOIN news_comparison_publication_versions p USING(article_id,article_revision) WHERE m.group_id=? LIMIT 501').all(id);
     const publishers=new Set(),origins=new Set();let unknown=0;
     for(const row of rows){if(row.publisher_id)publishers.add(row.publisher_id);const origin=row.origin_override||row.origin_chain_id;if(origin)origins.add(origin);else unknown++;}
     const representative=parse(this.db.prepare('SELECT p.payload_json FROM news_comparison_members m JOIN news_comparison_publication_versions p USING(article_id,article_revision) WHERE m.group_id=? ORDER BY m.article_id LIMIT 1').get(id));
-    const value={...old,...extra,...(representative?{title:representative.title}:{}),groupId:id,revision:seq,updatedAt:new Date(this.now()).toISOString(),summary:{publications:rows.length,publishers:publishers.size,knownOriginChains:origins.size,unknownOrigins:unknown,independentCorroboration:'not-established'},methodVersion:COMPARISON_METHOD,meaning:'related coverage candidate; not a verified incident'};
+    const value={...old,...extra,title:representative?.title??null,representativeId:representative?.articleId??null,groupId:id,revision:seq,updatedAt:new Date(this.now()).toISOString(),summary:{publications:rows.length,publishers:publishers.size,knownOriginChains:origins.size,unknownOrigins:unknown,independentCorroboration:'not-established'},methodVersion:COMPARISON_METHOD,meaning:'related coverage candidate; not a verified incident'};
     this.db.prepare('INSERT INTO news_comparison_group_versions VALUES(?,?,?)').run(id,seq,JSON.stringify(value));return value;
   }
   assignment(member,seq){
@@ -50,7 +60,8 @@ export class NewsComparisons{
   index(article){
     const revision=article.revision||1;
     if(this.db.prepare('SELECT 1 FROM news_comparison_publications WHERE article_id=? AND article_revision=?').get(article.id,revision))return;
-    const facts=comparisonFacts({...article,revision}),previous=this.db.prepare('SELECT * FROM news_comparison_members WHERE article_id=?').get(article.id);
+    const facts=comparisonFacts({...projectPublication(article),revision,receivedAt:article.receivedAt}),previous=this.db.prepare('SELECT * FROM news_comparison_members WHERE article_id=?').get(article.id);
+    if(withdrawn(article))facts.publicationStatus='withdrawn';
     facts.effectiveAt=Number.isFinite(Date.parse(facts.effectiveAt))?new Date(facts.effectiveAt).toISOString():new Date(this.now()).toISOString();
     const seq=this.change('publication',article.id,{articleId:article.id,articleRevision:revision,previousRevision:previous?.article_revision||null,methodVersion:COMPARISON_METHOD});
     const {claims,...publication}=facts;
@@ -92,7 +103,7 @@ export class NewsComparisons{
     if(!group)fail('Comparación desconocida.',404,'COMPARISON_NOT_FOUND');
     const rows=this.db.prepare(`SELECT a.*,p.payload_json FROM news_comparison_assignments a JOIN news_comparison_publication_versions p USING(article_id,article_revision)
       WHERE a.group_id=? AND a.change_sequence<=? AND a.article_id>? AND NOT EXISTS(SELECT 1 FROM news_comparison_assignments newer WHERE newer.article_id=a.article_id AND newer.change_sequence>a.change_sequence AND newer.change_sequence<=?) ORDER BY a.article_id LIMIT ?`).all(input.groupId,upper,c?.last||'',upper,(input.limit||20)+1);
-    const items=rows.map(row=>({...JSON.parse(row.payload_json),originChainId:row.origin_override||JSON.parse(row.payload_json).originChainId,originReviewId:row.origin_override?this.db.prepare("SELECT a.review_id FROM news_comparison_assignments a JOIN news_comparison_reviews r ON r.review_id=a.review_id WHERE a.article_id=? AND a.origin_override=? AND a.change_sequence<=? AND json_extract(r.payload_json,'$.action')='origin' ORDER BY a.change_sequence DESC LIMIT 1").get(row.article_id,row.origin_override,upper)?.review_id||null:null,assignmentLocked:Boolean(row.locked),claims:this.db.prepare('SELECT payload_json FROM news_comparison_claims WHERE article_id=? AND article_revision=? ORDER BY ordinal').all(row.article_id,row.article_revision).map(parse)}));
+    const items=rows.map(row=>({...JSON.parse(row.payload_json),originChainId:row.origin_override||JSON.parse(row.payload_json).originChainId,originReviewId:row.origin_override?this.db.prepare("SELECT a.review_id FROM news_comparison_assignments a JOIN news_comparison_reviews r ON r.review_id=a.review_id WHERE a.article_id=? AND a.origin_override=? AND a.change_sequence<=? AND json_extract(r.payload_json,'$.action')='origin' ORDER BY a.change_sequence DESC LIMIT 1").get(row.article_id,row.origin_override,upper)?.review_id||null:null,assignmentLocked:Boolean(row.locked),claims:this.db.prepare('SELECT payload_json FROM news_comparison_claims WHERE article_id=? AND article_revision=? ORDER BY ordinal').all(row.article_id,row.article_revision).map(parse)})).map(item=>visibleMember(this.db,item));
     // Relations are loaded with each claim, separately paginated. Hints describe
     // only the returned page and never claim to exhaust the group.
     const fallbackHints={items:[],partial:true,scope:'returned-publications-only; byte-budget'};
@@ -106,7 +117,7 @@ export class NewsComparisons{
   claim(input){
     const scope=comparisonHash(['claim-links-v2',input.claimId]),c=cursor(input.cursor,scope),upper=c?.upper??this.upper();
     const claim=parse(this.db.prepare('SELECT payload_json FROM news_comparison_claims WHERE claim_id=?').get(input.claimId));
-    if(!claim||!this.db.prepare('SELECT 1 FROM news_comparison_assignments WHERE article_id=? AND article_revision=? AND change_sequence<=? LIMIT 1').get(claim?.articleId,claim?.articleRevision,upper))fail('Afirmación desconocida en este corte.',404,'COMPARISON_NOT_FOUND');
+    if(!claim||inaccessible(this.db,claim.articleId,claim.textScope)||!this.db.prepare('SELECT 1 FROM news_comparison_assignments WHERE article_id=? AND article_revision=? AND change_sequence<=? LIMIT 1').get(claim?.articleId,claim?.articleRevision,upper))fail('Afirmación desconocida en este corte.',404,'COMPARISON_NOT_FOUND');
     const assignment=this.db.prepare('SELECT article_revision FROM news_comparison_assignments WHERE article_id=? AND change_sequence<=? ORDER BY change_sequence DESC LIMIT 1').get(claim.articleId,upper);
     const current=id=>Boolean(this.db.prepare(`SELECT 1 FROM news_comparison_claims c JOIN news_comparison_assignments a USING(article_id,article_revision) WHERE c.claim_id=? AND a.change_sequence<=? AND NOT EXISTS(SELECT 1 FROM news_comparison_assignments newer WHERE newer.article_id=a.article_id AND newer.change_sequence>a.change_sequence AND newer.change_sequence<=?) LIMIT 1`).get(id,upper,upper));
     const after=c?Number(c.last):0,limit=Math.min(100,input.limit||20);

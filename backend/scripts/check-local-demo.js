@@ -35,6 +35,15 @@ const {data:news}=await (await get('/api/demo/news')).json();
 assert.equal(news.length,12);
 assert.ok(news.every(row=>row.synthetic));
 assert.equal(news.reduce((total,row)=>total+row.revision,0),13);
+assert.equal(news.filter(row=>row.replica && row.citedOrigin==='Agencia A').length,9);
+assert.equal(news.flatMap(row=>row.versions).length,13);
+const agency=news.find(row=>row.publisherName==='Agencia A');
+assert.deepEqual(agency.versions.map(v=>[v.number,v.reason,v.editorialAt,v.observedAt]),[
+  [1,'initial','2026-10-12T08:00:00.000Z','2026-10-12T08:00:02.000Z'],
+  [2,'correction','2026-10-12T09:05:00.000Z','2026-10-12T09:05:02.000Z']
+]);
+assert.equal(agency.versions[0].title,'Red Sea port closed according to agency A');
+assert.equal(agency.versions[1].title,'Correction by agency A: port open with delays');
 for (const path of ['/api/agent/v1/brief','/api/market/quotes','/demo.html','/api/news/search','/node_modules/leaflet/package.json']) {
   assert.equal((await get(path)).status,404);
 }

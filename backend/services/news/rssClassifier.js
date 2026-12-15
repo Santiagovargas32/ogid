@@ -1,3 +1,4 @@
+import {permitsExcerpt} from './publicationRights.js';
 import {classifyNews, newsTopicTags, NEWS_CLASSIFICATION_VERSION, NEWS_LANGUAGES} from './newsClassification.js';
 import {publisherByAlias, resolveEditorialIdentity} from './publisherIdentity.js';
 import { BASELINE_COUNTRIES, getCountryByIso2 } from "../../utils/countryCatalog.js";
@@ -40,7 +41,7 @@ function enrichLocation(countryMentions = []) {
 
 export function classifyRssArticle(article = {}) {
   const sourceName = article.sourceName || article.source?.name || article.provider || "rss";
-  const headlineOnly = [article.usagePolicy,article.usagePolicy?.contentPolicy,article.usagePolicy?.mode,article.provenance?.contentPolicy].includes('headline-only-link-out');
+  const headlineOnly = !permitsExcerpt(article);
   const text = headlineOnly ? article.title || '' : `${article.title || ""} ${article.description || article.excerpt || ""} ${article.content || ""}`;
   const editorial = resolveEditorialIdentity(article);
   const threat = classifyNews({text, language:article.language || article.classification?.language,

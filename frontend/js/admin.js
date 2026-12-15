@@ -346,14 +346,20 @@ function applyRawNewsPayload(datasetKey, payload = {}) {
   renderRawPagination(pagination, config.pageLabel, config.prevButton, config.nextButton);
 }
 
+let generation=0;
+function invalidateNews() {
+  generation++;
+  for (const body of [elements.intelNewsBody,elements.aggregateNewsBody,elements.intelNewsRawBody,elements.aggregateNewsRawBody]) body.replaceChildren();
+}
 async function refreshRawNewsDataset(datasetKey) {
+  const request=generation;
   const dataset = datasetKey === "intel" ? "intel" : "rss-aggregate";
   const payload = await api.getAdminNewsRaw({
     dataset,
     page: rawPaginationState[datasetKey],
     pageSize: RAW_PAGE_SIZE
   });
-  applyRawNewsPayload(datasetKey, payload);
+  if (request===generation) applyRawNewsPayload(datasetKey, payload);
   return payload;
 }
 
@@ -388,7 +394,9 @@ async function refreshAll() {
 }
 
 async function refreshNews() {
+  const request=++generation;
   const result = await api.getNews();
+  if (request!==generation) return;
   const rows = (Array.isArray(result) ? result : result.news).map(row=>({...row,sourceName:row.sourceName||row.source}));
   if (demo) {
     for (const key of ["intel","rssAggregate"]) applyRawNewsPayload(key,{
@@ -399,6 +407,7 @@ async function refreshNews() {
   } else {
     await Promise.all(["intel","rssAggregate"].map(refreshRawNewsDataset));
   }
+  if (request!==generation) return;
   renderNewsTable(rows, elements.intelNewsBody, elements.intelNewsCount, {linkTitles:true});
   renderNewsTable(rows.filter(row=>row.provider==="rss"), elements.aggregateNewsBody, elements.aggregateNewsCount, {linkTitles:true});
 }
@@ -430,15 +439,19 @@ const socket = new RealtimeSocket({
       display({...health, timestamp:data.volumes.SSD.sampledAt, storage:{...health.storage,...data}});
     }
     if (type==="ws:ready:v2") {
-      if(connected) { void refreshAll(); refreshNews().catch(()=>{elements.intelNewsCount.textContent="News unavailable";}); }
+      if(connected) { if(!demo)invalidateNews(); void refreshAll(); refreshNews().catch(()=>{elements.intelNewsCount.textContent="News unavailable";}); }
       connected=true;
     }
-    if (type==="resync:required:v2") refreshAll();
+    if (type==="resync:required:v2") {
+      if(data?.reason==='news-restricted')invalidateNews();
+      void refreshAll();
+      refreshNews().catch(()=>{elements.intelNewsCount.textContent='News unavailable';});
+    }
     if (type==="state:revision:v2") refreshNews().catch(()=>{ elements.intelNewsCount.textContent="News unavailable"; });
   }
 });
 void refreshAll();
 refreshNews().catch(()=>{ elements.intelNewsCount.textContent="News unavailable"; });
 socket.connect();
-window.addEventListener("pagehide",()=>socket.close());
+window.addEventListener("pagehide",()=>{ if(!demo)invalidateNews(); socket.close(); });
 window.addEventListener("pageshow",event=>{ if (event.persisted) socket.connect(); });

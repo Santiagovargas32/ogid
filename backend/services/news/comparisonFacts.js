@@ -1,3 +1,4 @@
+import {permitsExcerpt} from './publicationRights.js';
 import {createHash} from 'node:crypto';
 import {classifyNews,extractNewsCountries,normalizeNewsText} from './newsClassification.js';
 import {safeUrl,cleanText} from '../../utils/researchProjection.js';
@@ -22,7 +23,7 @@ const TYPES=[
 ];
 const has=(text,term)=>` ${text} `.includes(` ${normalizeNewsText(term)} `);
 export function comparisonFacts(article){
-  const headlineOnly=[article.usagePolicy,article.usagePolicy?.contentPolicy,article.usagePolicy?.mode,article.provenance?.contentPolicy].includes('headline-only-link-out');
+  const headlineOnly = !permitsExcerpt(article);
   const title=cleanText(article.title,512)||'',excerpt=headlineOnly?'':cleanText(article.excerpt,1000)||'';
   const text=[title,excerpt].filter(Boolean).join(' '),normalized=normalizeNewsText(text);
   const {classification}=classifyNews({text,language:article.classification?.language||article.language,textScope:excerpt?'permitted-text':'headline'});

@@ -1,3 +1,4 @@
+import {inaccessible,visibleSituation} from './publicationAccess.js';
 import {editorialEvent,editorialEvidence} from '../services/news/editorialData.js';
 import {randomUUID} from 'node:crypto';
 import {stableHash} from '../utils/stableHash.js';
@@ -155,6 +156,7 @@ export class SituationStore{
   // Most archived reports do not qualify for this consumer. A new ineligible
   // source needs no historical article body or group resolution. Corrections
   // to an existing member still take the full invalidation/projection path.
+  if(inaccessible(this.db,articleId))return {sourceId:articleId,sourceRevision:revision,eligible:false,publicationStatus:'withdrawn',severity:'unknown'};
   if((!v.eventType||v.classificationStatus!=='evaluated')&&!this.db.prepare("SELECT 1 FROM situation_members WHERE stream='news' AND source_id=?").get(articleId))
     return {sourceId:articleId,sourceRevision:revision,eligible:false};
   const a=this.db.prepare('SELECT group_id,origin_override,review_id FROM news_comparison_assignments WHERE article_id=? AND change_sequence<=? ORDER BY change_sequence DESC LIMIT 1').get(articleId,sequence);
@@ -208,7 +210,7 @@ export class SituationStore{
   if(sourceKind!=='publication')changeKind='evidence-reviewed';
   this.db.prepare('INSERT INTO situation_members VALUES(?,?,?,?,?) ON CONFLICT(stream,source_id) DO UPDATE SET entity_id=excluded.entity_id,source_revision=excluded.source_revision,source_sequence=excluded.source_sequence').run(stream,v.sourceId,entityId,v.sourceRevision,sourceSequence);
   const memberCount=this.db.prepare('SELECT count(*) n FROM situation_members WHERE entity_id=?').get(entityId).n;
-  const value={title:!v.eligible&&previous?previous.title:clean(v.title),summary:!v.eligible&&previous?previous.summary:clean(v.summary,1000),verification:v.eligible?'unverified':'needs-review',...(!v.eligible?{qualityReason:'source-ineligible'}:{}),association:'candidate-coverage-context; not a physical incident',candidateGroupId:v.candidateGroupId||null,
+  const value={title:v.publicationStatus==='withdrawn'?'':!v.eligible&&previous?previous.title:clean(v.title),summary:v.publicationStatus==='withdrawn'?'':!v.eligible&&previous?previous.summary:clean(v.summary,1000),verification:v.eligible?'unverified':'needs-review',...(!v.eligible?{qualityReason:'source-ineligible'}:{}),association:'candidate-coverage-context; not a physical incident',candidateGroupId:v.candidateGroupId||null,
    publishedAt:v.publishedAt||null,receivedAt:v.receivedAt||null,occurredAt:null,location:v.location,modality:v.modality||'unknown',classificationStatus:v.classificationStatus||'unknown',memberCount,severity:v.severity,originChainId:v.originChainId,publisherId:v.publisherId||null};
   const eventKey=`${stream}:${sourceSequence}:${v.sourceId}:${entityId}`,domain=this.revise(entityId,eventKey,value,{stream,sourceSequence,sourceId:v.sourceId,historical,changeKind});
   this.db.prepare('INSERT OR IGNORE INTO situation_evidence(entity_id,domain_sequence,stream,source_id,source_revision,source_sequence,payload_json) VALUES(?,?,?,?,?,?,?)').run(entityId,domain.sequence,stream,v.sourceId,v.sourceRevision,sourceSequence,json({...v,stream,sourceSequence,sourceRevision:v.sourceRevision,attribution:'source claim; occurrence not established'}));
@@ -228,18 +230,21 @@ export class SituationStore{
    publishedAt:v.publishedAt||null,receivedAt:v.receivedAt||null,updatedAt:at,changedAt:at,availableAt:availableAt||at,occurredAt:null,verification:v.verification||'unverified',assessment:'deterministic',severity:v.severity,
    countries:v.countries||v.entities||[],evidenceIds:stream==='news'?[`news:${v.sourceId}:${v.sourceRevision}`]:[],situationId:domain.id,
    changeKind:domain.changeKind,historical,modality:v.modality||'unknown',publisherId:v.publisherId||null,originChainId:v.originChainId||null,corroboration:'not-established',synthetic:v.synthetic,dataMode:v.dataMode,stale:v.stale||false,
-   ...(!v.eligible?{title:prior.title,summary:prior.summary,url:prior.url,evidenceIds:prior.evidenceIds||[],verification:'needs-review',severity:'unknown',qualityReason:'source-ineligible'}:{})};
+   ...(v.publicationStatus==='withdrawn'?{title:'',summary:'',url:null,evidenceIds:[],publicationStatus:'withdrawn',verification:'needs-review'}:!v.eligible?{title:prior.title,summary:prior.summary,url:prior.url,evidenceIds:prior.evidenceIds||[],verification:'needs-review',severity:'unknown',qualityReason:'source-ineligible'}:{})};
   this.db.prepare('INSERT INTO geopolitical_alerts VALUES(?,?,?,?,?) ON CONFLICT(alert_id) DO UPDATE SET revision=excluded.revision,source_id=excluded.source_id,updated_at=excluded.updated_at,payload_json=excluded.payload_json').run(alertId,revision,payload.sourceId,at,json(payload));
   this.db.prepare('INSERT INTO geopolitical_alert_revisions VALUES(?,?,?)').run(alertId,revision,json(payload));
   this.db.prepare('INSERT OR IGNORE INTO situation_legacy_links VALUES(?,?,?)').run(stream,v.sourceId,alertId);
   if((historical||domain.changeKind==='metadata-updated')&&priorRow)this.db.prepare('UPDATE geopolitical_alert_state SET read_revision=? WHERE alert_id=? AND read_revision>=?').run(revision,alertId,priorRow.revision);
   return 1;
  }
+ permittedAlert(value){
+  return !value.evidenceIds?.some(key=>key.startsWith('news:') && inaccessible(this.db,key.slice(5,key.lastIndexOf(':'))));
+ }
  alerts(input={},legacy){
   const {deviceId='',state='open',severity='all'}=input;
   if(!['all','open','unread','archived'].includes(state)||!['all','high','critical'].includes(severity))fail('SITUATION_INVALID_FILTER');
   if(!this.db.prepare("SELECT complete FROM situation_bootstrap WHERE phase='legacy'").get().complete){
-   const result=legacy();return {...result,items:result.items.map(editorialEvidence),coverage:{...result.coverage,bootstrapComplete:false},situations:this.status()};
+   const result=legacy();return {...result,items:result.items.filter(item=>this.permittedAlert(item)).map(editorialEvidence),coverage:{...result.coverage,bootstrapComplete:false},situations:this.status()};
   }
   const scope=stableHash(['inbox',deviceId,state,severity]),c=decode(input.cursor,scope),upper=c?.upper??this.db.prepare('SELECT coalesce(max(sequence),0) n FROM geopolitical_alert_changes').get().n,before=c?.before??upper+1;
   const refs=this.db.prepare('SELECT sequence,alert_id,revision FROM geopolitical_alert_changes WHERE sequence<=? AND sequence<? ORDER BY sequence DESC LIMIT 500').all(upper,before);
@@ -249,6 +254,7 @@ export class SituationStore{
    const flags=this.db.prepare('SELECT read_revision,archived FROM geopolitical_alert_state WHERE device_id=? AND alert_id=?').get(deviceId,ref.alert_id),read=(flags?.read_revision||0)>=ref.revision,archived=Boolean(flags?.archived);
    if(state==='open'&&archived||state==='unread'&&(archived||read)||state==='archived'&&!archived){last=ref.sequence;continue;}
    const value=this.checkedPayload('geopolitical_alert_revisions','rowid',this.db.prepare('SELECT rowid FROM geopolitical_alert_revisions WHERE alert_id=? AND revision=?').get(ref.alert_id,ref.revision).rowid);
+   if(!this.permittedAlert(value)){last=ref.sequence;continue;}
    if(severity==='critical'&&value.severity!=='critical'||severity==='high'&&!['critical','high','elevated'].includes(value.severity)){last=ref.sequence;continue;}
    const item={...editorialEvidence(value),title:clean(value.title),summary:clean(value.summary,1000),read,archived};
    if(!fits(input,{items:[...items,item],asOfSequence:upper,hasMore:true,nextCursor:encode({scope,upper,before:ref.sequence})})){if(!items.length)fail('SITUATION_OUTPUT_TOO_LARGE',undefined,413);break;}
@@ -264,7 +270,7 @@ export class SituationStore{
   return {current:items.length===0,items};
  }
  view(row,upper){
-  const value=editorialEvidence(parse(row.payload_json)),currentness=value.kind==='incident'?this.invalidations(row.entity_id,upper):{current:true,items:[]};
+  const value=visibleSituation(this.db,editorialEvidence(parse(row.payload_json))),currentness=value.kind==='incident'?this.invalidations(row.entity_id,upper):{current:true,items:[]};
   return {...value,sequence:row.sequence,currentness,...(!currentness.current?{verification:'needs-review',previousVerification:value.verification}:{}),detailPath:`/api/situations/${row.entity_id}?atSequence=${upper}`};
  }
  list(input={}){
@@ -306,7 +312,7 @@ export class SituationStore{
    const newer=this.db.prepare('SELECT 1 FROM situation_evidence WHERE entity_id=? AND stream=? AND source_id=? AND domain_sequence>? AND domain_sequence<=? LIMIT 1').get(input.id,ref.stream,ref.source_id,ref.domain_sequence,upper);
    if(newer){last=ref.sequence;scanned++;continue;}
    if(ref.bytes>MAX_BYTES)fail('SITUATION_OUTPUT_TOO_LARGE',undefined,413);
-   const e=this.db.prepare('SELECT * FROM situation_evidence WHERE sequence=?').get(ref.sequence),v=parse(e.payload_json);
+   const e=this.db.prepare('SELECT * FROM situation_evidence WHERE sequence=?').get(ref.sequence),v=visibleSituation(this.db,parse(e.payload_json));
    const item={...v,evidenceSequence:e.sequence,domainSequence:e.domain_sequence,currentAtCut:!this.db.prepare('SELECT 1 FROM situation_invalidations WHERE stream=? AND source_id=? AND source_sequence>? AND domain_sequence<=? LIMIT 1').get(e.stream,e.source_id,e.source_sequence,upper),
     claimReferences:(v.claimIds||[]).map(claimId=>({claimId,path:`/api/news/claims/${claimId}`}))};
    if(!fits(input,{entity,relations,items:[...items,item],asOfSequence:upper,hasMore:true,nextCursor:encode({scope,upper,before:ref.sequence,relationAfter})})){if(!items.length)fail('SITUATION_OUTPUT_TOO_LARGE',undefined,413);break;}
@@ -321,7 +327,7 @@ export class SituationStore{
   if(!id(input.id))fail('SITUATION_INVALID_ID');
   const scope=stableHash(['history',input.id]),c=decode(input.cursor,scope),upper=c?.upper??this.upper(),before=c?.before??upper+1;
   const refs=this.db.prepare('SELECT sequence FROM situation_revisions WHERE entity_id=? AND sequence<=? AND sequence<? ORDER BY sequence DESC LIMIT ?').all(input.id,upper,before,cap(input.limit)+1);
-  const items=[];for(const ref of refs){const row=this.db.prepare('SELECT * FROM situation_revisions WHERE sequence=?').get(ref.sequence),item={...parse(row.payload_json),sequence:ref.sequence,detailPath:`/api/situations/${input.id}?atSequence=${ref.sequence}`};if(items.length>=cap(input.limit)||!fits(input,{items:[...items,item],asOfSequence:upper,hasMore:true,nextCursor:encode({scope,upper,before:ref.sequence})}))break;items.push(item);}
+  const items=[];for(const ref of refs){const row=this.db.prepare('SELECT * FROM situation_revisions WHERE sequence=?').get(ref.sequence),item={...visibleSituation(this.db,parse(row.payload_json)),sequence:ref.sequence,detailPath:`/api/situations/${input.id}?atSequence=${ref.sequence}`};if(items.length>=cap(input.limit)||!fits(input,{items:[...items,item],asOfSequence:upper,hasMore:true,nextCursor:encode({scope,upper,before:ref.sequence})}))break;items.push(item);}
   if(refs.length&&!items.length)fail('SITUATION_OUTPUT_TOO_LARGE',undefined,413);
   const hasMore=items.length<refs.length;return {items,asOfSequence:upper,hasMore,nextCursor:hasMore?encode({scope,upper,before:items.at(-1).sequence}):null};
  }

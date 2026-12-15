@@ -36,6 +36,16 @@ export class StateSync {
     this.trim();
     return {protocol:2,epoch:this.epoch,revision:this.revision,resources:Object.fromEntries(this.keys().map(key=>[key,this.versions[key]||0])),snapshotUrl:'/api/intel/sync',changesUrl:'/api/intel/changes',profiles:{[DASHBOARD_PROFILE]:{protocol:1,resources:{...this.dashboardVersions}}}};
   }
+  restrictNews() {
+    // Drop even pinned pages, including any previous epoch. A client must
+    // discard its local preview before attempting a fresh HTTP request.
+    this.epoch=randomUUID();
+    this.history.length=0;
+    for(const entries of [this.references,this.cache,this.serialized,this.retained,this.downloads,
+      this.pageLeases,this.missReasons,this.fingerprints,this.dashboardFingerprints]) entries.clear();
+    this.change(this.keys());
+    return {...this.manifest(),reason:'news-restricted'};
+  }
   change(resources) {
     const changed=[];
     for(const key of [...new Set(resources)].filter(key=>this.keys().includes(key))) {

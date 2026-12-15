@@ -6,7 +6,9 @@ export default class RefreshOrchestratorService {
   }
 
   async project() {
+    const epoch=this.rightsEpoch;
     const projection=await this.business.news.getProjection({countries:this.config.watchlistCountries});
+    if(epoch!==this.rightsEpoch)return;
     this.stateManager.updateIntel(projection);
     this.signals.recordSnapshot(this.stateManager.getSnapshot(),{items:projection.signalCorpus});
     this.socketServer.broadcast('update',{news:projection.news,meta:projection.meta,countries:projection.riskResult?.countries});

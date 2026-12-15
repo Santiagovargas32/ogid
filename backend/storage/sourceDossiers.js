@@ -1,3 +1,4 @@
+import {inaccessible} from './publicationAccess.js';
 import {AppError} from '../utils/error.js';
 import {stableHash} from '../utils/stableHash.js';
 import {SOURCE_CRITERIA,SOURCE_DOSSIER,DOSSIER_REVIEW} from '../services/news/sourceDossierSchema.js';
@@ -107,7 +108,9 @@ export class SourceDossiers{
     if(!internal&&!input.revision){if(!published||published.dossier_id!==input.dossierId)fail('SOURCE_DOSSIER_NOT_FOUND',404);row=published;}
     const review=reviewFor(this.db,row.dossier_id,row.revision,cut.knownAt);
     if(!internal&&(review?.decision!=='approve'||new Date(JSON.parse(row.payload_json).validFrom).toISOString()>cut.asOf))fail('SOURCE_DOSSIER_NOT_FOUND',404);
-    const d=JSON.parse(row.payload_json),section=input.section||'overview',all=section==='evidence'?d.evidence:section==='sample'?d.sample:section==='observations'?SOURCE_CRITERIA.flatMap(k=>d.journalism[k].observations.map(o=>({criterion:k,...o}))):[];
+    const d=JSON.parse(row.payload_json);
+    if (d.sample?.some(s=>s.articleId && inaccessible(this.db,s.articleId,s.textScope))) fail('SOURCE_DOSSIER_NOT_FOUND',404);
+    const section=input.section||'overview',all=section==='evidence'?d.evidence:section==='sample'?d.sample:section==='observations'?SOURCE_CRITERIA.flatMap(k=>d.journalism[k].observations.map(o=>({criterion:k,...o}))):[];
     let offset=0;const key=stableHash([row.content_hash,section,cut]);if(cursor){if(cursor.key!==key||!Number.isSafeInteger(cursor.offset)||cursor.offset<0)fail('SOURCE_DOSSIER_CURSOR_INVALID');offset=cursor.offset;}
     const data={...cut,...evaluationSummary({...row,reviewed_at:review?.recorded_at,reviewer:review?.reviewer}),status:review?.decision||'pending-review',section,profile:d.profile,profileStatements:d.profileStatements,selection:d.selection,items:[],hasMore:false,nextCursor:null};
     const limit=Math.min(30,Number(input.limit)||10),maxBytes=Math.min(262144,Number(input.maxBytes)||65536);

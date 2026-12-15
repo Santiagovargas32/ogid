@@ -1,3 +1,5 @@
+import {projectPublication,permitsExcerpt,withdrawn} from '../services/news/publicationRights.js';
+import {guidWitness} from '../services/news/articleIdentity.js';
 import {editorialArticle,editorialContext} from '../services/news/editorialData.js';
 import Database from "better-sqlite3";
 import { cacheStatements } from "./statementCache.js";
@@ -38,6 +40,7 @@ export class SqlNewsArchive extends NewsArchive {
     this.sourceAssessmentStore=new SourceAssessments(db,{now:this.now});
     this.comparisonStore=new NewsComparisons(db,{now:this.now});
     this.indexedAliases=true;
+    this.onRestriction=options.onRestriction;
     this.records={has:id=>!!db.prepare('SELECT 1 FROM articles WHERE article_id=?').get(id),get:id=>this.getRecord(id),set:(_id,article)=>this.save(article),values:()=>this.values(),get size(){return db.prepare("SELECT count(*) AS n FROM articles").get().n;}};
     this.history={set:(_bucket,row)=>storeNewsContext(db,row),values:()=>db.prepare("SELECT payload_json FROM news_context ORDER BY bucket").all().map(r=>editorialContext(JSON.parse(r.payload_json)))};
     if(!options.analysisOnly)this.db.prepare("DELETE FROM news_query_snapshots").run();
@@ -53,6 +56,7 @@ export class SqlNewsArchive extends NewsArchive {
   }
   save(article){return this.db.transaction(()=>this.saveArticleRow(article)).immediate();}
   saveArticleRow(article){
+    const witness=guidWitness(article);
     const previous=this.db.prepare("SELECT revision,payload_json FROM articles WHERE article_id=?").get(article.id);
     if(previous?.revision===article.revision){
       const observation=articleObservation(previous.payload_json,article);
@@ -65,10 +69,14 @@ export class SqlNewsArchive extends NewsArchive {
     }
     const policy=typeof article.usagePolicy==="string"?article.usagePolicy:article.usagePolicy?.contentPolicy || "headline-only-link-out";
     this.db.prepare("INSERT INTO articles VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(article_id) DO UPDATE SET title=excluded.title,excerpt=excluded.excerpt,canonical_url=excluded.canonical_url,published_at=excluded.published_at,last_seen_at=excluded.last_seen_at,revision=excluded.revision,usage_policy=excluded.usage_policy,payload_json=excluded.payload_json").run(article.id,article.title,article.excerpt || null,article.url || null,article.publishedAt || null,article.receivedAt,article.archiveLastSeenAt,article.revision || 1,policy,JSON.stringify(article));
+    if(witness)this.db.prepare('INSERT OR IGNORE INTO article_aliases VALUES(?,?)').run(witness,article.id);
     this.saveObservation(article.id,articleObservation(JSON.stringify(article),article));
     for(const alias of article.originalIds || [])this.db.prepare("INSERT OR IGNORE INTO article_aliases VALUES(?,?)").run(alias,article.id);
     if(previous?.revision===article.revision)return;
     this.db.prepare("INSERT OR IGNORE INTO article_revisions VALUES(?,?,?,?)").run(article.id,article.revision || 1,article.metadataUpdatedAt || article.archiveLastSeenAt,JSON.stringify(article));
+    // The trigger has just refreshed this disposable search projection.
+    // Keep immutable internal revisions and aliases for audit.
+    if(withdrawn(article))this.db.prepare('DELETE FROM news_search_projection WHERE article_id=?').run(article.id);
     const excerpt=this.pendingExcerpts?.get(article.id);
     if(excerpt!==undefined&&article.permittedExcerptHash)this.db.prepare('INSERT OR IGNORE INTO article_permitted_excerpts VALUES(?,?,?,?,?)').run(article.id,article.revision,article.permittedExcerptHash,excerpt,article.archiveLastSeenAt);
     for(const alias of article.originalIds || [])this.db.prepare("INSERT OR IGNORE INTO article_aliases VALUES(?,?)").run(alias,article.id);
@@ -100,7 +108,7 @@ export class SqlNewsArchive extends NewsArchive {
   importSourceAssessments(input){return this.sourceAssessmentStore.importBatch(input);}
   sourceCoverage(input={}){return sourceCoverage(this.db,this.sourceAssessmentStore,input);}
   saveSources(article){for(const p of article.provenances||[]){const sid=p.sourceId||`publisher:${p.publisher||p.provider||'unknown'}`;sourceRow(this.db,sid,p);this.db.prepare('INSERT INTO article_sources VALUES(?,?,?,?) ON CONFLICT(article_id,source_id) DO UPDATE SET observed_at=excluded.observed_at,provenance_json=excluded.provenance_json WHERE observed_at IS NOT excluded.observed_at OR provenance_json!=excluded.provenance_json').run(article.id,sid,article.archiveLastSeenAt,JSON.stringify(p));}}
-  persist(){if(this.db)writeMeta(this.db,"news.meta",Object.fromEntries(["revision","startedAt","lastIngestAt","capacityPrunedAt"].map(k=>[k,this[k]])));}
+  persist(){if(this.db)writeMeta(this.db,"news.meta",Object.fromEntries(["revision","rightsEpoch","startedAt","lastIngestAt","capacityPrunedAt"].map(k=>[k,this[k]])));}
   prune(){
     if(!this.db || this.analysisOnly)return;
     // Facts, provenance and contexts have no automatic retention. Query snapshots are temporary.
@@ -127,17 +135,25 @@ export class SqlNewsArchive extends NewsArchive {
       this.featureCacheBytes+=bytes;
       this.featureCache.set(key,{...features,bytes});return {...raw,...features};
     });
-    const before=Object.fromEntries(["revision","startedAt","lastIngestAt","capacityPrunedAt"].map(k=>[k,this[k]]));
+    const before=Object.fromEntries(["revision","rightsEpoch","startedAt","lastIngestAt","capacityPrunedAt"].map(k=>[k,this[k]]));
     this.pendingExcerpts=new Map();
-    try{return this.db.transaction(()=>super.ingest(enriched,options)).immediate();}catch(error){Object.assign(this,readMeta(this.db,"news.meta",before));throw error;}finally{this.pendingExcerpts=null;}
+    try {
+      const result=this.db.transaction(()=>super.ingest(enriched,options)).immediate();
+      if(!this.db.inTransaction && before.rightsEpoch!==this.rightsEpoch)this.onRestriction?.(this.rightsEpoch);
+      return result;
+    }catch(error){Object.assign(this,readMeta(this.db,"news.meta",before));throw error;}finally{this.pendingExcerpts=null;}
   }
   ingestPage(values,options,{budgetMs=100}={}){
-    const before=Object.fromEntries(["revision","startedAt","lastIngestAt","capacityPrunedAt"].map(k=>[k,this[k]]));
-    try{return this.db.transaction(()=>{
+    const before=Object.fromEntries(["revision","rightsEpoch","startedAt","lastIngestAt","capacityPrunedAt"].map(k=>[k,this[k]]));
+    try{
+      const result=this.db.transaction(()=>{
       const started=performance.now();let processed=0,accepted=0;
       for(const article of values){accepted+=this.ingest([article],options).accepted||0;processed++;if(performance.now()-started>=budgetMs)break;}
       return {processed,accepted,revision:this.revision};
-    }).immediate();}catch(error){Object.assign(this,readMeta(this.db,'news.meta',before));throw error;}
+      }).immediate();
+      if(!this.db.inTransaction && before.rightsEpoch!==this.rightsEpoch)this.onRestriction?.(this.rightsEpoch);
+      return result;
+    }catch(error){Object.assign(this,readMeta(this.db,'news.meta',before));throw error;}
   }
   enrichEditorialPage({limit=100,budgetMs=50}={}) {
     const key=EDITORIAL_BACKFILL_KEY, before=this.revision;
@@ -165,8 +181,7 @@ export class SqlNewsArchive extends NewsArchive {
   }
   preparePermittedExcerpt(raw,record,previous){
     if(!this.pendingExcerpts)return;
-    const policies=[record.usagePolicy,record.usagePolicy?.mode,record.usagePolicy?.contentPolicy,raw.provenance?.contentPolicy];
-    if(record.excerpt===null||policies.includes('headline-only-link-out'))return;
+    if(record.excerpt===null||!permitsExcerpt(record))return;
     // Only the provider's permitted description/excerpt, never raw fullText,
     // scraping, headers or provider bodies. Old search payloads remain compact.
     let excerpt=sanitizeArticleContent({description:raw.description||raw.excerpt||''}).description;
@@ -199,10 +214,18 @@ export class SqlNewsArchive extends NewsArchive {
     const retainedSince=s.oldest || s.oldestReceivedAt || this.startedAt;
     return {...s,unknownPublicationCount:s.unknownPublicationCount || 0,retentionDays:null,retentionPolicy:"historical-facts-preserved; query-cursors-expire",startedAt:this.startedAt,retainedSince,lastIngestAt:this.lastIngestAt,requestedWindow:{from:filters.from || null,to:filters.to || null,timeField:filters.timeField || "publishedAt"},partial:!filters.from || Date.parse(filters.from)<Date.parse(retainedSince) || Boolean(this.capacityPrunedAt),acquisitionContinuity:"unknown",capacityPrunedAt:this.capacityPrunedAt,recoveryStatus:this.recoveryStatus,meaning:"collected permitted metadata; never all Internet news"};
   }
+  witnessTargets(witness,time){
+    const targets=this.aliasTargets(witness);
+    if (targets.length) return targets;
+    // Pre-bridge records have no witness alias. An exact indexed timestamp
+    // with a bounded fanout permits recovery without scanning or backfill.
+    const ids=this.db.prepare('SELECT article_id FROM articles INDEXED BY articles_by_publication WHERE published_at=? LIMIT 17').pluck().all(time);
+    return ids.length>16?[]:ids.filter(id=>guidWitness(this.getRecord(id))===witness);
+  }
   aliasTargets(alias){
     return this.db.prepare('SELECT article_id FROM article_aliases WHERE alias=? LIMIT 2').pluck().all(alias);
   }
-  getItem(id){const article=this.resolveItem(id);if(!article)throw new AppError("Artículo no disponible dentro de la retención del archivo.",404,"NEWS_ITEM_NOT_FOUND");return {article,coverage:this.coverage(),revision:this.revision,warnings:["No se devuelve texto completo; las fuentes duplicadas no son corroboraciones independientes."]};}
+  getItem(id){const article=this.resolveItem(id);if(!article)throw new AppError("Artículo no disponible dentro de la retención del archivo.",404,"NEWS_ITEM_NOT_FOUND");return {article:projectPublication(article),coverage:this.coverage(),revision:this.revision,warnings:["No se devuelve texto completo; las fuentes duplicadas no son corroboraciones independientes."]};}
   cleanupSnapshots(){if(!this.db)return;this.db.prepare("DELETE FROM news_query_snapshots WHERE expires_at<=?").run(this.now());for(const [id,s]of this.snapshots)if(s.expiresAt<=this.now())this.snapshots.delete(id);}
   search(input={}){
     const {limit=20,maxBytes=262144,cursor,...rawFilters}=input;
@@ -218,6 +241,9 @@ export class SqlNewsArchive extends NewsArchive {
     }
     const data={articles:[],total:snapshot.total,hasMore:false,nextCursor:null,revision:snapshot.revision,snapshotId:id,cursorExpiresAt:new Date(snapshot.expiresAt).toISOString(),coverage:snapshot.coverage,quality:{syntheticCount:snapshot.syntheticCount,staleCount:snapshot.staleCount},warnings:["Archivo de metadata y extractos autorizados; no es cobertura completa de Internet.","La fecha de publicación desconocida queda fuera de ventanas publishedAt; consultar receivedAt de forma explícita.",...(snapshot.coverage.partial?["La cobertura solicitada es parcial por activación, retención o capacidad."]:[])]};
     this.reader.transaction(()=>{
+      const epoch=readMeta(this.reader,'news.meta',{}).rightsEpoch||0;
+      if (cursor && epoch!==snapshot.rightsEpoch) throw new AppError('Reiniciar la consulta tras un cambio de permisos.',410,'CURSOR_EXPIRED');
+      snapshot.rightsEpoch=epoch;
       if(!cursor){snapshot.revision=readMeta(this.reader,"news.meta",{}).revision || 0;snapshot.upper=this.reader.prepare("SELECT coalesce(max(rowid),0) AS n FROM article_revisions").get().n;}
       const filters=snapshot.filters,field=filters.timeField || 'publishedAt';
       const column=({publishedAt:'p.published_at',receivedAt:'p.received_at',updatedAt:'p.updated_at',archiveChangedAt:'p.archive_changed_at'})[field];
@@ -286,7 +312,7 @@ export class SqlNewsArchive extends NewsArchive {
       for(const row of rows){
         const article=JSON.parse(row.payload_json||payload.get(row.rowid).payload_json),reasons=match(article);
         if(!reasons)throw new AppError('La proyección no coincide con su revisión inmutable.',503,'NEWS_SEARCH_PROJECTION_MISMATCH');
-        data.articles.push({...editorialArticle(article),matchReasons:reasons});
+        data.articles.push({...projectPublication(editorialArticle(article)),matchReasons:reasons});
         data.nextCursor=this.cursor(id,offset+data.articles.length);data.hasMore=true;
         if(wireSize(data)>maxBytes-1024){data.articles.pop();break;}
       }

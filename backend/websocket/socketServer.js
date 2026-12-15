@@ -361,6 +361,10 @@ export function createSocketServer({ server, requiredHost, path = "/ws", heartbe
 
   return {
     sync,
+    restrictNews(){
+      const notice=sync.restrictNews();
+      for(const client of clients)send(client,'resync:required:v2',notice,{},'resync');
+    },
     broadcast(type, data, meta = {}) {
       if (["snapshot", "update", "awareness:update:v1"].includes(type)) {
         const resources = type === "awareness:update:v1" ? ["awareness"] : Object.keys(data || {});

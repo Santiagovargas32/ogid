@@ -1,3 +1,5 @@
+import {withdrawn,projectPublication} from '../services/news/publicationRights.js';
+import {AppError} from '../utils/error.js';
 import {editorialArticle} from '../services/news/editorialData.js';
 import { FrozenRows } from "./frozenRows.js";
 import {PayloadCache,physicalPages} from "./sqlitePayloadPages.js";
@@ -52,12 +54,19 @@ export class SqlNewsCorpus {
 
   close(){this.payloadCache.clear();this.cache.clear();}
 
+  epoch() { return readMeta(this.archive.db,'news.meta',{}).rightsEpoch||0; }
+  checkRights(epoch) {
+    if (epoch!==this.epoch()) throw new AppError('Actualizar lectura por cambio de permisos.',409,'NEWS_RIGHTS_CHANGED');
+  }
+
   async read({ now = this.archive.now(), windowHours = this.config.candidateWindowHours || 36, countries = this.config.watchlistCountries || [], sources = [], awarenessMode = "off" } = {}) {
     const hours = positive(windowHours, 36, 336);
-    const key = stableHash([this.archive.revision, Math.floor(now/60000), hours, [...countries].sort(), [...sources].sort(), awarenessMode]);
+    const epoch=this.epoch();
+    const key = stableHash([epoch,this.archive.revision, Math.floor(now/60000), hours, [...countries].sort(), [...sources].sort(), awarenessMode]);
     if (this.cache.has(key)) return this.cache.get(key);
     if (this.inFlight.has(key)) return this.inFlight.get(key);
     const task = this.scan({ now, hours, countries, viewSources:sources, awarenessMode }).then(result => {
+      this.checkRights(epoch);
       this.cache.set(key, result);
       while (this.cache.size > 4) this.cache.delete(this.cache.keys().next().value);
       this.lastDiagnostics = result.meta;
@@ -122,7 +131,7 @@ export class SqlNewsCorpus {
       for (const location of locations) {
         const row=frozen.get(location);
         scanned++;
-        const stored = restoreArticleObservation(row.payload_json,row.observation);
+        const stored = projectPublication(restoreArticleObservation(row.payload_json,row.observation));
         if (!stored.title?.trim() || !stored.url || stored.synthetic || ["synthetic","fallback","seeded"].includes(stored.dataMode) || stored.provenance?.synthetic) continue;
         const sourcesAllowed = this.config.sourceAllowlist || [], domainsAllowed = this.config.domainAllowlist || [];
         if (sourcesAllowed.length && !sourcesAllowed.some(source => (stored.sourceName || stored.publisher || "").toLowerCase().includes(source.toLowerCase()))) continue;
@@ -168,6 +177,7 @@ export class SqlNewsCorpus {
     if(!Number.isFinite(now))throw new Error("Invalid analytical asOf");
     const reader=new Database(this.archive.db.name,{readonly:true,timeout:1500});
     const frozen=new FrozenRows(),locations=[];
+    const epoch=this.epoch();
     const rows=[],inputManifest=[];let bytes=0,eligible=0,truncated=false,revision,excluded,legacyAvailabilityCount=0;
     try {
       reader.pragma('query_only=ON');reader.exec('BEGIN');
@@ -202,9 +212,14 @@ export class SqlNewsCorpus {
       // Release WAL before applying the unchanged article-id byte budget.
       // Capture bodies globally by physical row order, retaining only narrow
       // scratch locations in memory. No additional business writer is opened.
+      const liveParent=reader.prepare('SELECT revision,CASE WHEN revision!=? THEN payload_json END AS body FROM articles WHERE article_id=?');
       for(const location of locations){
         const row=frozen.get(location);
-        const stored=editorialArticle(JSON.parse(row.payload_json));
+        const past=editorialArticle(JSON.parse(row.payload_json));
+        // Ordinary current cuts already include their policy. Historical
+        // watermarks require the live parent, without restoring its clocks.
+        const current=liveParent.get(past.revision,past.id);
+        const stored=projectPublication(past,!current?null:current.revision===past.revision?past:JSON.parse(current.body));
         if(!stored.title?.trim() || !stored.url || stored.synthetic || ['synthetic','fallback','seeded'].includes(stored.dataMode) || stored.provenance?.synthetic)continue;
         eligible++;
         const size=Buffer.byteLength(row.payload_json);
@@ -225,6 +240,7 @@ export class SqlNewsCorpus {
       }
       if(articles.length%256===0)await new Promise(resolve=>setImmediate(resolve));
     }
+    this.checkRights(epoch);
     return {articles,signalCorpus:articles,meta:{source:'sqlite-article-revisions',revision,asOf,from,to:asOf,windowHours,
       eligibleCount:eligible,scannedCount:eligible,analysisCount:articles.length,analysisTruncated:truncated,
       truncationReason:truncated?'analytical-input-byte-budget':null,maxInputBytes:maxBytes,inputBytes:bytes,
@@ -233,6 +249,7 @@ export class SqlNewsCorpus {
   }
 
   async getArchiveFeed({countries=[],sources=[],limit=40,page=1,order="recent",q="",windowHours=null}={}) {
+    const epoch=this.epoch();
     const boundedLimit=Math.min(500,Math.max(1,Number(limit)||40)),offset=(Math.min(10000,Math.max(1,Number(page)||1))-1)*boundedLimit;
     const reader=new Database(this.archive.db.name,{readonly:true}),frozen=new FrozenRows();const heap=[];const compare=(a,b)=>compareNews(a,b,order);
     const push=value=>{
@@ -251,14 +268,16 @@ export class SqlNewsCorpus {
       }
       reader.exec('COMMIT');
       for(const row of frozen.rows()){
-        const raw=restoreArticleObservation(row.payload_json,row.observation);scanned++;
+        const raw=projectPublication(restoreArticleObservation(row.payload_json,row.observation));scanned++;
+        if(withdrawn(raw))continue;
         if(cutoff!==null&&(Date.parse(raw.publishedAt || raw.archiveFirstSeenAt || raw.receivedAt)||0)<cutoff)continue;
-        const article={...classifyRssArticle(raw),...publicationDate(raw.publishedAt),identity:raw.publicationKey||articleIdentity(raw),firstSeenAt:raw.archiveFirstSeenAt || raw.receivedAt,severityOrigin:"rss-classifier-rules"};
+        const article={...classifyRssArticle(raw),publishedAt:raw.publishedAt,publishedAtQuality:raw.provenance?.publishedAtQuality||publicationDate(raw.publishedAt).publishedAtQuality,identity:raw.publicationKey||articleIdentity(raw),firstSeenAt:raw.archiveFirstSeenAt || raw.receivedAt,severityOrigin:"rss-classifier-rules"};
         if(countries.length&&!article.countryMentions.some(c=>countries.includes(c)))continue;
         if(!filterNewsBySources([article],sources).length)continue;
         if(needle&&!`${article.title || ""} ${article.excerpt || article.description || ""} ${article.sourceName || ""}`.toLowerCase().includes(needle))continue;
         total++;push(article);if(scanned%256===0)await new Promise(resolve=>setImmediate(resolve));
       }
+      this.checkRights(epoch);
       return {news:heap.sort(compare).slice(offset,offset+boundedLimit),meta:{revision,collection:"archive-permitted-metadata",total,page,hasMore:total>offset+boundedLimit,scannedCount:scanned,stored:true}};
     }finally{reader.close();frozen.close();}
   }

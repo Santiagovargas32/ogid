@@ -149,7 +149,8 @@ try {
     describeCommit:()=>slowCommitCommand(storageExecutionContext.getStore(),activeCommands),
     readCommitGeneration:()=>readCommits(workerData.commitBuffer)?.generation??null,
     onSlowCommit:(durationMs,details)=>log.warn('storage_slow_commit',{threadId,nativeThreadId:nativeId,durationMs:Math.round(durationMs),synchronous:'FULL',autoCheckpoint:0,...details})});
-  runtime=new BusinessRuntime(database,rpc,(id,stage)=>parentPort.postMessage({type:"stage",id,stage}));
+  runtime=new BusinessRuntime(database,rpc,(id,stage)=>parentPort.postMessage({type:"stage",id,stage}),
+    epoch=>parentPort.postMessage({type:"news-restricted",epoch}));
   if(!workerData.analysisWorker)walAcquisitionBudget=new WalAcquisitionBudget(database,()=>rpc('storage.walDrain',{}),{softLimitBytes:workerData.checkpointSoftBytes,commitBuffer:workerData.commitBuffer});
   parentPort.postMessage({ type: "ready", status: status() });
   telemetry();const heartbeat=setInterval(()=>{try{telemetry();}catch(error){log.warn("storage_diagnostics_failed",{code:error.code});}},5000);heartbeat.unref();

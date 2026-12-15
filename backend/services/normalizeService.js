@@ -1,3 +1,4 @@
+import {permitsExcerpt,minimumPolicy} from './news/publicationRights.js';
 import {resolveEditorialIdentity} from './news/publisherIdentity.js';
 import {extractNewsCountries} from './news/newsClassification.js';
 import { articleIdentity, publicationDate } from "./news/articleIdentity.js";
@@ -62,7 +63,7 @@ function normalizeArticle(rawArticle, index, provider) {
 
   return {
     id: rawArticle.id || identity,
-    identity: !rawArticle.url && (rawArticle.identity || rawArticle.id) || identity,
+    identity: rawArticle.publicationKey || !rawArticle.url && (rawArticle.identity || rawArticle.id) || identity,
     aliases: [...new Set([...(rawArticle.aliases || []), identity])],
     publishedAtQuality: rawArticle?.provenance?.publishedAtQuality || date.publishedAtQuality,
     provider: rawArticle?.provider || provider,
@@ -96,7 +97,7 @@ function normalizeArticle(rawArticle, index, provider) {
       rawArticle?.dataMode,
       String(rawArticle?.provider || provider) === "fallback" ? DATA_MODES.SYNTHETIC : DATA_MODES.OBSERVED
     ),
-    usagePolicy: rawArticle?.usagePolicy || "standard-link-out",
+    usagePolicy: permitsExcerpt(rawArticle) ? rawArticle.usagePolicy || rawArticle.provenance.contentPolicy : minimumPolicy,
     sentiment,
     conflict
   };

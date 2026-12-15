@@ -19,7 +19,7 @@ import {SituationStore} from './situations.js';
 import {ProviderQuotaSnapshot} from './providerQuotaSnapshot.js';
 const METHODS={awareness:["parseSource","getSnapshot","reconcile","setSourceStale"],news:["ingest","enrichEditorialPage","sourceAssessments","sourceAssessment","sourceCoverage","sourceDossiers","sourceDossier","sourceDossierDrafts","sourceDossierDraft","comparisons","comparison","comparisonClaim","comparisonChanges","importSourceAssessments","proposeSourceDossier","reviewSourceDossier","reviewComparison","recordContext","search","getItem","getHistory","coverage","getProjection","getFeed","getLiveFeed"],rss:["getSnapshot","refresh"]};
 export class BusinessRuntime {
-  constructor(db,rpc,emitStage=()=>{}){Object.assign(this,{db,rpc,emitStage});this.rssArticles=new SqlRssArticles(this);this.stageStates=new Map();this.stageTimes=new Map();this.services=null;this.rssCursor=0;}
+  constructor(db,rpc,emitStage=()=>{},onRestriction){Object.assign(this,{db,rpc,emitStage,onRestriction});this.rssArticles=new SqlRssArticles(this);this.stageStates=new Map();this.stageTimes=new Map();this.services=null;this.rssCursor=0;}
   progress(id,status,details={}) {
     const now=new Date().toISOString(),previous=this.stageStates.get(id) || {};
     if(status==="running")this.stageTimes.set(id,performance.now());
@@ -39,7 +39,7 @@ export class BusinessRuntime {
     this.close();
     this.progress("storage","running",{reason:"configure.services"});
     apiQuotaTracker.reset(input.apiLimits || {});this.restoreQuotas();
-    const news=new SqlNewsArchive(this.db,{retentionDays:input.newsRetentionDays || 30,analysisOnly:input.analysisOnly});
+    const news=new SqlNewsArchive(this.db,{onRestriction:this.onRestriction,retentionDays:input.newsRetentionDays || 30,analysisOnly:input.analysisOnly});
     this.contextStorage=new AsyncLocalStorage();
     this.defaultContext={snapshot:{},awareness:{mode:input.awarenessMode || "off"}};
     Object.defineProperty(this,"context",{configurable:true,get:()=>this.contextStorage.getStore() || this.defaultContext});

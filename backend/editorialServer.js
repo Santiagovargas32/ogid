@@ -81,6 +81,12 @@ export function createAppServer(options={}) {
 
   let starting,stopping,unsubscribe;
   manager.on('failed',error=>{report.primaryCause??={code:error.code,causeCode:error.causeCode};runtimeMetrics.ready=false;});
+  manager.on('news-restricted',epoch=>{
+    orchestrator.rightsEpoch=epoch;
+    stateManager.updateIntel({sourceMode:'unavailable'});
+    orchestrator.signals=app.locals.signalCorrelator=new SignalCorrelatorService();
+    socketServer.restrictNews();
+  });
   manager.on('stage',(id,stage)=>monitor.update(id,stage));
   async function activate() {
     server.listen(config.port,config.host);

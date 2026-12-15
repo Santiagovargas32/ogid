@@ -109,6 +109,31 @@ function openNewsDrawer(articleId = "") {
     .map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`)
     .join("");
 
+  if (demo && article.versions?.length) {
+    const body=elements.newsDrawerBody;
+    const clock=stamp=>stamp?.slice(11,19)+' UTC';
+    const add=(parent,tag,text)=>{
+      const element=document.createElement(tag);
+      element.textContent=text;
+      parent.append(element);
+      return element;
+    };
+    body.replaceChildren();
+    add(body,'p','Editor del ejercicio · '+(article.publisherName||'desconocido')+
+      ' · Descubrimiento RSS · '+article.discovery+' · Origen citado · '+(article.citedOrigin||'desconocido'));
+    if(article.replica) add(body,'p','Réplica de la Agencia A declarada en el ejercicio. Sin corroboración independiente.');
+    for (const version of article.versions) {
+      const correction=version.reason==='correction';
+      const details=document.createElement('details');
+      details.open=true;
+      body.append(details);
+      add(details,'summary','V'+version.number+' · '+(correction?'Rectificación del ejercicio':'Publicación inicial')+
+        (version.editorialAt?' · '+clock(version.editorialAt):''));
+      add(details,'p',version.title);
+      add(details,'p','Registro en archivo · '+clock(version.observedAt)).className='text-secondary small';
+    }
+    if (article.versions.length===2) add(body,'p','Cambio de titular · La agencia rectifica el cierre del puerto e indica que sigue abierto con retrasos.');
+  }
   elements.newsDrawerLink.href = String(article.url || "#");
   elements.newsDrawerLink.classList.toggle("disabled", !article.url);
   elements.newsDrawerLink.setAttribute("aria-disabled", article.url ? "false" : "true");
@@ -537,7 +562,7 @@ async function refresh() {
     const rows = Array.isArray(result) ? result : result.news;
     if (!Array.isArray(rows) || rows.length>100) throw Error("Invalid cut");
     metrics=result.metrics;
-    articles = rows.map(row=>({
+    articles = rows.filter(row=>row.publicationStatus!=='withdrawn').map(row=>({
       ...row, sourceName: row.sourceName || row.source || "Unknown Source",
       url: /^https?:\/\//i.test(row.url) ? row.url : null
     }));
@@ -600,16 +625,26 @@ window.addEventListener("popstate", () => {
   if (!history.state?.article) newsDrawerInstance?.hide();
   else if (currentNewsById.has(history.state.article)) openNewsDrawer(drawerId = history.state.article);
 });
+function invalidateNews() {
+  pending?.abort();
+  articles=[];
+  metrics=null;
+  lastCut=null;
+  clearDrawer();
+  renderCut();
+}
+
 const socket = new RealtimeSocket({
   onStatusChange: setWsStatus,
-  onMessage: ({type})=>{
+  onMessage: ({type,data})=>{
+    if (data?.reason==='news-restricted') invalidateNews();
     if (type === "ws:ready:v2") {
-      if (connected) refresh();
+      if (connected) { if (!demo) invalidateNews(); refresh(); }
       connected = true;
     } else if (["state:revision:v2","resync:required:v2"].includes(type)) refresh();
   }
 });
 void refresh();
 socket.connect();
-window.addEventListener("pagehide",()=>{ pending?.abort(); socket.close(); });
+window.addEventListener("pagehide",()=>{ pending?.abort(); if(!demo)invalidateNews(); socket.close(); });
 window.addEventListener("pageshow",event=>{ if (event.persisted) socket.connect(); });

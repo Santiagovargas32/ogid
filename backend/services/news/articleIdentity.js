@@ -25,6 +25,23 @@ export function guidDigest(value){
   return guid&&guid.length<=1024&&!/[\x00-\x1f<>]/.test(guid)?digest(guid):null;
 }
 
+// Date.parse normalizes some nonexistent days. Check the source calendar
+// before applying any offset (the UTC day can legitimately be different).
+function civilDateExists(raw) {
+  const numeric=/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?=$|T|\s)/i.exec(raw);
+  const dayFirst=/\b(\d{1,2})[ -]+([a-z]{3,})[ -]+(\d{4})\b/i.exec(raw);
+  const monthFirst=/\b([a-z]{3,})\s+(\d{1,2}),?\s+(\d{4})\b/i.exec(raw);
+  const us=/^(\d{1,2})\/(\d{1,2})\/(\d{4})\b/.exec(raw);
+  const parts=numeric||dayFirst||monthFirst||us;
+  if (!parts) return true;
+  const months=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+  const year=Number(numeric?parts[1]:parts[3]);
+  const month=numeric?Number(parts[2]):us?Number(parts[1]):months.indexOf(parts[dayFirst?2:1].slice(0,3).toLowerCase())+1;
+  const day=Number(parts[numeric?3:dayFirst?1:2]);
+  const leap=year%4===0 && (year%100!==0 || year%400===0);
+  return day>=1 && day<=[31,leap?29:28,31,30,31,30,31,31,30,31,30,31][month-1];
+}
+
 // A supplied date may be in the future. Its evaluation is separate from the
 // source value. Preserve offset and precision, never invent a reception date.
 export function sourceDate(value){
@@ -32,28 +49,39 @@ export function sourceDate(value){
   if(!raw||raw.length>128||!/^[-+\w:,./\s]+$/.test(raw))return null;
   const zone=raw.match(/(?:Z|UTC|GMT|[+-]\d\d:?\d\d|[ECMP][SD]T)$/i)?.[0]??null;
   const precision=/:\d\d\.\d+/.test(raw)?'fraction':/\d:\d\d:\d\d/.test(raw)?'second':/\d:\d\d/.test(raw)?'minute':'day';
-  const time=Date.parse(!zone&&precision!=='day'?raw.replace('T',' ')+' UTC':raw);
-  return Number.isFinite(time)?{raw,zone,precision,instant:new Date(time).toISOString()}:null;
+  const time=civilDateExists(raw)?Date.parse(!zone&&precision!=='day'?raw.replace('T',' ')+' UTC':raw):NaN;
+  return {raw,zone,precision,instant:Number.isFinite(time)?new Date(time).toISOString():null};
 }
 
 export function suppliedTime(article){
   const p=article.provenance;
   if(p?.publishedAtBasis==='updated'||String(p?.publishedAtQuality).startsWith('fallback-'))return null;
-  return p?.sourceDate?.instant??sourceDate(article.publishedAt)?.instant??null;
+  if (p?.sourceDate?.raw) return sourceDate(p.sourceDate.raw)?.instant ?? null;
+  return sourceDate(article.publishedAt)?.instant??null;
+}
+
+// A GUID is only a bridge between linked and unlinked observations with
+// a named publisher and a corroborating source clock. Never use a query label.
+export function guidWitness(article) {
+  const guid=article.provenance?.guidHash||guidDigest(article.guid);
+  const scope=publisherScope(article);
+  const time=suppliedTime(article);
+  if (!guid || !time || !['publisher','candidate'].includes(scope[0])) return null;
+  return 'witness-'+digest(JSON.stringify([scope,guid,time]));
 }
 
 export function articleIdentity(article={}){
   const url=canonicalizeArticleUrl(article.url);
   const guid=article.provenance?.guidHash||guidDigest(article.guid);
   const seed=url?'url:'+url:JSON.stringify([publisherScope(article),
-    guid?['guid',guid]:['title',normalize(article.title),suppliedTime(article)]]);
+    guid?['guid',guid,suppliedTime(article),guidWitness(article)?null:normalize(article.title)]:['title',normalize(article.title),suppliedTime(article)]]);
   return 'news-'+digest(seed).slice(0,32);
 }
 
 export function publicationDate(value,now=Date.now()){
   if(!value)return {publishedAt:null,publishedAtQuality:'missing'};
   const date=sourceDate(value);
-  if(!date)return {publishedAt:null,publishedAtQuality:'invalid'};
+  if(!date?.instant)return {publishedAt:null,publishedAtQuality:'invalid'};
   if(Date.parse(date.instant)>now+300_000)return {publishedAt:null,publishedAtQuality:'future'};
   return {publishedAt:date.instant,publishedAtQuality:'source'};
 }
