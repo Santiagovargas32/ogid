@@ -60,7 +60,7 @@ test("the same official release has one projection, preserves attribution and re
     assert.equal(snapshot.quality.total, 1);
     assert.equal(snapshot.recent[0].source.sourceId, directSource.sourceId);
     assert.deepEqual(snapshot.recent[0].relatedSources, [directSource.sourceId, "rss-fed"]);
-    assert.deepEqual(snapshot.recent[0].instrumentIds, ["test-instrument"]);
+    assert.equal(snapshot.recent[0].instrumentIds, undefined);
     assert.equal(store.events.size, 2);
     assert.equal(store.events.get(legacy.eventId).kind, "macro_release");
     assert.equal(store.getSnapshot({ mode: "visible", filters: { kinds: ["macro_release"] } }).recent.length, 0);
@@ -143,7 +143,7 @@ test("awareness filters are additive and bounded", () => {
   event.instrumentIds = ["us-index-sp500"];
   event.countries = ["US"];
   store.reconcile([event]);
-  assert.equal(store.getSnapshot({ mode: "visible", filters: { domain: "financial", countries: "US", instrumentIds: "us-index-sp500", from: "2026-07-29T17:00:00Z", to: "2026-07-29T19:00:00Z" } }).recent.length, 1);
+  assert.equal(store.getSnapshot({ mode: "visible", filters: { domain: "macro", countries: "US", from: "2026-07-29T17:00:00Z", to: "2026-07-29T19:00:00Z" } }).recent.length, 1);
   assert.equal(store.getSnapshot({ mode: "visible", filters: { countries: "IR" } }).recent.length, 0);
 });
 

@@ -1,3 +1,4 @@
+import {pipelines,pipelineIds} from './editorialScope.js';
 import {reservePoll,stagePoll,commitPollPage} from './awarenessAdmission.js';
 import {CycleContinuations} from './cycleContinuations.js';
 import {commitNotModifiedPage} from './awarenessPollContinuation.js';
@@ -76,6 +77,7 @@ function pipelineRecord(input) {
   for (const value of [input.startedAt, input.completedAt].filter(v => v !== undefined && v !== null)) if (!Number.isFinite(Date.parse(value))) fail("STORAGE_INVALID_COMMAND");
   if (!input.startedAt || !input.counts || Array.isArray(input.counts) || typeof input.counts !== "object" || Object.entries(input.counts).length > 20 || Object.entries(input.counts).some(([key,value]) => !/^[a-zA-Z][a-zA-Z0-9]{0,39}$/.test(key) || !Number.isSafeInteger(value) || value < 0)) fail("STORAGE_INVALID_COMMAND");
   if (input.errorCode != null && !/^[A-Z0-9_]{1,64}$/.test(input.errorCode)) fail("STORAGE_INVALID_COMMAND");
+  if(!pipelineIds.includes(input.pipelineId))fail('STORAGE_INVALID_COMMAND');
   database.prepare(`INSERT INTO pipeline_runs VALUES(?,?,?,?,?,?,?)`).run(input.runId,input.pipelineId,input.startedAt,input.completedAt || null,input.status,JSON.stringify(input.counts),input.errorCode || null);
   return { runId: input.runId, persisted: true };
 }
@@ -115,7 +117,7 @@ function execute(operation, input, requestId, commandId) {
   if(operation === "rss.fetch") return runtime.fetchRss(input);
   if(operation === "news.collect") return runtime.newsPipeline.collect(input);
   if(operation === "news.supplemental") return runtime.newsPipeline.collectSupplemental();
-  if (operation === "storage.status") return { ...status(), checkpoints:database.prepare("SELECT pipeline_id AS pipelineId,updated_at AS updatedAt,revision FROM pipeline_checkpoints ORDER BY pipeline_id").all(), pipelines: database.prepare("SELECT pipeline_id AS pipelineId,storage_backend AS storageBackend FROM pipeline_definitions ORDER BY pipeline_id").all() };
+  if (operation === "storage.status") return { ...status(), checkpoints:database.prepare("SELECT pipeline_id AS pipelineId,updated_at AS updatedAt,revision FROM pipeline_checkpoints WHERE pipeline_id IN "+pipelines+" ORDER BY pipeline_id").all(), pipelines: database.prepare("SELECT pipeline_id AS pipelineId,storage_backend AS storageBackend FROM pipeline_definitions WHERE pipeline_id IN "+pipelines+" ORDER BY pipeline_id").all() };
   if (operation === "storage.verify") return { integrity: database.pragma("integrity_check"), foreignKeys: database.pragma("foreign_key_check") };
   if (operation === "storage.checkpoint") fail('STORAGE_CHECKPOINT_ISOLATED');
   if (operation === "pipeline.record") return pipelineRecord(input);

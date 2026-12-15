@@ -199,15 +199,6 @@ function importanceFor(title = "", kind = "") {
   return "low";
 }
 
-function assetClassesFor(text = "") {
-  const normalized = cleanText(text).toLowerCase();
-  const values = new Set();
-  if (/fomc|interest rate|inflation|consumer price|producer price|employment|payroll|gdp|pce|central bank/.test(normalized)) ["equities", "bonds", "fx"].forEach((value) => values.add(value));
-  if (/oil|gas|energy|opec|hormuz|red sea|tanker|maritime|shipping/.test(normalized)) ["commodities", "equities"].forEach((value) => values.add(value));
-  if (/bitcoin|crypto|digital asset/.test(normalized)) values.add("crypto");
-  return [...values];
-}
-
 function correlationIssuerFor(source = {}, title = "") {
   const identity = `${source.sourceId || ""} ${source.name || ""} ${title}`.toLowerCase();
   if (/\bfomc\b|federal reserve|federal open market/.test(identity)) return "fed";
@@ -302,9 +293,6 @@ export function createAwarenessEvent({
       timezone: source.timezone || "UTC"
     },
     countries: resolvedCountries,
-    instrumentIds: [],
-    sectors: [],
-    assetClasses: assetClassesFor(text),
     importance: importanceFor(sanitized.title, resolvedKind),
     importanceMethod: "rule-v1",
     location: resolvedLocation,

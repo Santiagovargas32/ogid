@@ -21,7 +21,7 @@ export function publicStorageStatus(storage) {
     queue: pick(storage.queue, ["pending", "inFlight", "cpuInFlight", "maxCpuInFlight", "bytes", "maxItems", "maxBytes"]),
     worker: { heartbeatAt: storage.worker?.heartbeatAt || null,
       sampledAt: database?.sampledAt || null,
-      counts: pick(database?.counts, ["articles", "article_revisions", "events", "candles", "candle_revisions", "quote_observations", "analysis_runs", "awareness_events", "source_polls", "ai_enrichments", "acquisition_jobs"]),
+      counts: pick(database?.counts, ["articles", "article_revisions", "events", "awareness_events", "source_polls", "acquisition_jobs"]),
       pipelines: (database?.pipelines || []).map(row => pick(row, ["pipelineId", "storageBackend", "startedAt", "completedAt", "status", "errorCode", "lastPersistedAt"])) }
   };
 }
@@ -35,7 +35,7 @@ export function permittedArticle(value, now = new Date().toISOString()) {
   const instant = date => typeof date === "string" && Number.isFinite(Date.parse(date)) ? new Date(date).toISOString() : null;
   const synthetic = Boolean(value.synthetic || value.provenance?.synthetic || ["synthetic", "fallback"].includes(value.dataMode) || value.provider === "fallback");
   return {
-    ...pick(value, ["id", "provider", "sourceId", "sourceName", "publisher", "topics", "topicTags", "sectors", "instrumentIds", "countryMentions", "synthetic", "dataMode"]),
+    ...pick(value, ["id", "provider", "sourceId", "sourceName", "publisher", "topics", "topicTags", "countryMentions", "synthetic", "dataMode"]),
     ...editorialProjection(value),
     ...(classificationProjection(value.classification) ? {classification:classificationProjection(value.classification)} : {}),
     ...(['critical','elevated','monitoring','low','unknown'].includes(value.threatLevel) ? {threatLevel:value.threatLevel} : {}),
@@ -67,7 +67,6 @@ export function publicProjection(value, depth = 0, textLimit = 2000, sourceEvalu
     return { ...permittedArticle(value), ...publicProjection(pick(value, ["originalIds", "archiveFirstSeenAt", "archiveLastSeenAt", "archiveChangedAt", "contentRevision", "revision", "provenances", "matchReasons", "materiality", "claimStatus"]), depth + 1) };
   }
   const result = Object.fromEntries(Object.entries(value).filter(([key]) => !privateKey.test(key)).map(([key, entry]) => [key, publicProjection(entry, depth + 1, textLimit,sourceEvaluation)]));
-  if ("changePct" in result && (result.price == null || result.synthetic || ["synthetic", "fallback"].includes(result.dataMode))) result.changePct = null;
   return result;
 }
 export function projectOperation(operation, data) {
@@ -76,15 +75,9 @@ export function projectOperation(operation, data) {
   // Applying the legacy text projection here would corrupt base64 chunks and
   // silently truncate recoverable evidence and validated publications.
   if (operation.projection === "agent-bundle") return data;
-  if (operation.projection === "health") return publicProjection({ ...pick(data, ["build", "effectiveSchemaVersion", "status", "timestamp", "uptimeSeconds", "lastRefreshAt", "refreshIntervalMs", "sourceMode", "dataQuality", "market"]), storage: publicStorageStatus(data.storage) });
+  if (operation.projection === "health") return publicProjection({ ...pick(data, ["build", "effectiveSchemaVersion", "status", "timestamp", "uptimeSeconds", "lastRefreshAt", "refreshIntervalMs", "sourceMode", "dataQuality"]), storage: publicStorageStatus(data.storage) });
   if (operation.projection === "admin-counts") return { generatedAt: data.generatedAt || null, summary: numericProjection(data.summary || {}), pagination: numericProjection(data.pagination || {}), itemCount: data.items?.length ?? data.entries?.length ?? null, metrics: numericProjection(data) };
-  if (operation.projection === "quotes") return publicProjection({ ...pick(data,["contractVersion","tickers","snapshotId","asOf","warnings"]), quotes: data.quotes || {}, ...(data.contractVersion === "quotes-compact-v1" && data.timeseries ? {timeseries:data.timeseries}: {}) });
-  const projected = publicProjection(data);
-  if (operation.projection === "quotes") {
-    for (const quote of Object.values(projected.quotes || {})) if (quote.price == null || quote.synthetic || ["synthetic", "fallback"].includes(quote.dataMode)) quote.changePct = null;
-    for (const quote of Object.values(projected.market?.quotes || {})) if (quote.price == null || quote.synthetic || ["synthetic", "fallback"].includes(quote.dataMode)) quote.changePct = null;
-  }
-  return projected;
+  return publicProjection(data);
 }
 export function numericProjection(value, depth = 0) {
   if (depth > 8) return null;

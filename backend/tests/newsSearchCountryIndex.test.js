@@ -58,8 +58,8 @@ test('034 backfills populated immutable revisions without rewriting originals an
   assert.deepEqual(f.db.prepare('SELECT rowid,* FROM articles').all(),articles);
   assert.deepEqual(f.db.prepare('SELECT rowid,* FROM article_revisions').all(),revisions);
   assert.deepEqual(f.db.prepare('SELECT * FROM schema_migrations WHERE version<=33').all(),checksums);
-  const result=f.archive.search({countries:['TW'],symbols:['NVDA'],q:'ÁMBITO',sectors:['technology'],topics:['chips'],providers:['wire'],sources:['Wire edition']});
-  assert.equal(result.total,1);assert.equal(result.articles[0].title,original.title);
+  const result=f.archive.search({countries:['TW'],q:'ÁMBITO',topics:['chips'],providers:['wire'],sources:['Wire edition']});
+  assert.equal(result.total,1);assert.equal(result.articles[0].title,original.title);assert.equal(result.articles[0].sectors,undefined);
   assert.deepEqual(result.quality,{syntheticCount:1,staleCount:1});
   const before=f.db.prepare('SELECT * FROM news_search_projection').all();
   assert.throws(()=>f.db.transaction(()=>{f.archive.save({...original,revision:3,title:'Rolled back',metadataUpdatedAt:at});throw Error('rollback');})(),/rollback/);

@@ -1,3 +1,4 @@
+import {editorialArticle,editorialContext} from '../services/news/editorialData.js';
 import Database from "better-sqlite3";
 import { cacheStatements } from "./statementCache.js";
 import { randomUUID } from "node:crypto";
@@ -38,7 +39,7 @@ export class SqlNewsArchive extends NewsArchive {
     this.comparisonStore=new NewsComparisons(db,{now:this.now});
     this.indexedAliases=true;
     this.records={has:id=>!!db.prepare('SELECT 1 FROM articles WHERE article_id=?').get(id),get:id=>this.getRecord(id),set:(_id,article)=>this.save(article),values:()=>this.values(),get size(){return db.prepare("SELECT count(*) AS n FROM articles").get().n;}};
-    this.history={set:(_bucket,row)=>storeNewsContext(db,row),values:()=>db.prepare("SELECT payload_json FROM news_context ORDER BY bucket").all().map(r=>JSON.parse(r.payload_json))};
+    this.history={set:(_bucket,row)=>storeNewsContext(db,row),values:()=>db.prepare("SELECT payload_json FROM news_context ORDER BY bucket").all().map(r=>editorialContext(JSON.parse(r.payload_json)))};
     if(!options.analysisOnly)this.db.prepare("DELETE FROM news_query_snapshots").run();
     this.prune();
   }
@@ -182,7 +183,7 @@ export class SqlNewsArchive extends NewsArchive {
   getHistory({from,to}={}){
     const predicates=[],args=[];
     for(const [value,operator]of [[from,">="],[to,"<="]])if(value){predicates.push(`observed_at${operator}?`);args.push(value);}
-    return this.db.prepare(`SELECT payload_json FROM news_context ${predicates.length?`WHERE ${predicates.join(" AND ")}`:""} ORDER BY observed_at`).all(...args).map(row=>JSON.parse(row.payload_json));
+    return this.db.prepare(`SELECT payload_json FROM news_context ${predicates.length?`WHERE ${predicates.join(" AND ")}`:""} ORDER BY observed_at`).all(...args).map(row=>editorialContext(JSON.parse(row.payload_json)));
   }
   coverage(filters={}){
     if(!this.db)return {};
@@ -237,7 +238,6 @@ export class SqlNewsArchive extends NewsArchive {
         const reasons=[];
         if(filters.countries?.length){const matches=(article.countryMentions || []).filter(c=>filters.countries.includes(c));if(!matches.length)return null;reasons.push(...matches.map(c=>({kind:'country',method:'country-tag-or-detection',evidence:c})));}
         if(filters.q&&!`${article.title} ${article.excerpt || ''}`.toLowerCase().includes(filters.q.toLowerCase()))return null;
-        if(filters.sectors?.length&&!filters.sectors.some(v=>(article.sectors || []).includes(v)))return null;
         if(filters.providers?.length&&!(article.provenances || []).some(p=>filters.providers.includes(p.provider)))return null;
         if(filters.sources?.length&&!(article.provenances || []).some(p=>filters.sources.includes(p.sourceId)||filters.sources.includes(p.publisher)))return null;
         if(filters.topics?.length&&!(article.topics || []).some(t=>filters.topics.includes(t)))return null;
@@ -286,7 +286,7 @@ export class SqlNewsArchive extends NewsArchive {
       for(const row of rows){
         const article=JSON.parse(row.payload_json||payload.get(row.rowid).payload_json),reasons=match(article);
         if(!reasons)throw new AppError('La proyección no coincide con su revisión inmutable.',503,'NEWS_SEARCH_PROJECTION_MISMATCH');
-        data.articles.push({...article,matchReasons:reasons});
+        data.articles.push({...editorialArticle(article),matchReasons:reasons});
         data.nextCursor=this.cursor(id,offset+data.articles.length);data.hasMore=true;
         if(wireSize(data)>maxBytes-1024){data.articles.pop();break;}
       }

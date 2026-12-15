@@ -30,7 +30,7 @@ test("canonical source catalog has the exact inventory split", () => {
   assert.equal(summary.enabledRss, 68);
   assert.equal(summary.disabledRss, 0);
   assert.equal(new Set(NEWS_SOURCE_CATALOG.entries.map((entry) => entry.sourceId)).size, 503);
-  assert.equal(NEWS_SOURCE_CATALOG.entries.every((entry) => entry.instrumentIds.length === 0), true);
+  assert.equal(NEWS_SOURCE_CATALOG.entries.every((entry) => !Object.hasOwn(entry, "instrumentIds")), true);
 });
 
 test("legacy RSS projection preserves order, URLs and enabled state", () => {

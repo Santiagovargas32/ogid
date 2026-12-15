@@ -8,7 +8,7 @@ import {
 } from "../services/awareness/awarenessCatalog.js";
 
 test("awareness catalog exposes one explicit admission state per unique HTTPS source", () => {
-  assert.equal(AWARENESS_SOURCE_CATALOG_VERSION, "1.1.0");
+  assert.equal(AWARENESS_SOURCE_CATALOG_VERSION, "2.0.0");
   assert.equal(new Set(AWARENESS_SOURCES.map((source) => source.sourceId)).size, AWARENESS_SOURCES.length);
   for (const source of AWARENESS_SOURCES) {
     assert.equal(["probing", "shadow", "active", "blocked"].includes(source.admissionState), true, source.sourceId);

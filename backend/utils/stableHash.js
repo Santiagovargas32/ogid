@@ -10,7 +10,7 @@ export function normalizeNewsFilters(input = {}) {
   for (const [key, value] of Object.entries(input)) {
     if (value === undefined || value === null || value === "") continue;
     if (Array.isArray(value)) {
-      const normalized = value.map(item => String(item).trim()).filter(Boolean).map(item => ["symbols", "countries"].includes(key) ? item.toUpperCase() : key === "instrumentIds" ? item.toLowerCase() : item);
+      const normalized = value.map(item => String(item).trim()).filter(Boolean).map(item => key === "countries" ? item.toUpperCase() : item);
       if (normalized.length) out[key] = [...new Set(normalized)].sort();
     } else if (["from", "to"].includes(key)) out[key] = new Date(value).toISOString();
     else out[key] = key === "q" ? String(value).trim().toLowerCase() : value;

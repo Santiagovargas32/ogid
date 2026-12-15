@@ -1,3 +1,4 @@
+import {pipelines,stages,providers,restoreEditorialQuotas} from './editorialScope.js';
 import {readMeta,writeMeta,sourceRow} from './sqlRepositories.js';
 
 import { randomUUID } from "node:crypto";
@@ -28,13 +29,13 @@ export class BusinessRuntime {
     this.stageStates.set(id,stage);this.emitStage(id,stage);
   }
   close(){this.newsCorpus?.close();this.services?.news.close();this.maintenanceNews?.close();this.maintenanceNews=null;}
-  restoreQuotas(){for(const [provider,saved]of Object.entries(this.load("provider-quota")?.providers || {})){apiQuotaTracker.ensureProvider(provider);Object.assign(apiQuotaTracker.providers[provider],saved);}}
+  restoreQuotas(){restoreEditorialQuotas(apiQuotaTracker,this.load("provider-quota"));}
   configure(input={}){
     this.analysisOnly=input.analysisOnly === true;
     if(!this.analysisOnly)writeMeta(this.db,'source.configurationEpoch',readMeta(this.db,'source.configurationEpoch',0)+1);
     if(input.requireImport&&!readMeta(this.db,"import.ready",false))throw new AppError("Ejecutar storage:migrate antes de activar el servicio SQL.",503,"STORAGE_IMPORT_REQUIRED");
-    if(!input.analysisOnly)this.db.prepare("UPDATE pipeline_runs SET status='failed',completed_at=?,error_code='STORAGE_RESTART_INTERRUPTED' WHERE status='running'").run(new Date().toISOString());
-    if(!input.analysisOnly)this.db.prepare("UPDATE pipeline_stage_state SET status='failed',updated_at=?,state_json=json_set(state_json,'$.status','failed','$.errorCode','STORAGE_RESTART_INTERRUPTED') WHERE status IN ('queued','running')").run(new Date().toISOString());
+    if(!input.analysisOnly)this.db.prepare("UPDATE pipeline_runs SET status='failed',completed_at=?,error_code='STORAGE_RESTART_INTERRUPTED' WHERE status='running' AND pipeline_id IN "+pipelines).run(new Date().toISOString());
+    if(!input.analysisOnly)this.db.prepare("UPDATE pipeline_stage_state SET status='failed',updated_at=?,state_json=json_set(state_json,'$.status','failed','$.errorCode','STORAGE_RESTART_INTERRUPTED') WHERE status IN ('queued','running') AND "+stages).run(new Date().toISOString());
     this.close();
     this.progress("storage","running",{reason:"configure.services"});
     apiQuotaTracker.reset(input.apiLimits || {});this.restoreQuotas();
@@ -66,7 +67,7 @@ export class BusinessRuntime {
     }
     const savedFeedStatus=this.load("rss-feeds");this.rssCursor=savedFeedStatus?.nextFeedOffset || 0;this.rssFeedStatuses=new Map(Object.entries(savedFeedStatus?.feeds || {}));
     this.services={news,rss,awareness:new SqlAwarenessStore(this.db)};
-    if(!this.analysisOnly){this.db.prepare("UPDATE pipeline_definitions SET storage_backend='sqlite'").run();writeMeta(this.db,"businessStorage","sqlite");}
+    if(!this.analysisOnly){this.db.prepare("UPDATE pipeline_definitions SET storage_backend='sqlite' WHERE pipeline_id IN "+pipelines).run();writeMeta(this.db,"businessStorage","sqlite");}
     this.progress("storage","running",{reason:"configure.coverage"});
     const coverage=news.coverage();this.progress("storage","completed",{reason:"configure.completed"});
     return {configured:true,coverage};
@@ -96,7 +97,7 @@ export class BusinessRuntime {
     }).immediate();
   }
   load(kind,options={}){
-    if(kind==='limits')return apiQuotaTracker.getSnapshot().filter(row=>['newsapi','gnews','mediastack','gdelt','rss'].includes(row.provider));
+    if(kind==='limits')return apiQuotaTracker.getSnapshot().filter(row=>providers.has(row.provider));
     if(kind==='provider-quota')return (this.quotaSnapshot ||= new ProviderQuotaSnapshot(this.db)).load();
     if(kind==="maintenance-inputs")return this.db.transaction(()=>({
       news:{...readMeta(this.db,"news.meta",{}),hasRecentNews:Boolean(this.db.prepare("SELECT 1 FROM articles INDEXED BY articles_projection_window WHERE published_at>=? AND published_at<=? LIMIT 1").get(new Date(Date.now()-48*3600000).toISOString(),new Date().toISOString()))},awareness:readMeta(this.db,"awareness.revision",0),

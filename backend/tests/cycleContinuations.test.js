@@ -9,7 +9,7 @@ import {CycleContinuations} from '../storage/cycleContinuations.js';
 import {StorageManager} from '../storage/StorageManager.js';
 import {storageOperationContract} from '../contracts/storageOperations.js';
 
-const intent={jobId:'cycle-1',scope:'news',phase:'financial-ingestion',input:{articles:[{id:'a',revision:3}],options:{backfill:false,trigger:'scheduled-news'}}};
+const intent={jobId:'cycle-1',scope:'news',phase:'ingestion',input:{articles:[{id:'a',revision:3}],options:{backfill:false,trigger:'scheduled-news'}}};
 function fixture(){
  const dir=mkdtempSync(join(tmpdir(),'ogid-continuations-')),file=join(dir,'ledger.sqlite');let db,time=1000,repo;
  const open=()=>{db=new Database(file);db.pragma('journal_mode=WAL');db.pragma('synchronous=FULL');migrate(db);repo=new CycleContinuations(db,{now:()=>time});};open();
@@ -21,7 +21,7 @@ test('exact intent survives real reopen, conflicts cannot overwrite it, and only
   assert.deepEqual(f.repo.admit(intent),admitted);
   assert.throws(()=>f.repo.admit({...intent,input:{articles:[]}}),{code:'STORAGE_IDEMPOTENCY_CONFLICT'});
   assert.throws(()=>f.repo.admit({...intent,jobId:'cycle-2'}),{code:'CONTINUATION_SCOPE_BUSY'});
-  assert.equal(f.repo.pending()[0].phase,'financial-ingestion');
+  assert.equal(f.repo.pending()[0].phase,'ingestion');
  }finally{f.close();}
 });
 test('phase effects, cursor and transition receipt roll back together; lost ACK replays once after reopen',()=>{
@@ -54,7 +54,7 @@ test('descriptor and pending pages stay bounded; malformed inputs never become a
   assert.throws(()=>f.repo.admit({...intent,input:'x'.repeat(65536)}),{code:'CONTINUATION_INPUT_TOO_LARGE'});
   for(const input of [{n:Infinity},{n:NaN},{missing:undefined},new Date(),{callback:()=>{}}])assert.throws(()=>f.repo.admit({...intent,input}),{code:'CONTINUATION_INVALID_INPUT'});
   assert.equal(f.repo.pending().length,0);
-  for(let i=0;i<70;i++)f.repo.admit({...intent,jobId:'cycle-'+String(i).padStart(3,'0'),scope:'source-'+i});
+  for(let i=0;i<70;i++)f.repo.admit({...intent,jobId:'cycle-'+String(i).padStart(3,'0'),scope:'rss:source-'+i});
   const first=f.repo.pending();assert.equal(first.length,64);assert.equal(f.repo.pending({after:first.at(-1).jobId}).length,6);
   assert.equal(storageOperationContract('continuation.advance').resourceClass,'commit');
   assert.equal(storageOperationContract('continuation.pending').pureRead,true);
@@ -77,7 +77,7 @@ test('real writer transport preserves intent, fence and exact transition across 
 test('pending internal pages stay bounded and exclude historical jobs',()=>{
  const f=fixture();try{
   f.db.prepare('INSERT INTO acquisition_jobs VALUES(?,?,?,?,?,?,?)').run('history','history','history','pending','1970-01-01','1970-01-01','{}');
-  for(let i=0;i<70;i++)f.repo.admit({...intent,jobId:'internal-'+i,scope:'source-'+i});
+  for(let i=0;i<70;i++)f.repo.admit({...intent,jobId:'internal-'+i,scope:'rss:source-'+i});
   const result=f.repo.pending();
   assert.equal(result.length,64);assert.equal(f.repo.pending({after:result.at(-1).jobId}).length,6);
   assert.ok(result.every(row=>row.jobId!=='history'));

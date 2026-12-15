@@ -129,7 +129,7 @@ function fixture(t){
   assert.equal(db.pragma('synchronous',{simple:true}),2);
   demoNews(db,'demo.seed');
   const jobs=new CycleContinuations(db,{now});
-  jobs.admit({jobId,scope:'news',phase:'fixture',input:{index:0}});
+  jobs.admit({jobId,scope:'news',phase:'archive',input:{index:0}});
   const receipt={...jobs.claim({jobId,owner:'only'}),transitionId:'first',phase:'stored'};
   jobs.advance(receipt);
   pressure.observe(healthy);

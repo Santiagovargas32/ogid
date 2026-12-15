@@ -1,6 +1,6 @@
 // Registro compartido: contratos de transporte, permisos e inventario API→MCP.
 // Sin imports de runtime ni secretos. Los parámetros son valores tipados; nunca URLs/rutas libres.
-export const OPERATIONS_VERSION = "2.0.0";
+export const OPERATIONS_VERSION = "3.0.0";
 import {DOSSIER_PROPOSE,DOSSIER_REVIEW} from '../services/news/sourceDossierSchema.js';
 import {SOURCE_IMPORT_PROPERTIES,SOURCE_IMPORT_REQUIRED} from '../services/news/sourceAssessmentSchema.js';
 import {COMPARISON_REVIEW_PROPERTIES,COMPARISON_REVIEW_REQUIRED} from '../services/news/comparisonSchema.js';
@@ -17,7 +17,7 @@ const countries = array(country);
 const limit = int(1, 100);
 const intel = { countries: array({ type: "string", pattern: "^(ALL|[A-Z]{2})$" }), sources: array(str(40)), limit: int(1,200), order: choice("critical", "recent"), q: str(200), page: int(1,10000), windowHours: int(1,720), includeOlder: { type: "boolean" } };
 const awareness = { domain: array(choice("macro", "regulatory", "geopolitical", "security")), kinds: array(choice("macro_scheduled", "macro_release", "regulatory_filing", "official_security_release", "maritime_alert")), status: array(choice("scheduled", "live", "released", "updated", "cancelled")), countries, from: date, to: date, limit };
-export const NEWS_SEARCH_PARAMS = { countries, q: str(200), topics: array(str(64), 20), sectors: array(str(64), 20), sources: array(str(128), 30), providers: array(str(40), 20), from: date, to: date, timeField: choice("publishedAt", "updatedAt", "receivedAt", "archiveChangedAt"), limit, cursor: str(2048), maxBytes: int(4096, 524288) };
+export const NEWS_SEARCH_PARAMS = { countries, q: str(200), topics: array(str(64), 20), sources: array(str(128), 30), providers: array(str(40), 20), from: date, to: date, timeField: choice("publishedAt", "updatedAt", "receivedAt", "archiveChangedAt"), limit, cursor: str(2048), maxBytes: int(4096, 524288) };
 function schema(properties = {}, required = []) { return { type: "object", properties, required, additionalProperties: false }; }
 function op(id, method, path, parameters = {}, options = {}) {
   return Object.freeze({ ...options, id, method, path, parameters: schema(parameters, options.required || []), body: options.body ? schema(options.body, options.bodyRequired || []) : null,

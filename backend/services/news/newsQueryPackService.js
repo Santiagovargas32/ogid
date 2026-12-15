@@ -16,7 +16,7 @@ function deriveLegacyEditorialPacks(rawValue = {}) {
 
   return sanitizePackMap(
     Object.fromEntries(
-      Object.entries(rawValue).filter(([key]) => !["editorial", "marketsignals"].includes(String(key || "").toLowerCase()))
+      Object.entries(rawValue).filter(([key, value]) => typeof value === "string" && !["editorial","marketsignals"].includes(key.toLowerCase()))
     )
   );
 }

@@ -45,7 +45,7 @@ test('absent archive, exhausted SSD and critical PSI preserve revisions, cursor 
   const items=await manager.request('demo.seed');
   assert.equal(items.length,12);assert.equal(items.filter(v=>v.synthetic&&v.revision===2).length,1);
   const jobId='case-1';
-  await manager.request('continuation.admit',{jobId,scope:'news',phase:'fixture',input:{index:0}});
+  await manager.request('continuation.admit',{jobId,scope:'news',phase:'ingestion',input:{index:0}});
   const receipt={...await manager.request('continuation.claim',{jobId,owner:'only'}),transitionId:'test',complete:true,phase:'done'};
   await f.update({availableBytes:20*2**30+1});
   await assert.rejects(manager.request('continuation.advance',receipt),refused);

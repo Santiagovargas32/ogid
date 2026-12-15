@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 export const NEWS_SOURCE_CATALOG_SCHEMA_VERSION = 1;
-export const NEWS_SOURCE_CATALOG_VERSION = "1.2.0";
+export const NEWS_SOURCE_CATALOG_VERSION = "2.0.0";
 export const NEWS_SOURCE_CATALOG_METHOD_VERSION = "news-source-catalog-v1";
 
 const RSS_SOURCE_ROWS = Object.freeze([
@@ -87,7 +87,7 @@ const GENERATED_TOPIC_TERMS = Object.freeze([
 
 const REQUIRED_FIELDS = Object.freeze([
   "sourceId", "type", "name", "publisher", "hostname", "role", "topics", "countries", "languages",
-  "instrumentIds", "priority", "enabled", "status", "expectedCadence", "licensePolicy", "contentPolicy",
+  "priority", "enabled", "status", "expectedCadence", "licensePolicy", "contentPolicy",
   "verifiedAt", "provenance", "healthPolicy"
 ]);
 const TYPES = new Set(["rss", "generated_search", "discovery"]);
@@ -133,7 +133,7 @@ function sourceIdentity(entry) {
 
 function baseMetadata({ priority, cadenceMs, policyId }) {
   return {
-    topics: [], countries: [], languages: ["en"], instrumentIds: [], priority,
+    topics: [], countries: [], languages: ["en"], priority,
     status: "configured", expectedCadence: { minPollIntervalMs: cadenceMs },
     licensePolicy: "unverified", contentPolicy: "headline-summary-link-out", verifiedAt: null,
     provenance: {
@@ -180,7 +180,7 @@ export function validateNewsSourceCatalog(catalog) {
     if (missing.length) throw new Error(`invalid-news-source:${entry?.sourceId || "unknown"}:missing-${missing.join(",")}`);
     if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(entry.sourceId) || ids.has(entry.sourceId)) throw new Error(`invalid-or-duplicate-source-id:${entry.sourceId}`);
     if (!TYPES.has(entry.type) || !ROLES.has(entry.role)) throw new Error(`invalid-news-source-type-or-role:${entry.sourceId}`);
-    const listFields = [entry.topics, entry.countries, entry.languages, entry.instrumentIds];
+    const listFields = [entry.topics, entry.countries, entry.languages];
     if (!listFields.every((values) => Array.isArray(values)
       && values.every((value) => typeof value === "string" && value.trim())
       && new Set(values).size === values.length)) {
@@ -271,7 +271,7 @@ function legacyFeed(entry) {
   const url = entry.type === "generated_search" ? renderGeneratedSearchUrl(entry) : entry.url;
   return {
     sourceId: entry.sourceId, type: entry.type, label: entry.name, publisher: entry.publisher, role: entry.role,
-    topics: [...(entry.topics || [])], instrumentIds: [...(entry.instrumentIds || [])], url,
+    topics: [...(entry.topics || [])], url,
     disabled: !entry.enabled, reason: entry.disabledReason || (!entry.enabled ? entry.status : null),
     generated: entry.type === "generated_search", priority: entry.priority,
     minPollIntervalMs: entry.expectedCadence.minPollIntervalMs, queryDefinition: entry.queryDefinition || null,

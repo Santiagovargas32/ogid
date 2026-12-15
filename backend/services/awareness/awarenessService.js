@@ -249,7 +249,6 @@ export class AwarenessService {
           content: event.summary,
           url: event.canonicalUrl,
           publishedAt: event.publishedAt,
-          instrumentIds: event.instrumentIds || [],
           provenance: {
             ...event.provenance,
             awarenessEventId: event.eventId,

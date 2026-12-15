@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile, copyFile, chmod, readdir, statfs, stat } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, copyFile, chmod, statfs, stat } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import {onArchiveVolume} from './volumeGuard.js';
@@ -22,10 +22,8 @@ export async function backupLegacy(paths, directory, maxBytes=Number.MAX_SAFE_IN
   await mkdir(directory,{recursive:true,mode:0o700});const files=[],manifest=[];
   for(const [kind,value] of Object.entries(paths)) {
     if(['snapshots','audits'].includes(kind))files.push(...Object.entries(value).map(([name,p])=>[name,p]));
-    else if(kind!=='candlesDir')files.push([kind,value]);
+    else if(['news','research','alerts'].includes(kind))files.push([kind,value]);
   }
-  async function walk(dir){if(!dir)return;try{for(const e of await readdir(dir,{withFileTypes:true})){const p=path.join(dir,e.name);if(e.isDirectory())await walk(p);else if(e.isFile()&&/\.jsonl?$/.test(p))files.push(['market',p]);}}catch(e){if(e.code!=='ENOENT')throw e;}}
-  await walk(paths.candlesDir);
   for(const [kind,source]of files){
     if(!source)continue;let bytes;
     try{

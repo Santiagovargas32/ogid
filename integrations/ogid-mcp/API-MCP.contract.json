@@ -1,5 +1,5 @@
 {
-  "contractVersion": "2.0.0",
+  "contractVersion": "3.0.0",
   "routes": 30,
   "operations": [
     {
@@ -2644,17 +2644,6 @@
             "maxLength": 200
           },
           "topics": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 64
-            },
-            "minItems": 1,
-            "maxItems": 20,
-            "uniqueItems": true
-          },
-          "sectors": {
             "type": "array",
             "items": {
               "type": "string",

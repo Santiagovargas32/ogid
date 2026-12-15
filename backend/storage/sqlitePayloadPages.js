@@ -1,5 +1,5 @@
 import {RUNTIME_POLICY} from '../config/runtimePolicy.js';
-// Versioned, byte-bounded payload reads shared by immutable news and candle windows.
+// Versioned, byte-bounded payload reads shared by immutable news windows.
 export class PayloadCache {
   constructor(maxBytes=64*1024*1024){if(!Number.isSafeInteger(maxBytes) || maxBytes<0)throw Error('Invalid news payload cache budget');this.maxBytes=maxBytes;this.rows=new Map();this.bytes=0;this.hits=0;this.misses=0;this.evictions=0;}
   key(table,row){

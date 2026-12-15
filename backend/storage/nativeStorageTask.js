@@ -16,9 +16,9 @@ async function execute({databasePath,operation,input,requestId,configuration,tar
     } finally {db.close();}
   }
   if(operation==='file.inputs'){
-    const {lstatSync,readFileSync,opendirSync,realpathSync}=await import('node:fs');
-    const {join,resolve}=await import('node:path');
-    const files=new Map(),candles=[],paths=input.paths??{};
+    const {lstatSync,readFileSync,realpathSync}=await import('node:fs');
+    const {resolve}=await import('node:path');
+    const files=new Map(),paths=input.paths??{};
     let count=0,remaining=16*2**20;
     function inspect(name){
       if(!name)return;
@@ -35,22 +35,8 @@ async function execute({databasePath,operation,input,requestId,configuration,tar
       if(body.length!==s.size)throw Error('Legacy input changed');
       files.set(name,body.toString('utf8'));remaining-=s.size;
     }
-    function walk(dir,depth=0){
-      if(!inspect(dir))return;
-      if(depth>8)throw Error('Legacy tree too deep');
-      const entries=opendirSync(dir);
-      try{
-        for(let e;(e=entries.readSync());){
-          if(++count>1024)throw Error('Legacy inventory too large');
-          const file=join(dir,e.name);
-          if(e.isDirectory())walk(file,depth+1);
-          else if(e.isFile()&&file.endsWith('.jsonl')){add(file);candles.push(file);}
-        }
-      }finally{entries.closeSync();}
-    }
-    for(const name of [paths.news,paths.research,paths.alerts,...Object.values(paths.snapshots??{}),...Object.values(paths.audits??{})])add(name);
-    walk(paths.candlesDir);
-    return {files,candles};
+    add(paths.news);
+    return {files};
   }
   if(operation==='file.measure'){
     const {lstatSync,realpathSync,statSync}=await import('node:fs');

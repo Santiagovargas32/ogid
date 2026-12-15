@@ -1,3 +1,4 @@
+import {editorialEvent} from '../services/news/editorialData.js';
 import { AwarenessStore, AWARENESS_RETENTION_MS } from "../services/awareness/awarenessStore.js";
 import { readMeta, writeMeta, sourceRow } from "./sqlRepositories.js";
 import { parseAwarenessSource } from "../services/awareness/awarenessParsers.js";
@@ -13,7 +14,7 @@ export function loadAwarenessProjection(db,{now=Date.now(),limit=1000}={}) {
     const event=db.prepare("SELECT payload_json FROM awareness_events WHERE event_id=?");
     return {
       revision:readMeta(db,"awareness.revision",0),
-      events:ids.map(id=>JSON.parse(event.get(id).payload_json)),
+      events:ids.map(id=>editorialEvent(JSON.parse(event.get(id).payload_json))),
       sourceStatus:db.prepare("SELECT payload_json FROM awareness_source_status").all().map(row=>JSON.parse(row.payload_json)),
       polls:db.prepare("SELECT source_id,diagnostics_json AS payload_json FROM source_polls WHERE completed_at>=? ORDER BY completed_at").all(new Date(now-7*86400000).toISOString()).map(row=>{const value=JSON.parse(row.payload_json);return {sourceId:row.source_id,poll:value.poll || value};})
     };
@@ -29,7 +30,7 @@ export class SqlAwarenessStore extends AwarenessStore {
     this.events = {
       get: id => {
         const row = db.prepare("SELECT payload_json FROM awareness_events WHERE event_id=?").get(id);
-        return row ? JSON.parse(row.payload_json) : undefined;
+        return row ? editorialEvent(JSON.parse(row.payload_json)) : undefined;
       },
       set: (_id, event) => {
         const sourceId = event.source.sourceId;
@@ -43,7 +44,7 @@ export class SqlAwarenessStore extends AwarenessStore {
   }
 
   *values() {
-    for (const row of this.db.prepare("SELECT payload_json FROM awareness_events").iterate()) yield JSON.parse(row.payload_json);
+    for (const row of this.db.prepare("SELECT payload_json FROM awareness_events").iterate()) yield editorialEvent(JSON.parse(row.payload_json));
   }
 
   parseSource(body, source, options) {

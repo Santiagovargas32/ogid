@@ -57,7 +57,7 @@ function newsItem(value) {
 }
 function event(value) {
   return {
-    ...pick(value, ["schemaVersion", "eventId", "revision", "kind", "domains", "status", "scheduledAt", "publishedAt", "observedAt", "updatedAt", "countries", "sectors", "assetClasses", "importance", "importanceMethod", "claimStatus", "dataMode", "relatedSources"]),
+    ...pick(value, ["schemaVersion", "eventId", "revision", "kind", "domains", "status", "scheduledAt", "publishedAt", "observedAt", "updatedAt", "countries", "importance", "importanceMethod", "claimStatus", "dataMode", "relatedSources"]),
     title: text(value.title, 500), summary: text(value.summary, 500), canonicalUrl: safeUrl(value.canonicalUrl),
     source: source(value.source), provenance: provenance(value.provenance)
   };

@@ -1,7 +1,7 @@
 import {createLogger} from '../utils/logger.js';
 const log=createLogger('backend/pipeline');
 import { performance } from 'node:perf_hooks';
-const RECOVERABLE=new Set(['STORAGE_RESOURCE_PRESSURE','SQLITE_BUSY','STORAGE_BACKPRESSURE','STORAGE_QUEUE_TIMEOUT','STORAGE_READ_TIMEOUT','STORAGE_ANALYSIS_UNAVAILABLE','YAHOO_TIMEOUT','REQUEST_TIMEOUT']);
+const RECOVERABLE=new Set(['STORAGE_RESOURCE_PRESSURE','SQLITE_BUSY','STORAGE_BACKPRESSURE','STORAGE_QUEUE_TIMEOUT','STORAGE_READ_TIMEOUT','STORAGE_ANALYSIS_UNAVAILABLE','REQUEST_TIMEOUT']);
 export class PipelineMonitor {
   constructor({ publish=()=>{},persist=null }={}) {this.stages=new Map();this.tasks=new Map();this.publish=publish;this.persist=persist;this.pending=new Set();this.policies=new Map([['storage',{kind:'initialization'}]]);}
   register(id, {kind = 'periodic', staleMs = 600000} = {}) {

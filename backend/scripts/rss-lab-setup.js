@@ -10,6 +10,9 @@ export function applyRssLabEnvironment({ env = process.env, fetchImpl = globalTh
   const port = boundedInteger(env.PORT, 8081, { min: 1, max: 65_535 });
   const timeoutMs = boundedInteger(env.NEWS_TIMEOUT_MS, 8_000, { min: 500, max: 15_000 });
 
+  for (const key of Object.keys(env)) {
+    if (/^(MARKET_|TWELVE_|TWELVEDATA_|YAHOO_|IMPACT_)/.test(key)) delete env[key];
+  }
   Object.assign(env, {
     NODE_ENV: "test",
     PORT: String(port),
@@ -19,9 +22,6 @@ export function applyRssLabEnvironment({ env = process.env, fetchImpl = globalTh
     GNEWS_API_KEY: "",
     MEDIASTACK_API_KEY: "",
     YOUTUBE_API_KEY: "",
-    MARKET_TWELVE_API_KEY: "",
-    TWELVE_DATA_API_KEY: "",
-    TWELVEDATA_API_KEY: "",
     NEWS_PROVIDERS: "rss",
     NEWS_RSS_FEEDS: serializeRssLabFeeds(feeds),
     NEWS_RSS_DISABLED_FEEDS: "",
@@ -38,12 +38,6 @@ export function applyRssLabEnvironment({ env = process.env, fetchImpl = globalTh
     MANUAL_REFRESH_COOLDOWN_MS: "300000",
     MANUAL_REFRESH_PER_CLIENT_WINDOW_MS: "3600000",
     MANUAL_REFRESH_PER_CLIENT_MAX: "4",
-    MARKET_PROVIDER: "",
-    MARKET_PROVIDER_FALLBACK: "",
-    MARKET_TICKERS: "",
-    MARKET_HISTORY_PERSIST: "0",
-    MARKET_DAILY_CANDLES_ENABLED: "0",
-    MARKET_INTRADAY_CANDLES_ENABLED: "0"
   });
 
   globalThis.fetch = createRssLabFetchGuard({ feeds, fetchImpl });
@@ -61,5 +55,4 @@ process.stderr.write(`${JSON.stringify({
   feedCount: profile.feeds.length,
   hosts: [...new Set(profile.feeds.map((feed) => feed.hostname))],
   backgroundRefresh: false,
-  marketProvider: null
 })}\n`);

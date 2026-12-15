@@ -34,61 +34,10 @@ const appState = {
       }
     }
   },
-  insights: [],
-  predictions: {
-    updatedAt: null,
-    inputMode: "fallback",
-    sectors: [],
-    tickers: []
-  },
-  timeseries: [],
-  market: {
-    quotes: {},
-    timeseries: {},
-    sourceMode: "fallback",
-    updatedAt: null,
-    revision: null,
-    session: {
-      open: false,
-      state: "closed",
-      checkedAt: null,
-      timezone: "America/New_York"
-    }
-  },
-  impact: {
-    items: [],
-    windowMin: 120,
-    updatedAt: null,
-    sectorBreakdown: [],
-    scatterPoints: []
-  },
-  impactHistory: []
+  insights: []
 };
 
 const subscribers = new Set();
-
-function mergeMarketPayload(previousMarket = {}, nextMarket = {}) {
-  const merged = {
-    ...previousMarket,
-    ...nextMarket
-  };
-
-  if (nextMarket.quotes && typeof nextMarket.quotes === "object") {
-    merged.quotes = {
-      ...(previousMarket.quotes || {}),
-      ...nextMarket.quotes
-    };
-  }
-
-  if (nextMarket.timeseries && typeof nextMarket.timeseries === "object") {
-    merged.timeseries = {
-      ...(previousMarket.timeseries || {}),
-      ...nextMarket.timeseries
-    };
-  }
-
-  return merged;
-}
 
 function notify() {
   const snapshot = structuredClone(appState);
@@ -115,21 +64,6 @@ function applyPayload(payload = {}) {
   }
   if (Array.isArray(payload.insights)) {
     appState.insights = payload.insights;
-  }
-  if (payload.predictions && typeof payload.predictions === "object") {
-    appState.predictions = payload.predictions;
-  }
-  if (Array.isArray(payload.timeseries)) {
-    appState.timeseries = payload.timeseries;
-  }
-  if (payload.market && typeof payload.market === "object") {
-    appState.market = mergeMarketPayload(appState.market, payload.market);
-  }
-  if (payload.impact && typeof payload.impact === "object") {
-    appState.impact = payload.impact;
-  }
-  if (Array.isArray(payload.impactHistory)) {
-    appState.impactHistory = payload.impactHistory;
   }
 }
 

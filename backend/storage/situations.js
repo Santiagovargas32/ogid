@@ -1,3 +1,4 @@
+import {editorialEvent} from '../services/news/editorialData.js';
 import {randomUUID} from 'node:crypto';
 import {stableHash} from '../utils/stableHash.js';
 import {AppError} from '../utils/error.js';
@@ -166,12 +167,12 @@ export class SituationStore{
    verification:'unverified',occurredAt:null,location:{mentions:v.locations||[],method:'textual-place-alias; occurrence-not-established',precision:'mentioned-place'},sourceUrl:safeUrl(v.url),summary:'',severity,synthetic,dataMode:content?.data_mode||'observed',eligible:Boolean(v.eventType)&&v.classificationStatus==='evaluated'&&!synthetic};
  }
  awarenessVersion(row){
-  const e=parse(row.payload_json),sourceId=e.source?.sourceId||row.source_id;
+  const e=editorialEvent(parse(row.payload_json)),sourceId=e.source?.sourceId||row.source_id;
   const synthetic=Boolean(e.synthetic||e.provenance?.synthetic||['synthetic','fallback','seeded'].includes(e.dataMode));
-  const eligible=!synthetic&&AWARENESS_SOURCES.some(s=>s.sourceId===sourceId&&s.admissionState==='active')&&['official_security_release','maritime_alert','market_moving_news'].includes(e.kind)&&['released','updated','cancelled'].includes(e.status);
+  const eligible=!synthetic&&AWARENESS_SOURCES.some(s=>s.sourceId===sourceId&&s.admissionState==='active')&&['official_security_release','maritime_alert','natural_hazard'].includes(e.kind)&&['released','updated','cancelled'].includes(e.status);
   return {sourceId:row.event_id,sourceRevision:row.revision,contextKey:`awareness:${row.event_id}`,title:clean(e.title),summary:clean(e.summary,1000),sourceUrl:safeUrl(e.canonicalUrl||e.url),publisherId:null,originChainId:null,
    publishedAt:date(e.publishedAt),receivedAt:date(e.observedAt)||row.available_at,occurredAt:null,location:{reported:e.location||null,method:'attributed-source-location; occurrence-not-established',precision:e.location?.precision||'unknown'},
-   modality:e.status==='cancelled'?'retracted':'reported',classificationStatus:'official-source-claim',eventType:e.kind,verification:e.status==='cancelled'?'corrected':'official-claim',severity:e.importance||'medium',countries:e.countries||[],instrumentIds:e.instrumentIds||[],officialSourceId:sourceId,synthetic,dataMode:e.dataMode||'observed',stale:Boolean(e.provenance?.stale),eligible};
+   modality:e.status==='cancelled'?'retracted':'reported',classificationStatus:'official-source-claim',eventType:e.kind,verification:e.status==='cancelled'?'corrected':'official-claim',severity:e.importance||'medium',countries:e.countries||[],officialSourceId:sourceId,synthetic,dataMode:e.dataMode||'observed',stale:Boolean(e.provenance?.stale),eligible};
  }
  context(key,v){
   const old=this.db.prepare('SELECT entity_id FROM situation_contexts WHERE context_key=?').get(key);if(old)return old.entity_id;
@@ -225,7 +226,7 @@ export class SituationStore{
   const revision=(priorRow?.revision||0)+1,at=iso(this.now());
   const payload={alertId,revision,sourceRevision:v.sourceRevision,title:clean(v.title),summary:clean(v.summary,1000),sourceId:v.officialSourceId||v.publisherId||stream,url:v.sourceUrl,
    publishedAt:v.publishedAt||null,receivedAt:v.receivedAt||null,updatedAt:at,changedAt:at,availableAt:availableAt||at,occurredAt:null,verification:v.verification||'unverified',assessment:'deterministic',severity:v.severity,
-   countries:v.countries||v.entities||[],instrumentIds:v.instrumentIds||[],evidenceIds:stream==='news'?[`news:${v.sourceId}:${v.sourceRevision}`]:[],situationId:domain.id,
+   countries:v.countries||v.entities||[],evidenceIds:stream==='news'?[`news:${v.sourceId}:${v.sourceRevision}`]:[],situationId:domain.id,
    changeKind:domain.changeKind,historical,modality:v.modality||'unknown',publisherId:v.publisherId||null,originChainId:v.originChainId||null,corroboration:'not-established',synthetic:v.synthetic,dataMode:v.dataMode,stale:v.stale||false,
    ...(!v.eligible?{title:prior.title,summary:prior.summary,url:prior.url,evidenceIds:prior.evidenceIds||[],verification:'needs-review',severity:'unknown',qualityReason:'source-ineligible'}:{}),
    ...(prior?.agentAssessment?{previousAgentAssessment:{...prior.agentAssessment,current:false,reason:'source-revised'}}:{})};

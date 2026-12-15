@@ -62,7 +62,7 @@ function buildStateSnapshot() {
   };
 }
 
-test("map layer service exposes the registry-first 45-layer config", () => {
+test("map layer service exposes the registry-first 43-layer config", () => {
   const service = new MapLayerService({
     stateManager: {
       getSnapshot: () => buildStateSnapshot(),
@@ -75,7 +75,8 @@ test("map layer service exposes the registry-first 45-layer config", () => {
 
   const config = service.getConfig();
   assert.equal(config.engine.default, "leaflet");
-  assert.equal(config.layers.length, 45);
+  assert.equal(config.layers.length, 43);
+  assert.ok(config.layers.every(l => !['commodity_prices','prediction_markets','financial_shocks'].includes(l.id)));
   assert.ok(config.presets.some((preset) => preset.id === "MENA"));
   assert.ok(config.timeWindows.some((window) => window.id === "7d"));
 });

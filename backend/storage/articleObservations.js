@@ -1,3 +1,4 @@
+import {editorialArticle} from '../services/news/editorialData.js';
 import {createHash} from 'node:crypto';
 import {splitObservationClocks,restoreObservationClocks} from './observationClocks.js';
 const hash=value=>createHash('sha256').update(value).digest('hex');
@@ -13,12 +14,12 @@ export function articleObservation(previousPayload,article){
 }
 
 export function restoreArticleObservation(payload,observation){
- if(!observation)return JSON.parse(payload);
+ if(!observation)return editorialArticle(JSON.parse(payload));
  try{
   const body=JSON.parse(payload);
   if(body.id!==observation.article_id||body.revision!==observation.article_revision||hash(payload)!==observation.base_sha256)throw incomplete();
   const restored=restoreObservationClocks(JSON.parse(splitObservationClocks(payload).payload),JSON.parse(observation.clocks_json));
   if(restored.archiveLastSeenAt!==observation.last_seen_at||hash(JSON.stringify(restored))!==observation.record_sha256)throw incomplete();
-  return restored;
+  return editorialArticle(restored);
  }catch{throw incomplete();}
 }

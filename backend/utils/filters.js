@@ -39,11 +39,6 @@ export function parseSources(rawValue, defaults = ["newsapi", "gnews", "mediasta
   return filtered.length ? [...new Set(filtered)] : [...defaults];
 }
 
-export function parseTickers(rawValue, defaults = []) {
-  const normalized = normalizeCsv(rawValue).map((value) => value.toUpperCase());
-  return normalized.length ? [...new Set(normalized)] : [...defaults];
-}
-
 export function parsePositiveInt(rawValue, fallback, { min = 1, max = Number.MAX_SAFE_INTEGER } = {}) {
   const parsed = Number.parseInt(String(rawValue ?? ""), 10);
   if (!Number.isFinite(parsed)) {
@@ -101,22 +96,6 @@ export function filterInsightsByCountries(insights = [], countries = []) {
   return insights.filter((insight) => (insight.iso2 ? set.has(insight.iso2) : false));
 }
 
-export function filterImpactByCountries(impact = { items: [] }, countries = []) {
-  if (!countries.length) {
-    return impact;
-  }
-
-  const set = new Set(countries);
-  const items = (impact.items || []).filter((item) =>
-    (item.linkedCountries || []).some((iso2) => set.has(iso2))
-  );
-
-  return {
-    ...impact,
-    items
-  };
-}
-
 export function filterMapAssetsByCountries(mapAssets = { staticPoints: [], movingSeeds: [] }, countries = []) {
   if (!countries.length) {
     return mapAssets;
@@ -153,16 +132,14 @@ export function applyCountryFilter(snapshot, countries = []) {
   const filteredHotspots = filterHotspotsByCountries(snapshot.hotspots, countries);
   const filteredCountries = filterCountriesMap(snapshot.countries, countries);
   const filteredInsights = filterInsightsByCountries(snapshot.insights, countries);
-  const filteredImpact = filterImpactByCountries(snapshot.impact || { items: [] }, countries);
   const filteredMapAssets = filterMapAssetsByCountries(snapshot.mapAssets || { staticPoints: [], movingSeeds: [] }, countries);
 
   return {
-    ...snapshot,
+    meta: snapshot.meta,
     news: filteredNews,
     hotspots: filteredHotspots,
     countries: filteredCountries,
     insights: filteredInsights,
-    impact: filteredImpact,
     mapAssets: filteredMapAssets
   };
 }

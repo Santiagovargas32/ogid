@@ -1,3 +1,4 @@
+import {restoreEditorialQuotas} from './editorialScope.js';
 import {PollAdmissionCoordinator} from './awarenessAdmission.js';
 import { createLogger } from "../utils/logger.js";
 import { stableHash } from "../utils/stableHash.js";
@@ -62,7 +63,7 @@ export class PipelinePersistence {
     const startupTimeoutMs=this.manager.options?.startupTimeoutMs ?? RUNTIME_POLICY.storage.startupTimeoutMs;
     const load=kind=>this.manager.request("runtime.load",{kind},{timeoutMs:startupTimeoutMs,queueTimeoutMs:startupTimeoutMs});
     const [awareness,quotas]=await Promise.all([load("awareness"),load("provider-quota")]);
-    if(quotas?.providers)for(const [provider,saved]of Object.entries(quotas.providers)){quotaTracker.ensureProvider(provider);Object.assign(quotaTracker.providers[provider],saved);}
+    restoreEditorialQuotas(quotaTracker,quotas);
     quotaTracker.persist=()=>this.save("provider-quota",{version:1,providers:Object.fromEntries(Object.entries(quotaTracker.providers).map(([provider,s])=>[provider,Object.fromEntries(["events","headerLimit","headerRemaining","apiCreditsUsed","apiCreditsLeft","lastCallAt","lastStatus"].map(k=>[k,s[k]]))]))});
     if(awareness){awarenessStore.events=new Map((awareness.events || []).map(e=>[e.eventId,e]));for(const s of awareness.sourceStatus || [])awarenessStore.sourceStatuses.set(s.sourceId,s);awarenessStore.revision=awareness.revision || 0;for(const {sourceId,poll}of awareness.polls || []){if(!awarenessStore.pollHistories.has(sourceId))awarenessStore.pollHistories.set(sourceId,[]);awarenessStore.pollHistories.get(sourceId).push(poll);}}
     // Only the active Awareness projection stays in memory; audit/poll rows live in SQL.

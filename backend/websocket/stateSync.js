@@ -19,7 +19,7 @@ export class StateSync {
     for(const resource of this.keys())this.serialized.set(resource,this.capture(resource));
     this.trim();
   }
-  keys(){return this.stateManager.getSyncKeys?.() || Object.keys(this.stateManager.getSnapshot()).filter(key=>!['admin','signalCorpus','marketSignalCorpus'].includes(key));}
+  keys(){return this.stateManager.getSyncKeys?.() || Object.keys(this.stateManager.getSnapshot()).filter(key=>!['admin','signalCorpus'].includes(key));}
   capture(resource) {
     const started=performance.now();
     const value=this.stateManager.getSyncResource ? this.stateManager.getSyncResource(resource) : this.stateManager.getSnapshot()[resource];
@@ -52,7 +52,7 @@ export class StateSync {
       const value=this.stateManager.getSyncResource?this.stateManager.getSyncResource(key):this.stateManager.getSnapshot()[key];
       const compact=compactResource(key,value);
       if(compact===undefined || key==='pipelineStatus')continue;
-      const semantic=key==='market'?{...compact,updatedAt:undefined,revision:undefined,session:{...compact.session,checkedAt:undefined}}:
+      const semantic=
         key==='meta'?{...compact,lastRefreshAt:undefined,refreshStatus:undefined}:compact;
       const fingerprint=hash(JSON.stringify(semantic));
       if(this.dashboardFingerprints.get(key)!==fingerprint){this.dashboardFingerprints.set(key,fingerprint);this.dashboardVersions[key]=this.revision;}

@@ -1,3 +1,4 @@
+import {editorialArticle,editorialContext} from '../news/editorialData.js';
 import { AtomicJsonWriter } from "../shared/atomicJsonWriter.js";
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -63,14 +64,10 @@ export function projectNewsContext(snapshot, observedAt) {
   return {
     bucket: observedAt.slice(0, 13), observedAt,
     dataAsOf: snapshot.meta?.lastRefreshAt || null,
-    quality: snapshot.meta?.dataQuality || {},
+    quality: editorialContext({quality:snapshot.meta?.dataQuality || {}}).quality,
     risks: Object.fromEntries(Object.entries(snapshot.countries || {}).map(([iso, country]) => [
       iso, {score: country.score ?? null, level: country.level || null, updatedAt: country.updatedAt || null}
     ])),
-    impacts: (snapshot.impact?.items || []).slice(0, 100).map(item => ({
-      ticker: item.ticker, eventScore: item.eventScore ?? null, impactScore: item.impactScore ?? null,
-      linkedArticles: item.linkedArticles || [], level: item.level || null
-    }))
   };
 }
 
@@ -88,8 +85,8 @@ export class NewsArchive {
     try {
       const data = JSON.parse(readFileSync(this.path, "utf8"));
       if (data.schemaVersion !== "news-archive-v1" || !Array.isArray(data.articles)) throw new Error("invalid-archive-schema");
-      this.records = new Map(data.articles.map(article => [article.id, article]));
-      this.history = new Map((data.history || []).map(row => [row.bucket, row]));
+      this.records = new Map(data.articles.map(article => [article.id, editorialArticle(article)]));
+      this.history = new Map((data.history || []).map(row => [row.bucket, editorialContext(row)]));
       this.revision = data.revision || 0; this.startedAt = data.startedAt; this.lastIngestAt = data.lastIngestAt || null; this.capacityPrunedAt = data.capacityPrunedAt || null;
       this.recoveryStatus = "restored";
     } catch (error) {
@@ -109,7 +106,7 @@ export class NewsArchive {
       if (bounded.length >= this.maxItems || bytes + size > this.maxBytes) { this.capacityPrunedAt = new Date(this.now()).toISOString(); continue; }
       bytes += size; bounded.push(article);
     }
-    this.records = new Map(bounded.map(article => [article.id, article]));
+    this.records = new Map(bounded.map(article => [article.id, editorialArticle(article)]));
     for (const [key, row] of this.history) if (temporal(row.observedAt) < cutoff) this.history.delete(key);
   }
   ingest(values = [], { lane = "editorial", awarenessMode = "off" } = {}) {
@@ -118,7 +115,7 @@ export class NewsArchive {
       if (!allowedArticle(raw)) continue;
       const classified = classifyRssArticle(raw);
       const article = permittedArticle({ ...raw, ...resolveEditorialIdentity(raw), classification:classified.classification, threatLevel:raw.threatLevel || classified.threatLevel, sourceId: raw.sourceId || raw.source?.sourceId || raw.provenance?.sourceId, sourceName: raw.sourceName || raw.source?.name,
-        publisher: raw.publisher || raw.source?.publisher, topics: raw.topics || raw.source?.topics, instrumentIds: raw.instrumentIds || raw.source?.instrumentIds }, now);
+        publisher: raw.publisher || raw.source?.publisher, topics: raw.topics || raw.source?.topics }, now);
       if (!article.title) continue;
       const legacyUrl=legacyCanonicalUrl(article.url);
       article.url=canonicalizeArticleUrl(legacyUrl)||null;
@@ -138,7 +135,7 @@ export class NewsArchive {
         discoverySourceId: previous?.discoverySourceId || article.discoverySourceId || null,
         sourceRole: raw.sourceRole || raw.role || raw.source?.role || previous?.sourceRole || null,
         leadImageUrl: safeUrl(raw.leadImageUrl || raw.imageUrl || raw.urlToImage) || previous?.leadImageUrl || null,
-        analysisFeatures: raw.analysisFeatures || previous?.analysisFeatures || null,
+        analysisFeatures: editorialArticle(raw).analysisFeatures || previous?.analysisFeatures || null,
         receivedAt: previous?.receivedAt || article.receivedAt, archiveFirstSeenAt: previous?.archiveFirstSeenAt || now, archiveLastSeenAt: now,
         revision: previous?.revision || 0, provenances: [...provenanceByKey.values()],
         topics: [...new Set([...(previous?.topics || []), ...(article.topics || []), ...(article.topicTags || [])])],
@@ -239,7 +236,6 @@ export class NewsArchive {
         const text = `${article.title} ${article.excerpt || ""}`.toLowerCase();
         if (filters.q && !text.includes(filters.q.toLowerCase())) return [];
         if (filters.topics?.length && !filters.topics.some(topic => (article.topics || []).includes(topic))) return [];
-        if (filters.sectors?.length && !filters.sectors.some(sector => (article.sectors || []).includes(sector))) return [];
         if (filters.providers?.length && !article.provenances.some(p => filters.providers.includes(p.provider))) return [];
         if (filters.sources?.length && !article.provenances.some(p => filters.sources.includes(p.sourceId) || filters.sources.includes(p.publisher))) return [];
         const timestamp = temporal(article[field]);
@@ -271,4 +267,4 @@ export class NewsArchive {
 }
 function pickContent(article) { return { title: article.title, excerpt: article.excerpt, publishedAt:suppliedTime(article), publicationStatus:article.publicationStatus,
   updatedAt:article.provenance?.publishedAtBasis==='updated'?article.provenance.sourceDate?.instant??article.updatedAt:article.updatedAt,...(article.permittedExcerptHash?{permittedExcerptHash:article.permittedExcerptHash}:{}) }; }
-function pickSemantic(article) { return { ...pickContent(article), publishedAtValidated:article.publishedAt, updatedAtValidated:article.updatedAt, dateQuality:article.provenance?.publishedAtQuality, publisherId:article.publisherId, publisherResolution:article.publisherResolution, transportProvider:article.transportProvider, discoverySourceId:article.discoverySourceId, originChainId:article.originChainId, classification:article.classification, synthetic: article.synthetic, dataMode: article.dataMode, analysisFeatures: article.analysisFeatures, instrumentIds: article.instrumentIds, topics: article.topics, sectors: article.sectors, countryMentions: article.countryMentions, provenances: article.provenances?.map(p => ({ provider: p.provider, sourceId: p.sourceId, publisher: p.publisher, url: p.url })) }; }
+function pickSemantic(article) { return { ...pickContent(article), publishedAtValidated:article.publishedAt, updatedAtValidated:article.updatedAt, dateQuality:article.provenance?.publishedAtQuality, publisherId:article.publisherId, publisherResolution:article.publisherResolution, transportProvider:article.transportProvider, discoverySourceId:article.discoverySourceId, originChainId:article.originChainId, classification:article.classification, synthetic: article.synthetic, dataMode: article.dataMode, analysisFeatures: article.analysisFeatures, topics: article.topics, countryMentions: article.countryMentions, provenances: article.provenances?.map(p => ({ provider: p.provider, sourceId: p.sourceId, publisher: p.publisher, url: p.url })) }; }

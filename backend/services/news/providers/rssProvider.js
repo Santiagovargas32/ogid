@@ -84,12 +84,10 @@ export function parseFeedArticles(xml = "", feedLabel = "RSS Feed", sourceDefini
         role: sourceDefinition.role || null,
         publisher: sourceDefinition.publisher || null,
         topics: Array.isArray(sourceDefinition.topics) ? sourceDefinition.topics : [],
-        instrumentIds: Array.isArray(sourceDefinition.instrumentIds) ? sourceDefinition.instrumentIds : []
       },
       sourceRole: sourceDefinition.role || null,
       role: sourceDefinition.role || null,
       topics: Array.isArray(sourceDefinition.topics) ? sourceDefinition.topics : [],
-      instrumentIds: Array.isArray(sourceDefinition.instrumentIds) ? sourceDefinition.instrumentIds : [],
       ...identity,
       publisherCandidate,
       // Catalog languages describe expected coverage, not the item's language.

@@ -57,5 +57,5 @@ test("applyCountryFilter trims snapshot by selected countries", () => {
   assert.equal(filtered.mapAssets.staticPoints.length, 2);
   assert.equal(filtered.mapAssets.movingSeeds.length, 1);
   assert.equal(filtered.insights.length, 1);
-  assert.equal(filtered.impact.items.length, 1);
+  assert.equal(filtered.impact, undefined);
 });

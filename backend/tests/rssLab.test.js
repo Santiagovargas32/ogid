@@ -129,7 +129,7 @@ test("rss lab server preloader clears credentials and keeps outbound traffic fai
        background: process.env.DISABLE_BACKGROUND_REFRESH,
        providers: process.env.NEWS_PROVIDERS,
        feedBatch: process.env.NEWS_RSS_AGGREGATE_FEEDS_PER_RUN,
-       market: process.env.MARKET_PROVIDER,
+       market: Object.hasOwn(process.env,"MARKET_PROVIDER"),
        newsKey: process.env.NEWS_API_KEY,
        youtubeKey: process.env.YOUTUBE_API_KEY,
        blocked
@@ -156,7 +156,7 @@ test("rss lab server preloader clears credentials and keeps outbound traffic fai
     background: "1",
     providers: "rss",
     feedBatch: "2",
-    market: "",
+    market: false,
     newsKey: "",
     youtubeKey: "",
     blocked: "RSS_LAB_OUTBOUND_BLOCKED"

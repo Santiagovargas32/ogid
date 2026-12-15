@@ -288,7 +288,7 @@ export class StorageManager extends EventEmitter {
       return rejectCommand("STORAGE_BACKPRESSURE");
     }
     return new Promise((resolve, reject) => {
-      const slow = ["rss.fetch", "news.collect", "news.supplemental"].includes(operation) || (operation === "domain.call" && (["rss","advanced","map"].includes(input.service) || ["run","import"].includes(input.method)));
+      const slow = ["rss.fetch", "news.collect", "news.supplemental"].includes(operation) || (operation === "domain.call" && (input.service==="rss" || ["run","import"].includes(input.method)));
       const cpu = (operation === "domain.call" && (CPU_SERVICES.has(input.service) || (input.service === "news" && ISOLATED_NEWS_METHODS.has(input.method))));
       const entry = { id: randomUUID(), encoded, bytes, resolve, reject, slow, cpu,capture:false,resourceClass,heavy:resourceClass==='heavy',workClass,control,pureRead:this.options.analysisWorker && isPureRead(operation,input),workflow:isAcquisitionWorkflow(operation,input),queuedAt:Date.now(),timeoutMs,queueTimeoutMs,diagnostic:{...diagnostic,workClass,resourceClass} };
       entry.signal=signal;

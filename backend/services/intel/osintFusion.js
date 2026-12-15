@@ -99,53 +99,6 @@ function normalizeCountryEvents(article = {}, options = {}) {
     .filter(Boolean);
 }
 
-function normalizeMarketEvents(snapshot = {}) {
-  return Object.entries(snapshot.market?.quotes || {})
-    .filter(([, quote]) => Math.abs(Number(quote?.changePct || 0)) >= 1)
-    .map(([ticker, quote]) => ({
-      id: `evt-${hashId(`market:${ticker}:${quote.asOf || snapshot.market?.updatedAt}`)}`,
-      timestamp: quote.asOf || snapshot.market?.updatedAt || new Date().toISOString(),
-      location: null,
-      country: "US",
-      event_type: "market",
-      severity: normalizeSeverity(Math.abs(Number(quote.changePct || 0)) * 12),
-      source: quote.source || "market-router",
-      sourceKind: "market",
-      confidence: Number(quote.synthetic ? 0.45 : 0.82),
-      metadata: {
-        ticker,
-        articleId: `market:${ticker}:${quote.asOf || snapshot.market?.updatedAt}`,
-        price: quote.price,
-        changePct: quote.changePct,
-        dataMode: quote.dataMode || (quote.synthetic ? "synthetic-fallback" : "live")
-      }
-    }));
-}
-
-function normalizePredictionEvents(snapshot = {}) {
-  return (snapshot.predictions?.tickers || [])
-    .filter((item) => Number(item.predictionScore || 0) > 0)
-    .map((item) => ({
-      id: `evt-${hashId(`prediction:${item.ticker}:${snapshot.predictions?.updatedAt}`)}`,
-      timestamp: snapshot.predictions?.updatedAt || new Date().toISOString(),
-      location: null,
-      country: item.sector === "energy" ? "IR" : item.sector === "defense" ? "US" : "US",
-      event_type: "prediction",
-      severity: normalizeSeverity(Number(item.predictionScore || 0) * 8),
-      source: "prediction-engine",
-      sourceKind: "prediction",
-      confidence: Number(Math.max(0, Math.min(1, Number(item.confidence || 50) / 100)).toFixed(2)),
-      metadata: {
-        ticker: item.ticker,
-        articleId: `prediction:${item.ticker}:${snapshot.predictions?.updatedAt}`,
-        sector: item.sector,
-        direction: item.direction,
-        confidence: item.confidence,
-        predictionScore: item.predictionScore
-      }
-    }));
-}
-
 export function deduplicateOsintEvents(events = []) {
   const deduplicated = new Map();
   for (const event of events) {
@@ -175,14 +128,12 @@ export function normalizeOsintEvents({
       severity: Number(article.threatScore ?? 0)
     })
   );
-  const fromMarket = normalizeMarketEvents(snapshot);
-  const fromPredictions = normalizePredictionEvents(snapshot);
 
   const thresholdMs = Number.isFinite(Number(windowHours)) && Number(windowHours) > 0
     ? Number(now) - Number(windowHours) * 60 * 60 * 1_000
     : null;
 
-  return deduplicateOsintEvents([...fromSnapshotNews, ...fromAggregateRss, ...fromMarket, ...fromPredictions])
+  return deduplicateOsintEvents([...fromSnapshotNews, ...fromAggregateRss])
     .filter((event) => {
       if (thresholdMs === null) {
         return true;

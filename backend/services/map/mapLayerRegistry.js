@@ -58,10 +58,8 @@ export const MAP_LAYER_DEFINITIONS = Object.freeze([
   defineLayer("supply_chain", "Supply Chain", "economics", { capability: "live", refreshIntervalMs: 900_000 }),
   defineLayer("food_security", "Food Security", "humanitarian", { capability: "live", refreshIntervalMs: 900_000 }),
   defineLayer("water_stress", "Water Stress", "humanitarian", { capability: "live", refreshIntervalMs: 900_000 }),
-  defineLayer("financial_shocks", "Financial Shocks", "economics", { capability: "live", refreshIntervalMs: 300_000 }),
-  defineLayer("prediction_markets", "Prediction Markets", "economics", { capability: "live", refreshIntervalMs: 300_000 }),
-  defineLayer("commodity_prices", "Commodity Prices", "economics", { capability: "live", refreshIntervalMs: 300_000 }),
-  defineLayer("energy_markets", "Energy Markets", "energy", { capability: "live", refreshIntervalMs: 300_000 }),
+  defineLayer("economic_shocks", "Economic Shocks", "economics", { capability: "live", refreshIntervalMs: 300_000 }),
+  defineLayer("energy_supply", "Energy Supply", "energy", { capability: "live", refreshIntervalMs: 300_000 }),
   defineLayer("cable_outages", "Cable Outages", "cyber", { capability: "live", refreshIntervalMs: 900_000 })
 ]);
 
@@ -103,7 +101,7 @@ export const MAP_REGION_PRESETS = Object.freeze([
     label: "MENA",
     center: [28, 36],
     zoom: 4,
-    activeLayers: ["conflicts", "troop_movements", "naval_vessels", "energy_markets"],
+    activeLayers: ["conflicts", "troop_movements", "naval_vessels", "energy_supply"],
     timeWindow: "24h"
   }),
   Object.freeze({
@@ -135,7 +133,7 @@ export const MAP_REGION_PRESETS = Object.freeze([
     label: "LatinAmerica",
     center: [-16, -64],
     zoom: 4,
-    activeLayers: ["protests", "conflicts", "critical_minerals", "financial_shocks"],
+    activeLayers: ["protests", "conflicts", "critical_minerals", "economic_shocks"],
     timeWindow: "24h"
   })
 ]);

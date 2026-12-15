@@ -1,3 +1,4 @@
+import {editorialArticle} from '../services/news/editorialData.js';
 import { FrozenRows } from "./frozenRows.js";
 import {PayloadCache,physicalPages} from "./sqlitePayloadPages.js";
 export {physicalPages} from "./sqlitePayloadPages.js";
@@ -203,7 +204,7 @@ export class SqlNewsCorpus {
       // scratch locations in memory. No additional business writer is opened.
       for(const location of locations){
         const row=frozen.get(location);
-        const stored=JSON.parse(row.payload_json);
+        const stored=editorialArticle(JSON.parse(row.payload_json));
         if(!stored.title?.trim() || !stored.url || stored.synthetic || ['synthetic','fallback','seeded'].includes(stored.dataMode) || stored.provenance?.synthetic)continue;
         eligible++;
         const size=Buffer.byteLength(row.payload_json);

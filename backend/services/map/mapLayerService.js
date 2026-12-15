@@ -391,10 +391,8 @@ const ARTICLE_KEYWORDS = Object.freeze({
   troop_movements: ["troop", "mobilization", "brigade", "deployment", "armored column"],
   food_security: ["food insecurity", "grain shortage", "aid shortage", "famine"],
   water_stress: ["water stress", "reservoir", "water shortage", "aquifer"],
-  financial_shocks: ["tariff", "inflation shock", "default risk", "debt crisis", "market rout"],
-  prediction_markets: ["prediction market", "odds imply", "forecast market"],
-  commodity_prices: ["commodity", "brent", "lng", "wheat", "copper"],
-  energy_markets: ["oil", "gas", "lng", "refinery", "energy market"],
+  economic_shocks: ["tariff", "inflation shock", "default risk", "debt crisis"],
+  energy_supply: ["oil", "gas", "lng", "refinery", "energy market"],
   cable_outages: ["subsea cable", "cable cut", "fiber outage"],
   conflicts: ["conflict", "missile", "drone", "airstrike", "shelling"]
 });

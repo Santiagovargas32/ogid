@@ -21,6 +21,8 @@ import {AppError,errorHandler,notFoundHandler} from './utils/error.js';
 import {armRuntimeLimit,readRuntimeLimit} from './utils/runtimeLimit.js';
 import {createLogger} from './utils/logger.js';
 
+import {providers} from './storage/editorialScope.js';
+
 const log=createLogger('backend/server');
 export function createAppServer(options={}) {
   const watchlistCountries=options.watchlistCountries??RUNTIME_POLICY.watchlistCountries;
@@ -33,6 +35,7 @@ export function createAppServer(options={}) {
     news:{...RUNTIME_POLICY.news,watchlistCountries,providers:[],sourceCatalog:NEWS_SOURCE_CATALOG,
       rssFeeds:projectLegacyRssFeeds(),...options.news}
   };
+  config.news.providers=config.news.providers.filter(provider=>providers.has(provider));
   if (process.env.NODE_ENV==='test' && !options.storageManager && options.storage?.enabled && !options.storage.databasePath) {
     throw Error('Explicit fixture database required');
   }
