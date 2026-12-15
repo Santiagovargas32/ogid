@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {canonicalizeArticleUrl} from '../ai/canonicalArticleService.js';
+import {canonicalizeArticleUrl} from './articleUrl.js';
 export {canonicalizeArticleUrl};
 export function articleIdentity(article={}) {
   const url=canonicalizeArticleUrl(article.url);

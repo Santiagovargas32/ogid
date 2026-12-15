@@ -1,9 +1,7 @@
 import { createHash } from "node:crypto";
 import { buildArticleInstrumentLinks } from "../market/impactEngineService.js";
-
-const TRACKING_PARAMS = new Set([
-  "fbclid", "gclid", "dclid", "mc_cid", "mc_eid", "igshid", "ref_src", "ref_url"
-]);
+import { canonicalizeArticleUrl } from "../news/articleUrl.js";
+export { canonicalizeArticleUrl };
 
 function hash(value, prefix) {
   return `${prefix}_${createHash("sha256").update(String(value || "")).digest("hex").slice(0, 24)}`;
@@ -16,24 +14,6 @@ function normalizeText(value = "") {
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
-}
-
-export function canonicalizeArticleUrl(value = "") {
-  try {
-    const url = new URL(String(value || "").trim());
-    if (!["http:", "https:"].includes(url.protocol)) return "";
-    url.hash = "";
-    for (const key of [...url.searchParams.keys()]) {
-      const normalized = key.toLowerCase();
-      if (normalized.startsWith("utm_") || TRACKING_PARAMS.has(normalized)) url.searchParams.delete(key);
-    }
-    url.searchParams.sort();
-    url.hostname = url.hostname.toLowerCase();
-    if (url.pathname !== "/") url.pathname = url.pathname.replace(/\/+$/, "");
-    return url.toString();
-  } catch {
-    return "";
-  }
 }
 
 function rawLookupKeys(article = {}) {
