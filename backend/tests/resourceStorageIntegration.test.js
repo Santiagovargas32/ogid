@@ -49,7 +49,7 @@ test('pressure rejects new heavy work without filling queues, failing workers, o
     assert.ok(rows.every(row=>row.status==='rejected'&&row.reason.code==='STORAGE_RESOURCE_PRESSURE'&&row.reason.notExecuted));
     assert.equal(manager.queue.length,0);assert.equal(manager.pendingBytes,0);assert.equal(manager.state,'ready');
     assert.equal((await manager.request('storage.status')).synchronous,2);
-    await manager.request('runtime.save',{kind:'resource-control-fixture',payload:{retained:true}});
+    await manager.request('runtime.save',{kind:'news-collection',payload:{retained:true}});
     assert.equal(manager.getStatus().failure,null);
   }finally{await manager.close();await pressure.close();rmSync(directory,{recursive:true,force:true});}
 });

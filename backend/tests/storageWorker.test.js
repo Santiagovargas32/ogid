@@ -143,7 +143,7 @@ test('analytical reader recovery preserves interactive reads and the single writ
   const queryThread=f.manager.queryManager.worker.threadId;
   await f.manager.analysisManager.worker.terminate();
   const feed=await f.manager.request('domain.call',{service:'news',method:'getFeed',args:[{limit:5}]});assert.equal(feed.items.length,0);
-  assert.equal((await f.manager.request('runtime.save',{kind:'reader-isolation',payload:{saved:true}})).persisted,true);
+  assert.equal((await f.manager.request('runtime.save',{kind:'news-collection',payload:{saved:true}})).persisted,true);
   await f.manager.recoverAnalysis();assert.equal(f.manager.queryManager.worker.threadId,queryThread);
   assert.equal(f.manager.queryManager.getStatus().queryOnly,true);assert.equal(f.manager.analysisManager.getStatus().queryOnly,true);
   await f.manager.queryManager.worker.terminate();

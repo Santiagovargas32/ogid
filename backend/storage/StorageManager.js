@@ -493,7 +493,7 @@ export class StorageManager extends EventEmitter {
       if(code==='STORAGE_RESOURCE_PRESSURE'){
         this.metrics.rejected++;entry.reject(message.error.details?.reason?diskError(message.error.details.reason,message.error.notExecuted===true):pressureError(this.pressure.status(),message.error.notExecuted===true));this.pump();return;
       }
-      const category=code.startsWith("AGENT_")?"validation":/^(SIGNAL_ITEM_TOO_LARGE|NEWS_ITEM_TOO_LARGE|OUTPUT_TOO_LARGE)$/.test(code)?'transport':this.options.analysisWorker?'calculation':/^(SQLITE_|STORAGE_IDEMPOTENCY)/.test(code)?'write':'query';
+      const category=/^(SIGNAL_ITEM_TOO_LARGE|NEWS_ITEM_TOO_LARGE|OUTPUT_TOO_LARGE)$/.test(code)?'transport':this.options.analysisWorker?'calculation':/^(SQLITE_|STORAGE_IDEMPOTENCY)/.test(code)?'write':'query';
       this.metrics.failuresByCategory[category]++;this.metrics.lastErrorCategory=category;this.metrics.lastErrorAt=new Date().toISOString();
       this.activeErrors.set(operationKey,{...entry.diagnostic,code,category,at:this.metrics.lastErrorAt});
       if(this.activeErrors.size>50)this.activeErrors.delete(this.activeErrors.keys().next().value);

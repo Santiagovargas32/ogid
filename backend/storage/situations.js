@@ -1,4 +1,4 @@
-import {editorialEvent} from '../services/news/editorialData.js';
+import {editorialEvent,editorialEvidence} from '../services/news/editorialData.js';
 import {randomUUID} from 'node:crypto';
 import {stableHash} from '../utils/stableHash.js';
 import {AppError} from '../utils/error.js';
@@ -228,8 +228,7 @@ export class SituationStore{
    publishedAt:v.publishedAt||null,receivedAt:v.receivedAt||null,updatedAt:at,changedAt:at,availableAt:availableAt||at,occurredAt:null,verification:v.verification||'unverified',assessment:'deterministic',severity:v.severity,
    countries:v.countries||v.entities||[],evidenceIds:stream==='news'?[`news:${v.sourceId}:${v.sourceRevision}`]:[],situationId:domain.id,
    changeKind:domain.changeKind,historical,modality:v.modality||'unknown',publisherId:v.publisherId||null,originChainId:v.originChainId||null,corroboration:'not-established',synthetic:v.synthetic,dataMode:v.dataMode,stale:v.stale||false,
-   ...(!v.eligible?{title:prior.title,summary:prior.summary,url:prior.url,evidenceIds:prior.evidenceIds||[],verification:'needs-review',severity:'unknown',qualityReason:'source-ineligible'}:{}),
-   ...(prior?.agentAssessment?{previousAgentAssessment:{...prior.agentAssessment,current:false,reason:'source-revised'}}:{})};
+   ...(!v.eligible?{title:prior.title,summary:prior.summary,url:prior.url,evidenceIds:prior.evidenceIds||[],verification:'needs-review',severity:'unknown',qualityReason:'source-ineligible'}:{})};
   this.db.prepare('INSERT INTO geopolitical_alerts VALUES(?,?,?,?,?) ON CONFLICT(alert_id) DO UPDATE SET revision=excluded.revision,source_id=excluded.source_id,updated_at=excluded.updated_at,payload_json=excluded.payload_json').run(alertId,revision,payload.sourceId,at,json(payload));
   this.db.prepare('INSERT INTO geopolitical_alert_revisions VALUES(?,?,?)').run(alertId,revision,json(payload));
   this.db.prepare('INSERT OR IGNORE INTO situation_legacy_links VALUES(?,?,?)').run(stream,v.sourceId,alertId);
@@ -238,9 +237,9 @@ export class SituationStore{
  }
  alerts(input={},legacy){
   const {deviceId='',state='open',severity='all'}=input;
-  if(!['all','open','unread','archived'].includes(state)||!['all','high','critical'].includes(severity))fail('AGENT_INVALID_FILTER');
+  if(!['all','open','unread','archived'].includes(state)||!['all','high','critical'].includes(severity))fail('SITUATION_INVALID_FILTER');
   if(!this.db.prepare("SELECT complete FROM situation_bootstrap WHERE phase='legacy'").get().complete){
-   const result=legacy();return {...result,coverage:{...result.coverage,bootstrapComplete:false},situations:this.status()};
+   const result=legacy();return {...result,items:result.items.map(editorialEvidence),coverage:{...result.coverage,bootstrapComplete:false},situations:this.status()};
   }
   const scope=stableHash(['inbox',deviceId,state,severity]),c=decode(input.cursor,scope),upper=c?.upper??this.db.prepare('SELECT coalesce(max(sequence),0) n FROM geopolitical_alert_changes').get().n,before=c?.before??upper+1;
   const refs=this.db.prepare('SELECT sequence,alert_id,revision FROM geopolitical_alert_changes WHERE sequence<=? AND sequence<? ORDER BY sequence DESC LIMIT 500').all(upper,before);
@@ -251,7 +250,7 @@ export class SituationStore{
    if(state==='open'&&archived||state==='unread'&&(archived||read)||state==='archived'&&!archived){last=ref.sequence;continue;}
    const value=this.checkedPayload('geopolitical_alert_revisions','rowid',this.db.prepare('SELECT rowid FROM geopolitical_alert_revisions WHERE alert_id=? AND revision=?').get(ref.alert_id,ref.revision).rowid);
    if(severity==='critical'&&value.severity!=='critical'||severity==='high'&&!['critical','high','elevated'].includes(value.severity)){last=ref.sequence;continue;}
-   const item={...value,title:clean(value.title),summary:clean(value.summary,1000),read,archived};
+   const item={...editorialEvidence(value),title:clean(value.title),summary:clean(value.summary,1000),read,archived};
    if(!fits(input,{items:[...items,item],asOfSequence:upper,hasMore:true,nextCursor:encode({scope,upper,before:ref.sequence})})){if(!items.length)fail('SITUATION_OUTPUT_TOO_LARGE',undefined,413);break;}
    items.push(item);last=ref.sequence;if(items.length>=cap(input.limit))break;
   }
@@ -265,7 +264,7 @@ export class SituationStore{
   return {current:items.length===0,items};
  }
  view(row,upper){
-  const value=parse(row.payload_json),currentness=value.kind==='incident'?this.invalidations(row.entity_id,upper):{current:true,items:[]};
+  const value=editorialEvidence(parse(row.payload_json)),currentness=value.kind==='incident'?this.invalidations(row.entity_id,upper):{current:true,items:[]};
   return {...value,sequence:row.sequence,currentness,...(!currentness.current?{verification:'needs-review',previousVerification:value.verification}:{}),detailPath:`/api/situations/${row.entity_id}?atSequence=${upper}`};
  }
  list(input={}){

@@ -25,6 +25,12 @@ El registro de [operaciones compartidas](backend/contracts/ogidOperations.js) de
 
 Las migraciones históricas y los registros anteriores se conservan. OGID no reanuda trabajos de cotización, selección de activos o análisis por instrumento. Las proyecciones omiten esos metadatos. Las sanciones, los comunicados generales de reguladores, la energía y el transporte siguen siendo temas editoriales. Una misma pieza descubierta por dos canales no acredita dos confirmaciones.
 
+## Arranque y revisión manual
+
+Para ejecutar la aplicación basta con Node, npm y las dependencias del proyecto. El servidor abre el escritor SQLite, los lectores y el trabajador de checkpoint. La observación de presión y volúmenes pertenece al gestor de almacenamiento. No se requiere un catálogo de modelos ni un proceso de inferencia. Las variables heredadas de generación se ignoran.
+
+Las solicitudes, conversaciones y publicaciones del agente que puedan existir en bases antiguas quedan fuera del ciclo editorial. Las revisiones manuales conservan autor, motivo, referencias y recibo para que un reintento no duplique la operación. El operador necesita el permiso de escritura correspondiente. Las herramientas de desarrollo de la carpeta `scripts/ogid-cycle` son independientes del arranque.
+
 ## Verificación
 
 ```sh

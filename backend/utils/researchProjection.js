@@ -71,10 +71,6 @@ export function publicProjection(value, depth = 0, textLimit = 2000, sourceEvalu
 }
 export function projectOperation(operation, data) {
   if(operation.id?.startsWith('news.source-evaluation'))return publicProjection(data,0,2000,true);
-  // These typed endpoints already project permitted fields in the writer.
-  // Applying the legacy text projection here would corrupt base64 chunks and
-  // silently truncate recoverable evidence and validated publications.
-  if (operation.projection === "agent-bundle") return data;
   if (operation.projection === "health") return publicProjection({ ...pick(data, ["build", "effectiveSchemaVersion", "status", "timestamp", "uptimeSeconds", "lastRefreshAt", "refreshIntervalMs", "sourceMode", "dataQuality"]), storage: publicStorageStatus(data.storage) });
   if (operation.projection === "admin-counts") return { generatedAt: data.generatedAt || null, summary: numericProjection(data.summary || {}), pagination: numericProjection(data.pagination || {}), itemCount: data.items?.length ?? data.entries?.length ?? null, metrics: numericProjection(data) };
   return publicProjection(data);

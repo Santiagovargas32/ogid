@@ -75,8 +75,8 @@ test('RSS acquisition drains via its real parent checkpoint and leaves control c
   t.mock.method(manager.checkpoint,'request',async(...args)=>{if(!args.length){drains++;if(!held){held=true;entered();await gate;}}return request(...args);});
   const work=manager.request('domain.call',{service:'rss',method:'refresh',args:[{feedIds:['budget-rss'],maxFeedsPerCycle:1}]});
   await Promise.race([start,work.then(()=>{throw Error('No cooperative checkpoint boundary');})]);
-  await manager.request('runtime.save',{kind:'control-during-rss-budget',payload:{confirmed:true}});
-  assert.deepEqual(await manager.request('runtime.load',{kind:'control-during-rss-budget'}),{confirmed:true});reader.exec('ROLLBACK');reader.close();reader=null;release();
+  await manager.request('runtime.save',{kind:'news-projection',payload:{confirmed:true}});
+  assert.deepEqual(await manager.request('runtime.load',{kind:'news-projection'}),{confirmed:true});reader.exec('ROLLBACK');reader.close();reader=null;release();
   const result=await work;assert.equal(result.items.length,24);assert.ok(drains>=1);
   const db=new Database(file,{readonly:true});try{assert.equal(db.prepare('SELECT count(*) n FROM articles').get().n,24);assert.equal(db.prepare('SELECT count(*) n FROM storage_writer_owner').get().n,1);}finally{db.close();}
   assert.equal(manager.getStatus().synchronous,2);assert.deepEqual(manager.checkpoint.status().connection,{queryOnly:true,synchronous:2});

@@ -362,8 +362,8 @@ export function createSocketServer({ server, requiredHost, path = "/ws", heartbe
   return {
     sync,
     broadcast(type, data, meta = {}) {
-      if (["snapshot", "update", "ai:update:v1", "awareness:update:v1"].includes(type)) {
-        const resources = type === "awareness:update:v1" ? ["awareness"] : type === "ai:update:v1" ? ["ai"] : Object.keys(data || {});
+      if (["snapshot", "update", "awareness:update:v1"].includes(type)) {
+        const resources = type === "awareness:update:v1" ? ["awareness"] : Object.keys(data || {});
         if(resources.length===1 && resources[0]==='pipelineStatus'){
           const stages=data.pipelineStatus || {};
           const urgent=Object.entries(stages).some(([id,stage])=>stage.status!==lastPipelineStatus[id] &&
@@ -374,6 +374,8 @@ export function createSocketServer({ server, requiredHost, path = "/ws", heartbe
         }else publishState(resources);
         return;
       }
+      // Unknown historical topics must never fall through to a raw transmission.
+      if (!["error","storage:sample:v1","media:streams:updated"].includes(type)) return;
       let coalesceKey=null;
       if(type==='error'&&data?.recoverable){
         const key=`${meta.domain || data.domain || 'system'}:${data.code}`;

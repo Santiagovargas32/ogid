@@ -1,4 +1,4 @@
-import {pipelines,stages,providers,restoreEditorialQuotas} from './editorialScope.js';
+import {pipelineIds,pipelines,stages,providers,restoreEditorialQuotas,editorialSnapshot} from './editorialScope.js';
 import {readMeta,writeMeta,sourceRow} from './sqlRepositories.js';
 
 import { randomUUID } from "node:crypto";
@@ -73,6 +73,8 @@ export class BusinessRuntime {
     return {configured:true,coverage};
   }
   save(kind,payload){
+    if (!editorialSnapshot(kind) || kind==='pipeline-stage' && !pipelineIds.includes(payload?.id?.split('.')[0]))
+      throw new AppError("Unknown editorial snapshot",400,"STORAGE_INVALID_COMMAND");
     const at=new Date().toISOString();
     return this.db.transaction(()=>{
       this.rssArticles.recordReferences(kind,payload);
@@ -105,6 +107,7 @@ export class BusinessRuntime {
       situations:(this.situations ||= new SituationStore(this.db)).status()
     })).deferred();
     if(kind === "awareness")return loadAwarenessProjection(this.db);
+    if (!editorialSnapshot(kind)) throw new AppError("Unknown editorial snapshot",400,"STORAGE_INVALID_COMMAND");
     const read=()=>{
       const row=this.db.prepare("SELECT payload_json FROM runtime_snapshots WHERE kind=?").get(kind),value=row?JSON.parse(row.payload_json):null;
       if(kind==='rss'&&value?.items&&!Array.isArray(value.items))value.items=this.rssArticles.load(value.items);

@@ -8,7 +8,7 @@ const snapshots=new Map([
  ['provider-quota','provider-quota'],['rss','rss-public'],['rss-canonical','rss-legacy'],
  ['rss-canonical-v2','rss-summary'],['rss-canonical-corpus:v3','rss-corpus'],['pipeline-stage','pipeline-stage'],
  ['news-collection','news-collection'],['news-projection','news-projection'],
- ['signals','signals'],['ai-budget','ai-budget'],
+ ['signals','signals'],
 ]);
 export function writeMetricBucket(table,args){
  if(table==='runtime_snapshots'){

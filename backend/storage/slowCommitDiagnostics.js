@@ -1,7 +1,7 @@
 import {writeMetricBucket} from './committedWriteMetrics.js';
 
 const scalar=value=>typeof value==='string'&&/^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/.test(value)?value:null;
-const kinds=new Set(['pipeline-stage','provider-quota','awareness','awareness-audit','awareness-poll','ai','ai-record','ai-budget','signals']);
+const kinds=new Set(['pipeline-stage','provider-quota','awareness','awareness-audit','awareness-poll','signals']);
 const kindLabel=value=>{
  if(typeof value!=='string')return null;
  if(kinds.has(value))return value;

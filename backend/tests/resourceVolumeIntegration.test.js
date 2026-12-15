@@ -100,7 +100,7 @@ test('native read deadline really reaps the stalled child',async()=>{
 test('only explicit bounded reads bypass pressure, public health has no administrative telemetry',async t=>{
   const status={state:'degraded',critical:true};
   assert.equal(pressureAllows(status,'read'),false);
-  for(const [op,input] of [['storage.verify',{}],['domain.call',{service:'news',method:'getHistory'}],['runtime.load',{kind:'ai'}],['storage.import',{}]]){
+  for(const [op,input] of [['storage.verify',{}],['domain.call',{service:'news',method:'getHistory'}],['runtime.load',{kind:'awareness'}],['storage.import',{}]]){
     assert.equal(pressureAllows(status,storageOperationContract(op,input).resourceClass),false);
   }
   const f=fixture(t),m=await f.start();

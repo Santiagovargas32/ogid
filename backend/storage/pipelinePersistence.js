@@ -27,7 +27,7 @@ export class PipelinePersistence {
       return new Promise((resolve,reject)=>entry.waiters.push({resolve,reject}));
     }
     // Append-only saves recover only the same record.
-    const identity=appendOnlyKinds.has(kind)||kind==='awareness'&&payload.statusDelta ? stableHash(payload) : kind === "pipeline-stage" ? payload.id : kind === "ai-record" ? payload.enrichmentId : null;
+    const identity=appendOnlyKinds.has(kind)||kind==='awareness'&&payload.statusDelta ? stableHash(payload) : kind === "pipeline-stage" ? payload.id : null;
     const key=JSON.stringify([kind,identity]);
     const sequence=++this.sequence;
     this.pendingKeys.set(key,(this.pendingKeys.get(key) || 0)+1);

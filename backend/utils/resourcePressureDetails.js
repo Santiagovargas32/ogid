@@ -1,4 +1,4 @@
-// Shared bounded projection for HTTP, MCP and durable agent diagnostics.
+// Shared bounded projection for HTTP and MCP diagnostics.
 // Never reflect error bodies, paths, credentials or source text.
 export function resourcePressureDetails(value) {
   if (!value || typeof value !== 'object') return null;

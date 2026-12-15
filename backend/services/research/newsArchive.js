@@ -1,4 +1,4 @@
-import {editorialArticle,editorialContext} from '../news/editorialData.js';
+import {editorialArticle,editorialContext,isGeneratedDraft} from '../news/editorialData.js';
 import { AtomicJsonWriter } from "../shared/atomicJsonWriter.js";
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -54,7 +54,7 @@ function publicationKey(archive,article,legacyUrl,identity){
 }
 function allowedArticle(value) {
   const admission = value.admissionState || value.source?.admissionState || value.provenance?.admissionState;
-  return !["shadow", "blocked", "probing"].includes(admission) && value.shadow !== true && value.provenance?.shadow !== true;
+  return !isGeneratedDraft(value) && !["shadow", "blocked", "probing"].includes(admission) && value.shadow !== true && value.provenance?.shadow !== true;
 }
 function wireSize(data) {
   const payload = { ok: true, queriedAt: new Date().toISOString(), origin: "OGID", data, warnings: data.warnings, truncated: false };

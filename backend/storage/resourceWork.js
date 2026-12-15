@@ -11,7 +11,7 @@ export function storagePeak(operation,input,encodedBytes,policy) {
   const costly=['heavy','maintenance','acquisition'].includes(kind);
   if(pureRead&&!costly || kind==='control')return null;
   const recovery=policy.recoveryBytes;
-  const scratch=operation==='agent.snapshot'?512*2**20:costly?policy.scratchBytes:0;
+  const scratch=costly?policy.scratchBytes:0;
   const writes=!pureRead && role!=='analysis';
   const batch=operation==='storage.import'?320*2**20:costly?policy.batchBytes:2**20;
   const data=writes?Math.max(batch,encodedBytes*4):0;

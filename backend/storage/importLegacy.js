@@ -1,6 +1,6 @@
 import { readFileSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
-import {editorialArticle,editorialContext} from '../services/news/editorialData.js';
+import {editorialArticle,editorialContext,isGeneratedDraft} from '../services/news/editorialData.js';
 import { readMeta, writeMeta } from "./sqlRepositories.js";
 import { AppError } from "../utils/error.js";
 const checksum=text=>createHash("sha256").update(text).digest("hex");
@@ -26,9 +26,10 @@ export async function importLegacy(db,runtime,{paths={}}={},admission){
   }
   await importFile("news",paths.news,text=>{
     const data=JSON.parse(text);if(data.schemaVersion!=="news-archive-v1"||!Array.isArray(data.articles))throw new AppError("Archivo de noticias inválido.",503,"ARCHIVE_RECOVERY_FAILED");
-    for(const article of data.articles) {if(!article.id||!article.title||!article.receivedAt||!article.archiveLastSeenAt)throw new AppError("Artículo inválido; conservar original.",503,"ARCHIVE_RECOVERY_FAILED");news.save(editorialArticle(article));}
+    const articles=data.articles.filter(article=>!isGeneratedDraft(article));
+    for(const article of articles) {if(!article.id||!article.title||!article.receivedAt||!article.archiveLastSeenAt)throw new AppError("Artículo inválido; conservar original.",503,"ARCHIVE_RECOVERY_FAILED");news.save(editorialArticle(article));}
     for(const row of data.history || [])news.history.set(row.bucket,editorialContext(row));
-    for(const key of ["revision","startedAt","lastIngestAt","capacityPrunedAt"])if(data[key]!==undefined)news[key]=data[key];news.persist();return {articles:data.articles.length,contexts:(data.history || []).length};
+    for(const key of ["revision","startedAt","lastIngestAt","capacityPrunedAt"])if(data[key]!==undefined)news[key]=data[key];news.persist();return {articles:articles.length,excluded:data.articles.length-articles.length,contexts:(data.history || []).length};
   });
   const {integrity,foreignKeys}=admission?await admission.verify():{
     integrity:db.pragma("integrity_check"),foreignKeys:db.pragma("foreign_key_check")};
