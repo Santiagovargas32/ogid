@@ -78,9 +78,9 @@ function dedupeFeeds(feeds = []) {
   });
 }
 
-export function buildExtendedRssFeedCatalog(configuredFeeds = []) {
+export function buildExtendedRssFeedCatalog(configuredFeeds = [],{directOnly=false}={}) {
   const configured = coerceLegacyRssFeeds(configuredFeeds);
-  const generated = projectLegacyGeneratedSearches(NEWS_SOURCE_CATALOG);
+  const generated = directOnly ? [] : projectLegacyGeneratedSearches(NEWS_SOURCE_CATALOG);
 
   const catalog = dedupeFeeds([
     ...configured,

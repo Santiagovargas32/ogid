@@ -15,13 +15,24 @@ export class SqlNewsPipeline {
     return shareOperation(this.inFlight);
   }
   async runCollect(options) {
+    if(this.config.directRssOnly){
+      const rss=this.runtime.services.rss;
+      if(!rss.canonicalPipeline.selectEligible(Date.now()).length){
+        // Restarts and empty ticks cannot advance a receipt, replace a
+        // checkpoint or turn a cached response into a successful poll.
+        this.runtime.updateRssDiagnostics({meta:{queriedFeedCount:0,feedStatus:[],acquisition:{attempted:0}}});
+        return {skipped:true,articles:[],rawArticles:[]};
+      }
+    }
     const previousCollection={...this.diagnostics};
     this.runtime.restoreQuotas();
     this.diagnostics={...previousCollection,stage:"fetching", startedAt:new Date().toISOString(), providers:options.providers || this.config.providers};
     this.runtime.progress("news.acquire","running");
     const result=await fetchAggregatedNews({...this.config, ...options, rssWorkerFetch:input => this.runtime.fetchRss({...input, lane:"editorial"})});
     checkOperation();
-    this.runtime.progress("news.acquire",result.sourceMode==="unavailable"||result.sourceMode==="fallback"?"degraded":"completed",{processed:result.rawArticles?.length || 0});
+    const poll=result.sourceMeta?.rssAcquisition?.acquisition;
+    const failed=this.config.directRssOnly && (!poll?.successfulChecks || poll.successfulChecks<poll.attempted);
+    this.runtime.progress("news.acquire",failed||result.sourceMode==="unavailable"||result.sourceMode==="fallback"?"degraded":"completed",{processed:result.rawArticles?.length || 0});
     this.runtime.progress("news.persist","running");
     this.diagnostics.stage="persisting";
     // RSS has already committed every article before its response cap.

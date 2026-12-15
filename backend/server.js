@@ -12,7 +12,12 @@ if (import.meta.main) {
     const {runDemo} = await import('./localDemo.js');
     await runDemo(limit,{generation});
   } else {
+    if(process.env.NODE_ENV!=='test'){
+      try {process.loadEnvFile(new URL('./.env',import.meta.url));}
+      catch(error){if(error.code!=='ENOENT')throw error;}
+    }
+    const {localRadar}=await import('./localRadar.js');
     const {run} = await import('./editorialServer.js');
-    await run();
+    await run(localRadar(process.env));
   }
 }

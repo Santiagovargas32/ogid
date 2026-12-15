@@ -20,8 +20,8 @@ export function currentNewsCorpus(corpus,now=Date.now()) {
   return {...corpus,freshness,sourceMode:freshness.sourceMode,staleReasons:freshness.staleReasons};
 }
 export function projectNewsMeta(meta={},now=Date.now()) {
-  const original=meta.sourceMeta?.corpus,corpus=currentNewsCorpus(original,now);
+  const original=meta.sourceMeta?.corpus??meta.corpus,corpus=currentNewsCorpus(original,now);
   if(!corpus || corpus===original)return meta;
-  return {...meta,sourceMode:corpus.sourceMode,sourceMeta:{...meta.sourceMeta,corpus},
+  return {...meta,...(original===meta.corpus?{corpus}:{}),sourceMode:corpus.sourceMode,sourceMeta:{...meta.sourceMeta,corpus},
     dataQuality:{...meta.dataQuality,news:{...meta.dataQuality?.news,mode:corpus.sourceMode,reason:corpus.staleReasons[0]||null}}};
 }

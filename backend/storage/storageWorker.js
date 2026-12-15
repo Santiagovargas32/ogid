@@ -1,3 +1,4 @@
+import {reclaimRadarPage} from './radarReclaim.js';
 import {pipelines,pipelineIds} from './editorialScope.js';
 import {reservePoll,stagePoll,commitPollPage} from './awarenessAdmission.js';
 import {CycleContinuations} from './cycleContinuations.js';
@@ -107,6 +108,10 @@ function execute(operation, input, requestId, commandId) {
     if(workerData.analysisWorker&&workerData.readerRole==='queries'&&!contract.pureRead&&contract.role!=='queries')fail("STORAGE_READ_ONLY");
     return runtime.call({...input,requestId});
   }
+  if(operation==='storage.reclaimRadar' && workerData.localRadar && !workerData.analysisWorker){
+    if(workflows.size)fail('STORAGE_BUSY');
+    return reclaimRadarPage(runtime,input.receipt);
+  }
   if(operation === "storage.import")return importLegacy(database,runtime,input,workerData.volumeFence?{
     read:paths=>rpc('storage.importInputs',{id:commandId,paths}),
     boundary:()=>rpc('storage.volumeBoundary',{id:commandId}),
@@ -134,6 +139,9 @@ try {
   version = database.prepare("SELECT sqlite_version() AS v").get().v;
   const [major, minor, patch] = version.split(".").map(Number);
   if (major < 3 || (major === 3 && (minor < 51 || (minor === 51 && patch < 3)))) fail("STORAGE_SQLITE_VERSION");
+  // Incremental reclamation must be selected before the first schema page.
+  if(workerData.localRadar && !workerData.analysisWorker && !database.pragma('page_count',{simple:true}))
+    database.pragma('auto_vacuum=INCREMENTAL');
   if (database.pragma(workerData.analysisWorker ? "journal_mode" : "journal_mode=WAL", { simple: true }) !== "wal") fail("STORAGE_WAL_UNAVAILABLE");
   database.pragma("synchronous=FULL"); database.pragma("foreign_keys=ON");
   if(!workerData.analysisWorker)database.pragma('wal_autocheckpoint=0');

@@ -31,14 +31,41 @@ function readCut(db){
     aliases:aliases.length,projection:hash(JSON.stringify([rows,aliases,revisions,origins,job]))};
 }
 
-function fingerprint(path) {
+// The normal RSS profile records a replay boundary without copying any
+// headline, provider URL or opaque receipt out to the manifest.
+function radarCut(db) {
+  const deps=checkArticleDependencies(db);
+  if(deps.missing.length || deps.unknown.length)reject('BACKUP_SCHEMA');
+  const counts=Object.fromEntries(db.prepare("SELECT name,records FROM storage_counts WHERE name IN ('articles','article_revisions')").raw().all());
+  const meta=JSON.parse(db.prepare("SELECT value_json FROM runtime_meta WHERE key='news.meta'").pluck().get()||'{}');
+  const sample=db.prepare('SELECT article_id,revision,payload_json FROM articles ORDER BY received_at DESC,article_id DESC LIMIT 16').all();
+  const version=db.prepare('SELECT payload_json FROM article_revisions WHERE article_id=? AND revision=?');
+  const alias=db.prepare('SELECT alias FROM article_aliases WHERE article_id=? ORDER BY alias LIMIT 4');
+  const origin=db.prepare('SELECT source_id FROM article_sources WHERE article_id=? ORDER BY source_id LIMIT 4');
+  const receipts=db.prepare("SELECT kind,payload_json FROM runtime_snapshots WHERE kind GLOB 'rss-canonical-feed:*' ORDER BY kind LIMIT 16").all();
+  if(!Number.isSafeInteger(meta.revision) || !sample.length || !(counts.articles>=sample.length) ||
+    !(counts.article_revisions>=counts.articles) || !receipts.some(r=>JSON.parse(r.payload_json).lastCommittedAt))
+    reject('BACKUP_CUT');
+  const rows=sample.map(row=>{
+    const item=JSON.parse(row.payload_json);
+    const revision=version.get(row.article_id,row.revision);
+    const names=alias.all(row.article_id),sources=origin.all(row.article_id);
+    if(item.synthetic || item.provider!=='rss' || !revision || !names.length || !sources.length)reject('BACKUP_CUT');
+    return [row,revision,names,sources];
+  });
+  return {profile:'radar',cursor:meta.revision,receipt:hash(JSON.stringify(receipts)),
+    publications:counts.articles,revisions:counts.article_revisions,projection:hash(JSON.stringify(rows))};
+}
+
+function fingerprint(path,maxBytes) {
   const fd=fs.openSync(path,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
   try{
     const s=fs.fstatSync(fd);
-    if(!s.isFile() || s.uid!==process.getuid() || s.size>cap || s.nlink!==1 || (s.mode&0o777)!==0o600)reject('BACKUP_IDENTITY_CHANGED');
+    if(!s.isFile() || s.uid!==process.getuid() || s.size>maxBytes || s.nlink!==1 || (s.mode&0o777)!==0o600)reject('BACKUP_IDENTITY_CHANGED');
     for(const suffix of ['-shm','-wal','-journal']){
       const side=fs.lstatSync(path+suffix,{throwIfNoEntry:false});
-      if(side && (!side.isFile() || side.uid!==s.uid || side.dev!==s.dev || side.nlink!==1))reject('BACKUP_JOURNAL_PRESENT');
+      if(side && (!side.isFile() || side.uid!==s.uid || side.dev!==s.dev || side.nlink!==1 ||
+        (suffix!=='-shm' && side.size!==0)))reject('BACKUP_JOURNAL_PRESENT');
     }
     const digest=createHash('sha256'),buffer=Buffer.alloc(64*1024);
     let offset=0;
@@ -59,7 +86,10 @@ export function verifyImage(filename,input,restore) {
     const owner=fs.fstatSync(fd);
     if(owner.dev!==input.dev || owner.ino!==input.ino || fs.realpathSync(base)!==directory)reject('BACKUP_IDENTITY_CHANGED');
     let path=join(base,basename(filename));
-    const first=fingerprint(path);
+    const maxBytes=input.radar?input.maxBytes:cap;
+    if(!Number.isSafeInteger(maxBytes) || maxBytes<=0 || maxBytes>RUNTIME_POLICY.storage.volumeBudget.SSD.quotaBytes)
+      reject('BACKUP_SIZE');
+    const first=fingerprint(path,maxBytes);
     if(first.dev!==owner.dev)reject('BACKUP_IDENTITY_CHANGED');
     if(input.sha256 && input.sha256!==first.sha256)reject('BACKUP_HASH');
     if(restore){
@@ -78,11 +108,25 @@ export function verifyImage(filename,input,restore) {
     if(proofs.some(p=>!p.results[0].complete || JSON.stringify(p.identity)!==JSON.stringify(proofs[0].identity)))reject('BACKUP_CHECK_FAILED');
     const db=new Database(path,{readonly:true,fileMustExist:true,timeout:250});
     let cut;
-    try{db.pragma('query_only=ON');cut=db.transaction(()=>readCut(db)).deferred();}
+    try{db.pragma('query_only=ON');cut=db.transaction(()=>input.radar?radarCut(db):readCut(db)).deferred();}
     finally{db.close();}
-    const last=fingerprint(path);
+    const last=fingerprint(path,maxBytes);
     if(first.sha256!==last.sha256 || first.bytes!==last.bytes || last.dev!==owner.dev ||
       !restore && last.ino!==first.ino)reject('BACKUP_IDENTITY_CHANGED');
+    // A verified, isolated trial restore can be discarded. Never remove a
+    // published generation. Unknown auxiliaries or a changed inode fail closed.
+    if(input.radar && restore){
+      const files=[];
+      for(const suffix of ['-shm','-wal','']){
+        const stat=fs.lstatSync(path+suffix,{throwIfNoEntry:false});
+        if(!stat && suffix)continue;
+        if(!stat?.isFile() || stat.uid!==owner.uid || stat.dev!==owner.dev || stat.nlink!==1 ||
+          (!suffix && stat.ino!==last.ino) || (suffix==='-wal' && stat.size))reject('BACKUP_IDENTITY_CHANGED');
+        files.push(path+suffix);
+      }
+      for(const file of files)fs.unlinkSync(file);
+      fs.fsyncSync(fd);
+    }
     return {schema:proofs[0].migrationVersion,checks,bytes:last.bytes,sha256:last.sha256,cut};
   } finally {fs.closeSync(fd);}
 }

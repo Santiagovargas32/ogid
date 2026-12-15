@@ -84,6 +84,8 @@ export class SqlNewsCorpus {
       reader.pragma("query_only=ON");reader.exec("BEGIN");
       const started = performance.now(), capturedMeta=readMeta(reader,"news.meta",{revision:this.archive.revision}),revision=capturedMeta.revision;
       const asOf = new Date(now).toISOString(), dayStart = newsDayStart(now, this.config.dayTimeZone || "Europe/Madrid");
+      const displayFrom=this.config.rollingFeedHours
+        ?new Date(now-Math.min(this.config.rollingFeedHours,hours)*HOUR).toISOString():dayStart;
       const from = new Date(Math.min(now-hours*HOUR, Date.parse(dayStart))).toISOString();
       const analyzeLimit = positive(this.config.analyzeLimit, 3000), displayLimit = positive(this.config.displayLimit, 40, 200);
       const selectionOptions = { now:new Date(now), watchlistCountries:countries, candidateWindowHours:hours, analyzeLimit, displayLimit, maxPerSource:this.config.maxPerSource || 3, maxSimilarHeadline:this.config.maxSimilarHeadline || 1, ensureCountryCoverage:true, fillAvailable:true,memo:new WeakMap() };
@@ -96,7 +98,7 @@ export class SqlNewsCorpus {
         for(const article of geopolitical) if(!latestGeopoliticalPublishedAt || article.publishedAt>latestGeopoliticalPublishedAt) latestGeopoliticalPublishedAt=article.publishedAt;
         for (const article of geopolitical) if (article.publishedAt >= dayStart) { risk.add(article); dailyCount++; }
         geo = buildIntelNewsSelection({ ...selectionOptions, articles:[...geo, ...geopolitical] }).signalCorpus;
-        const dayCandidates=filterNewsBySources(geopolitical.filter(article=>article.publishedAt>=dayStart && (!countries.length || article.countryMentions.some(country=>countries.includes(country)))),viewSources);
+        const dayCandidates=filterNewsBySources(geopolitical.filter(article=>article.publishedAt>=displayFrom && (!countries.length || article.countryMentions.some(country=>countries.includes(country)))),viewSources);
         displayCandidateCount+=dayCandidates.length;
         diverseDay=buildIntelNewsSelection({...selectionOptions,articles:[...diverseDay,...dayCandidates]}).displaySelection;
         const rankedDay = buildIntelNewsSelection({ ...selectionOptions, articles:[...daily, ...dayCandidates], analyzeLimit:Math.max(analyzeLimit, displayLimit*20) });
@@ -148,6 +150,8 @@ export class SqlNewsCorpus {
         article.leadImageUrl = stored.leadImageUrl || null;
         article.imageUrl = article.leadImageUrl;
         article.revision = stored.revision;
+        article.archiveFirstSeenAt=stored.archiveFirstSeenAt;
+        article.archiveChangedAt=stored.archiveChangedAt;
         article.contentRevision = stored.contentRevision;
         if(stored.analysisFeatures?.methodVersion === "news-features-v1"){
           article.sentiment=stored.analysisFeatures.sentiment;
@@ -168,7 +172,7 @@ export class SqlNewsCorpus {
       for(const id of ["news.normalize","news.classify","news.risk","news.select"])this.config.progress?.(id,"completed",{processed:id==="news.risk"?dailyCount:eligible,discarded:scanned-eligible,revision});
       return { signalCorpus:geo, news:selection.displaySelection, displayCandidates, selectionMeta:selection.selectionMeta,
         riskResult:risk.finish(),
-        meta:{ source:"sqlite", revision, asOf, from, to:asOf, dayStart, dayTimeZone:this.config.dayTimeZone || "Europe/Madrid", windowHours:hours, scannedCount:scanned, eligibleCount:eligible, duplicateCount, dailyCandidateCount:dailyCount, displayCandidateCount, geopoliticalCandidateCount:geoCount, analysisCount:geo.length, displayCount:selection.displaySelection.length, analyzeLimit, displayLimit, analysisTruncated:geoCount>geo.length, riskUsesAllDailyCandidates:true, providerCounts, sourceCount:sources.size, lastIngestAt:capturedMeta.lastIngestAt || null, latestGeopoliticalPublishedAt,captureMs,capturedBytes:frozen.bytes, durationMs:Math.round(performance.now()-started) } };
+        meta:{ source:"sqlite", revision, asOf, from, to:asOf, displayFrom, dayStart, dayTimeZone:this.config.dayTimeZone || "Europe/Madrid", windowHours:hours, scannedCount:scanned, eligibleCount:eligible, duplicateCount, dailyCandidateCount:dailyCount, displayCandidateCount, geopoliticalCandidateCount:geoCount, analysisCount:geo.length, displayCount:selection.displaySelection.length, analyzeLimit, displayLimit, analysisTruncated:geoCount>geo.length, riskUsesAllDailyCandidates:true, providerCounts, sourceCount:sources.size, lastIngestAt:capturedMeta.lastIngestAt || null, latestGeopoliticalPublishedAt,captureMs,capturedBytes:frozen.bytes, durationMs:Math.round(performance.now()-started) } };
     } finally { reader.close();frozen.close(); }
   }
 

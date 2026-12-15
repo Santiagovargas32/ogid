@@ -460,6 +460,7 @@ export async function fetchAggregatedNews({
   sourceAllowlist = [],
   domainAllowlist = [],
   timeoutMs,
+  allowSyntheticFallback = true,
   allowExhaustedProviders = true
 }) {
   const normalizedProviders = normalizeProviders(providers);
@@ -712,6 +713,10 @@ export async function fetchAggregatedNews({
     };
   }
 
+  if (!allowSyntheticFallback) {
+    return {articles:[],rawArticles:upstreamRawArticles,sourceMode:'unavailable',
+      sourceMeta:{provider:null,attempts,rssFeedStatus,rssAcquisition,totalResults:0}};
+  }
   const fallbackArticles = buildFallbackArticles();
   for (const attempt of attempts.filter((candidate) => candidate.status !== "skipped")) {
     apiQuotaTracker.markFallback(attempt.provider);

@@ -99,6 +99,7 @@ export class BusinessRuntime {
     }).immediate();
   }
   load(kind,options={}){
+    if(kind==='radar.restore')return readMeta(this.db,kind,null);
     if(kind==='limits')return apiQuotaTracker.getSnapshot().filter(row=>providers.has(row.provider));
     if(kind==='provider-quota')return (this.quotaSnapshot ||= new ProviderQuotaSnapshot(this.db)).load();
     if(kind==="maintenance-inputs")return this.db.transaction(()=>({
@@ -154,6 +155,15 @@ export class BusinessRuntime {
     if(type!=="news-projection")throw new AppError("Invalid projection",400,"STORAGE_INVALID_COMMAND");
     return this.db.transaction(()=>{
       this.save(type,checkpoint);
+      // Keep the current checkpoint, but store the analytical history once
+      // per distinct input and result, not once per clock tick.
+      if(this.newsPipeline?.config.directRssOnly){
+        const {methodVersion,riskResult,sourceMode,meta}=record.result;
+        const key=stableHash([methodVersion,record.input,meta.revision,meta.dayStart,meta.eligibleCount,
+          meta.latestGeopoliticalPublishedAt,sourceMode,Object.values(riskResult.countries).map(({updatedAt,...rest})=>rest)]);
+        if(readMeta(this.db,'radar.analysisKey',null)===key)return {confirmed:true};
+        writeMeta(this.db,'radar.analysisKey',key);
+      }
       this.db.prepare("INSERT OR IGNORE INTO derived_observations VALUES(?,?,?,?)").run(type,stableHash(record),new Date().toISOString(),JSON.stringify(record));
       return {confirmed:true};
     }).immediate();

@@ -25,26 +25,29 @@ export default class RefreshOrchestratorService {
 
   async collect() {
     if (this.config.news.providers.length) await this.manager.request('news.collect',{});
-    return this.project();
+    const cut=await this.project();
+    if(!this.stopped && cut)this.maintenance?.schedule(cut.meta.revision);
+    return cut;
   }
 
   start() {
     if (!this.config.news.providers.length || this.timer) return;
-    const schedule=()=>{
+    const schedule=(delay=this.config.news.intervalMs)=>{
       if (this.stopped) return;
       this.timer=setTimeout(async()=>{
         try {await this.runCycle();}
         catch(error) {this.monitor.update('news',{status:'degraded',errorCode:error.code||'NEWS_COLLECTION_FAILED'});}
         finally {schedule();}
-      },this.config.news.intervalMs);
+      },delay);
       this.timer.unref();
     };
-    schedule();
+    schedule(this.config.radarStartedAt ? 0 : this.config.news.intervalMs);
   }
 
   async stop() {
     this.stopped=true;
     clearTimeout(this.timer);
+    await this.maintenance?.stop();
     await this.collecting;
   }
 }

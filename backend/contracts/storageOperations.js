@@ -15,7 +15,7 @@ export function storageOperationContract(operation,input={}) {
     || loading || (domain && !!queries[input.service]?.includes?.(input.method));
   const acquisition=['news.collect','news.supplemental','rss.fetch'].includes(operation)
     || (domain && input.service==='rss' && input.method==='refresh');
-  const maintenance=['storage.checkpoint','storage.verify','storage.import'].includes(operation)
+  const maintenance=['storage.reclaimRadar','storage.checkpoint','storage.verify','storage.import'].includes(operation)
     || (domain && input.service==='news' && input.method==='enrichEditorialPage');
   const commit=continuation || ['analysis.persist','runtime.save','pipeline.record'].includes(operation);
   const workClass=maintenance?'maintenance':acquisition?'acquisition':read?'read':commit?'commit':'calculation';

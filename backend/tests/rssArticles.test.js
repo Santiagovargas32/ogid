@@ -9,8 +9,11 @@ import {migrate} from '../storage/migrate.js';
 import {BusinessRuntime} from '../storage/businessRuntime.js';
 import {operationContext} from '../services/shared/operationContext.js';
 
-function fixture(){
+import {reclaimRadarPage} from '../storage/radarReclaim.js';
+
+function fixture({incremental=false}={}){
  const directory=mkdtempSync(join(tmpdir(),'ogid-rss-articles-')),db=new Database(join(directory,'db.sqlite'));
+ if(incremental)db.pragma('auto_vacuum=INCREMENTAL');
  db.pragma('journal_mode=WAL');db.pragma('synchronous=FULL');db.pragma('wal_autocheckpoint=0');migrate(db);
  const runtime=new BusinessRuntime(db,()=>{});
  return {db,runtime,close(){runtime.close();db.close();rmSync(directory,{recursive:true,force:true});}};
@@ -171,4 +174,29 @@ test('polling every RSS timestamp creates no duplicate bodies and reduces FULL W
   const reduction=1-afterBytes/beforeBytes;t.diagnostic(JSON.stringify({fixture:true,allPollingClocksChanged:true,total:256,beforeBytes,afterBytes,reduction,synchronous:current.db.pragma('synchronous',{simple:true})}));
   assert.ok(reduction>=.8);assert.equal(current.db.pragma('synchronous',{simple:true}),2);assert.equal(current.db.prepare("SELECT count(*) n FROM runtime_snapshots WHERE kind GLOB 'rss-article:v5:*'").get().n,256);assert.equal(JSON.stringify(current.runtime.load('rss')),JSON.stringify(next));
  }finally{legacy.close();current.close();}
+});
+
+test('incremental recovery waits for a verified restore, keeps live pointers and shrinks in small steps',async()=>{
+ const f=fixture({incremental:true});
+ try {
+  const values=articles(240);
+  await f.runtime.saveRssSnapshot(snapshot(values));
+  await f.runtime.saveRssSnapshot(snapshot(values.slice(0,5)));
+  const pages=()=>f.db.pragma('page_count',{simple:true});
+  const before=pages();
+  assert.ok(reclaimRadarPage(f.runtime).skipped);
+  assert.equal(pages(),before);
+  let removed=0;
+  for(let i=0;i<80;i++){
+    const step=reclaimRadarPage(f.runtime,i===0?{restored:{id:'local-proof'}}:undefined);
+    assert.ok(step.pages>=0 && step.pages<=128);
+    removed+=step.cache.removed;
+    if(!step.cache.hasMore && !step.reusablePages)break;
+  }
+  assert.equal(removed,235);
+  assert.ok(before>pages());
+  assert.deepEqual(f.runtime.load('rss').items,values.slice(0,5));
+  assert.equal(f.db.pragma('integrity_check',{simple:true}),'ok');
+  assert.deepEqual(f.db.pragma('foreign_key_check'),[]);
+ }finally{f.close();}
 });

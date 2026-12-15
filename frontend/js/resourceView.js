@@ -58,10 +58,12 @@ export function resourceCards(storage={}){
 
 export function generationCards(storage) {
   const g=storage?.generation;
-  const label=g?.target==='tmpfs'?'ensayo tmpfs':g?.laboratory?'ensayo simulado':'sin ensayo';
+  const live=g?.target==='HDD';
+  const label=live?'HDD local':g?.target==='tmpfs'?'ensayo tmpfs':g?.laboratory?'ensayo simulado':'sin ensayo';
   const reason=g?.deferred?.reason;
   const note=g?.phase==='uncertain'?'Confirmación pendiente · '+(reasons[reason]||reason):
     reason?'Aplazado · '+(reasons[reason]||reason):
+    live?(g.phase==='idle'?'Copia diaria si hay cambios':g.phase==='waiting'?'Esperando noticias':'Comprobando copia'):
     g?.phase==='idle'?'Ejercicio finalizado':g?'Ensayo en curso':'Mantenimiento desactivado';
   return [['created','Última copia creada'],['verified','Copia verificada'],['restored','Restauración probada']].map(([key,title])=>{
     const item=g?.[key];
@@ -70,6 +72,10 @@ export function generationCards(storage) {
       ...(key==='created' && item?['Edad del corte '+fmt(g.ageMs/1000,'s'),mib(item.bytes)]:[]),
       ...(key==='verified' && item?['SHA-256, integridad y claves']:[]),
       ...(key==='restored' && item?['Alias, versiones y recibo comprobados']:[]),
+      ...(key==='restored' && live && g.reclaim && !g.reclaim.skipped?[
+        'SSD · última pasada '+g.reclaim.pages+' páginas liberadas · '+g.reclaim.reusablePages+' reutilizables',
+        'Solo caché sin referencias · noticias conservadas'
+      ]:[]),
       ...(g?.overdue?['Alerta · corte verificado con 24 h o más']:[]),note
     ]};
   });

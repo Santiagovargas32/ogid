@@ -16,7 +16,7 @@ import {VolumeBudget,diskError} from '../storage/volumeBudget.js';
 import {ResourceAdmission} from '../storage/resourceAdmission.js';
 import {admittedMaintenance} from '../storage/maintenanceAdmission.js';
 import {generationCards} from '../../frontend/js/resourceView.js';
-import {LabGeneration,generationDue} from '../storage/labGeneration.js';
+import {LabGeneration,StorageGeneration,generationDue} from '../storage/labGeneration.js';
 import {RUNTIME_POLICY} from '../config/runtimePolicy.js';
 
 const MiB=2**20,GiB=2**30,manifestLimit=65536;
@@ -38,7 +38,7 @@ function queryCut(db){
       aliases:aliases.length,projection:digest(JSON.stringify([rows,aliases,revisions,origins,job]))};
   }finally{archive.close();}
 }
-function fixture(t){
+function fixture(t,{radar=false}={}){
   const parent=fs.realpathSync(tmpdir()),space=fs.statfsSync(parent);
   assert.ok(space.bavail*space.bsize>256*MiB);
   const root=fs.mkdtempSync(join(parent,'ogid-generation-'));
@@ -117,6 +117,17 @@ function fixture(t){
   db.pragma('journal_mode=WAL');db.pragma('synchronous=FULL');db.pragma('wal_autocheckpoint=0');
   migrate(db);
   assert.equal(db.pragma('synchronous',{simple:true}),2);
+  if(radar){
+    pressure.observe(healthy);
+    const archive=new SqlNewsArchive(db);
+    archive.ingest([{id:'story',url:'https://example.org/1',source:'Office',sourceId:'office',
+      title:'Ukraine peace talks',provider:'rss',publishedAt:new Date(now()).toISOString(),usagePolicy:'headline-only-link-out'}]);
+    archive.close();
+    db.prepare('INSERT INTO runtime_snapshots(kind,updated_at,payload_json) VALUES(?,?,?)')
+      .run('rss-canonical-feed:office',new Date(now()).toISOString(),JSON.stringify({lastCommittedAt:now()}));
+    const gen=new StorageGeneration({manager:{pressure,volumes},source,directory,identity:owned.get(directory),now,radar:true});
+    return {gen,db,advance,directory};
+  }
   demoNews(db,'demo.seed');
   const jobs=new CycleContinuations(db,{now});
   jobs.admit({jobId,scope:'news',phase:'archive',input:{index:0}});
@@ -373,4 +384,24 @@ test('a change between proof and publication cannot acquire a marker',async t=>{
   assert.equal(f.lab.status().verified.id,'old');
   assert.equal(f.lab.status().phase,'uncertain');
   assert.deepEqual((await f.openLab().restore('old')).cut,old.cut);
+});
+
+test('radar image verifies a non-demo cut and discards only the private trial restore',async t=>{
+  const {gen,db,advance,directory}=fixture(t,{radar:true});
+  await advance(2);
+  const marker=await gen.publish('radar-1797374084682');
+  assert.equal(marker.cut.publications,1);
+  assert.equal(marker.cut.revisions,1);
+  assert.equal(marker.cut.profile,'radar');
+  assert.ok(!JSON.stringify(marker).includes('Ukraine'));
+  const names=fs.readdirSync(directory).sort();
+  const result=await gen.restore(marker.id);
+  assert.deepEqual(result.cut,marker.cut);
+  assert.equal(result.restored,null);
+  assert.deepEqual(fs.readdirSync(directory).sort(),names);
+  assert.ok(gen.status().restored);
+  assert.equal(db.prepare('SELECT count(*) FROM articles').pluck().get(),1);
+  const fd=fs.openSync(join(directory,marker.id+'.sqlite'),'r+');
+  try{fs.writeSync(fd,Buffer.from('bad'),0,3,0);}finally{fs.closeSync(fd);}
+  await assert.rejects(gen.restore(marker.id),{code:'BACKUP_HASH'});
 });

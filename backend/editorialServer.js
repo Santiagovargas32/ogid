@@ -1,3 +1,4 @@
+import {RadarMaintenance} from './storage/radarMaintenance.js';
 import {SignalCorrelatorService} from './services/intel/signalCorrelator.js';
 import ManualRefreshService from './services/manualRefreshService.js';
 import {shareSamples} from './storage/resourceBroadcast.js';
@@ -29,6 +30,7 @@ export function createAppServer(options={}) {
   const config={
     port:options.port??Number(process.env.PORT||3000),
     host:'127.0.0.1',watchlistCountries,
+    radarStartedAt:options.storage?.localRadar?Date.now():null,
     security:{allowLocalAdmin:!['false','0'].includes(process.env.ALLOW_LOCAL_ADMIN),allowLanAdmin:false,
       adminApiToken:process.env.ADMIN_API_TOKEN,...options.security},
     awareness:{...RUNTIME_POLICY.awareness,mode:'off',...options.awareness},
@@ -52,6 +54,8 @@ export function createAppServer(options={}) {
     persist:enabled?(id,stage)=>manager.request('runtime.save',{kind:'pipeline-stage',payload:{id,stage}}):null
   });
   const orchestrator=new RefreshOrchestratorService({stateManager,manager,business,socketServer,monitor,config});
+  if(options.backupRadar && manager.options.localRadar && enabled)
+    orchestrator.maintenance=new RadarMaintenance(manager,options.archiveUUID);
   orchestrator.signals=new SignalCorrelatorService();
   app.locals.signalCorrelator=orchestrator.signals;
   app.locals.manualRefresh=new ManualRefreshService({orchestrator});
@@ -96,7 +100,8 @@ export function createAppServer(options={}) {
     if (stopping) throw new AppError('Stopping',503,'STORAGE_NOT_READY');
     if (enabled) {
       const {sourceCatalog,...news}=config.news;
-      await manager.request('domain.configure',{news,rss:{rssFeeds:news.rssFeeds},
+      await manager.request('domain.configure',{news,rss:{rssFeeds:news.rssFeeds,
+        ...(config.radarStartedAt?{news}:{})},
         awarenessMode:config.awareness.mode,newsRetentionDays:news.retentionDays,apiLimits:RUNTIME_POLICY.apiLimits});
       await orchestrator.project();
       await monitor.flush();

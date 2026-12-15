@@ -378,6 +378,13 @@ async function handleRawPaginationClick(datasetKey, direction) {
 let health;
 function display(sample) {
   health = sample;
+  const feeds=sample.storage?.rssFeeds ?? sample.storage?.worker?.rss?.catalogStatus;
+  if(!demo && feeds?.length){
+    const cards=feeds.filter(row=>row.enabled!==false && row.status!=='unqueried').slice(0,20)
+      .map(row=>({label:row.label,value:row.status,meta:row.lastSuccessfulCheckAt
+        ?'Last success '+formatDate(row.lastSuccessfulCheckAt)+' · '+row.count+' items':'No successful poll'}));
+    if(cards.length)elements.rssFeedStatusBody.innerHTML=renderSummaryCard(cards);
+  }
   renderServerSummary(sample, sample.pipeline);
   elements.adminLastRefresh.textContent = "Updated: " + formatDate(sample.timestamp);
 }
@@ -447,6 +454,7 @@ const socket = new RealtimeSocket({
       void refreshAll();
       refreshNews().catch(()=>{elements.intelNewsCount.textContent='News unavailable';});
     }
+    if (type==="state:revision:v2" && !demo)void refreshAll();
     if (type==="state:revision:v2") refreshNews().catch(()=>{ elements.intelNewsCount.textContent="News unavailable"; });
   }
 });

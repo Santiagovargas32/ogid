@@ -21,7 +21,7 @@ const present=async path=>{
   catch(error){if(error.code!=='ENOENT')throw error;return false;}
 };
 
-// Decision only. No timer, rotation, automatic retry or operational switch.
+// The lifecycle owner supplies the clock and the committed revision.
 export function generationDue({now,createdAt,changed,irreversible=false}){
   if(irreversible)return 'before-operation';
   if(!changed)return null;
@@ -37,17 +37,24 @@ export function generationPeaks(budget,role) {
   return {SSD:cap+safety,[role]:2*cap+policy.manifestBytes+safety};
 }
 
-export class LabGeneration {
-  constructor({manager,source,directory,identity,now=Date.now}){
+export class StorageGeneration {
+  constructor({manager,source,directory,identity,now=Date.now,radar=false}){
+    this.radar=radar;
     const simulated=manager.volumes.simulated && process.env.NODE_ENV==='test';
     if(simulated){
       const {archiveMount,archiveDirectory}=manager.volumes.policy;
       if(directory!==join(archiveMount,archiveDirectory)||dirname(archiveMount)!==dirname(source) ||
           !basename(dirname(source)).startsWith('ogid-generation-') || dirname(dirname(source))!==tmpdir())throw diskError('wrong-mount');
+    }else if(radar){
+      const {archiveMount,archiveDirectory}=RUNTIME_POLICY.storage.volumeBudget;
+      if(!manager.options?.localRadar || manager.options.localDemo || manager.options.databasePath!==source ||
+          manager.volumes.simulated || directory!==join(archiveMount,archiveDirectory,'backups') ||
+          !identity.isDirectory() || identity.uid!==process.getuid() || identity.dev!==manager.volumes.disks.HDD.last?.dev)
+        throw diskError('wrong-mount');
     }else if(!manager.options?.localDemo || manager.options.databasePath!==source ||
        !manager.volumes.disks.LAB || !basename(directory).startsWith('ogid-generation-') ||
        dirname(directory)!==tmpdir() || !directory.startsWith('/tmp/'))throw diskError('wrong-mount');
-    const role=simulated?'HDD':'LAB';
+    const role=simulated||radar?'HDD':'LAB';
     Object.assign(this,{manager,source,directory,now,role,identity:{dev:identity.dev,ino:identity.ino}});
     this.peaks=generationPeaks(manager.volumes.policy,role);
     this.state={phase:'idle',created:null,verified:null,restored:null,deferred:null};
@@ -57,8 +64,8 @@ export class LabGeneration {
     const at=this.state.created?.at;
     const verifiedAt=this.state.verified?.cutAt;
     const ageMs=at==null?null:Math.max(0,this.now()-at);
-    return {...structuredClone(this.state),laboratory:true,ageMs,
-      overdue:verifiedAt==null?null:this.now()-verifiedAt>=policy.dailyMs,target:this.role==='LAB'?'tmpfs':'simulated'};
+    return {...structuredClone(this.state),laboratory:!this.radar,ageMs,
+      overdue:verifiedAt==null?null:this.now()-verifiedAt>=policy.dailyMs,target:this.radar?'HDD':this.role==='LAB'?'tmpfs':'simulated'};
   }
 
   async run(phase,handler,signal) {
@@ -67,6 +74,13 @@ export class LabGeneration {
     this.state.phase=phase;
     this.state.deferred=null;
     try{
+      if(this.radar){
+        const {policy,disks}=this.manager.volumes;
+        const current=disks.SSD.last?.usedBytes;
+        if(!Number.isSafeInteger(current))throw diskError('sample-unavailable');
+        this.maxBytes=Math.min(policy.SSD.quotaBytes,Math.max(current,this.state.created?.bytes||0)+policy.batchBytes);
+        this.peaks.HDD=generationPeaks(policy,'HDD').HDD+2*(this.maxBytes-policy.batchBytes);
+      }
       const result=await admittedGeneration(this.manager,this.peaks,async ops=>{
         const dir=await open(this.directory,constants.O_DIRECTORY|constants.O_NOFOLLOW);
         try{
@@ -77,6 +91,7 @@ export class LabGeneration {
             const observed=this.manager.volumes.disks[this.role].last;
             if(st.ino!==this.identity.ino || st.dev!==this.identity.dev || st.uid!==process.getuid() ||
               (st.mode&0o777)!==0o700 || await realpath(base)!==resolve(this.directory) ||
+              (this.radar && !this.manager.volumes.simulated && observed.dev!==st.dev) ||
               (this.role==='LAB' && (observed.dev!==st.dev || observed.type!=='tmpfs')))throw diskError('mount-changed');
           };
           await boundary();
@@ -97,7 +112,7 @@ export class LabGeneration {
     try{
       return await ops.native({operation:restoreName?'lab.restore':'lab.proof',
         databasePath:join(this.directory,id+'.sqlite'),
-        input:{...this.identity,sha256:expected,name:restoreName}});
+        input:{...this.identity,radar:this.radar,maxBytes:this.maxBytes,sha256:expected,name:restoreName}});
     }catch(error){
       if(error.code==='BACKUP_HASH')throw Object.assign(Error('SHA-256 mismatch'),{code:error.code});
       throw error;
@@ -112,9 +127,9 @@ export class LabGeneration {
       const marker=join(ops.base,id+'.json'),draft=join(ops.base,id+'.pending');
       if(await present(destination)||await present(marker)||await present(draft))reject('EEXIST');
       const measure=await ops.native({operation:'file.measure',databasePath:this.source,input:{destination,lab:true}});
-      const maxBytes=this.manager.volumes.policy.batchBytes;
+      const maxBytes=this.maxBytes??this.manager.volumes.policy.batchBytes;
       const ssd=this.manager.volumes.disks.SSD.last;
-      if(measure.targetDevice!==this.identity.dev || this.role==='LAB' &&
+      if(measure.targetDevice!==this.identity.dev || (this.role==='LAB'||this.radar&&!this.manager.volumes.simulated) &&
         (measure.sourceDevice!==ssd.dev || measure.sourceDevice===measure.targetDevice))throw diskError('wrong-mount');
       if(measure.bytes>maxBytes)throw diskError('insufficient-space');
       await ops.boundary();
@@ -172,6 +187,7 @@ export class LabGeneration {
       info=JSON.parse(await marker.readFile('utf8'));
     }finally{await marker.close();}
     if(!Number.isSafeInteger(info.at)||info.at<0||info.at>this.now()||!/^[a-f0-9]{64}$/.test(info.sha256))reject('BACKUP_MANIFEST');
+    if(this.radar && (!Number.isSafeInteger(info.bytes) || info.bytes>this.maxBytes))reject('BACKUP_SIZE');
     const proof=await this.proof(id,ops,info.sha256);
     if(!isDeepStrictEqual(info,{id,format:1,app:pkg.version,at:info.at,references:[],...proof}))reject('BACKUP_MANIFEST');
     this.state.verified={id,cutAt:info.at,at:this.now(),durationMs:elapsed(start)};
@@ -192,8 +208,12 @@ export class LabGeneration {
         await ops.boundary();
         const elapsedMs=elapsed(start);
         this.state.restored={id,at:this.now(),durationMs:elapsedMs};
-        return {id,restored:join(this.directory,name),cut:restored.cut,ageMs:this.now()-info.at,elapsedMs};
+        return {id,restored:this.radar?null:join(this.directory,name),cut:restored.cut,ageMs:this.now()-info.at,elapsedMs};
       }catch(error){throw uncertain(error);}
     },signal);
   }
+}
+
+export class LabGeneration extends StorageGeneration {
+  constructor(options){super({...options,radar:false});}
 }

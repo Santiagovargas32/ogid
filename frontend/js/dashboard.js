@@ -13,7 +13,8 @@ let newsDrawerInstance;
 let currentNewsById = new Map();
 let selectedCountries = new Set(["ALL"]);
 let currentWatchlist = [];
-const deriveArticleLevel = article => article.threatLevel || "Unrated";
+const deriveArticleLevel = article => article.threatLevel
+  ? article.threatLevel[0].toUpperCase()+article.threatLevel.slice(1) : "Unrated";
 const NEWS_PLACEHOLDER_SRC = "/assets/news-placeholder.svg";
 function byId(id) {
   return document.getElementById(id);
@@ -77,6 +78,7 @@ function resolveNewsExcerpt(article = {}) {
 }
 
 function buildNewsParagraphs(article = {}) {
+  if (!demo && article.usagePolicy==='headline-only-link-out') return ['Headline only. Read the article at the source.'];
   const fullText = resolveNewsText(article);
   const paragraphs = fullText
     .split(/\n{2,}|\r\n\r\n/)
@@ -99,7 +101,7 @@ function openNewsDrawer(articleId = "") {
 
   const level = deriveArticleLevel(article);
   const mentions = placeLabel(article);
-  const metaItems = [article.synthetic && "SIMULATED", article.sourceName || "Unknown Source", formatDate(article.publishedAt), level, mentions, String(article.provider || "").toUpperCase()].filter(Boolean);
+  const metaItems = [article.notice==='priority' && "RSS priority · headline rules", article.synthetic && "SIMULATED", article.sourceName || "Unknown Source", formatDate(article.publishedAt), level, mentions, String(article.provider || "").toUpperCase()].filter(Boolean);
 
   elements.newsDrawerTitle.textContent = String(article.title || "Headline").trim() || "Headline";
   elements.newsDrawerMeta.innerHTML = metaItems
@@ -332,9 +334,11 @@ function renderNews(news = [], countries = {}) {
       const level = deriveArticleLevel(article, countries);
       const mentions = placeLabel(article);
       const title = String(article.title || "").trim() || "Untitled headline";
-      const description = resolveNewsExcerpt(article);
+      const description = article.usagePolicy==='headline-only-link-out' ? '' : resolveNewsExcerpt(article);
       const thumbnail = `<img class="news-thumb news-thumb-placeholder news-thumb-fallback" src="${NEWS_PLACEHOLDER_SRC}" alt="No image" loading="lazy" />`;
-      const flag = article.synthetic ? '<span class="news-flag">SIMULATED</span>' : "";
+      const flag = article.synthetic ? '<span class="news-flag">SIMULATED</span>'
+        : article.notice==='priority' ? '<span class="news-flag" title="Headline matched elevated or critical relevance rules">RSS ALERT</span>'
+        : article.notice==='new' ? '<span class="news-meta-pill">NEW</span>' : "";
       const provider = String(article.provider || "").toUpperCase() || "RSS";
 
       return `
@@ -342,7 +346,7 @@ function renderNews(news = [], countries = {}) {
         ${thumbnail}
         <div class="news-content">
           <h3>${escapeHtml(title)}</h3>
-          <p class="news-item-excerpt">${escapeHtml(description)}</p>
+          ${description ? '<p class="news-item-excerpt">'+escapeHtml(description)+'</p>' : ''}
           <div class="news-item-footer">
             <div class="news-item-meta">
               <span class="news-meta-pill">${escapeHtml(article.sourceName)}</span>
@@ -470,6 +474,7 @@ function renderEditorial(items) {
 }
 
 let articles = [], focusId = null, selectedId = null, drawerId = null;
+let sourceMode = "stored";
 let connected = false, pending, lastCut, mapAvailable = true;
 const anchors = new Map();
 const articleButton = id => [...elements.newsFeed.querySelectorAll("[data-news-id]")].find(el=>el.dataset.newsId===id);
@@ -479,9 +484,10 @@ const hotspotMap = new HotspotMap("hotspot-map", selectPlace, ok => {
 });
 
 function showQuality() {
-  const mode = demo ? "simulated" : "stored";
+  const mode = demo ? "simulated" : sourceMode;
   setQualityBadge(byId("quality-news-badge"), "Data", {mode});
-  setQualityBadge(byId("quality-hotspots-badge"), "Data", {mode:mapAvailable ? mode : "base unavailable"});
+  const places=demo || articles.some(row=>row.place?.id);
+  setQualityBadge(byId("quality-hotspots-badge"), "Data", {mode:!mapAvailable ? "base unavailable" : places ? mode : "no verified locations"});
 }
 
 function selectPlace(id) {
@@ -555,15 +561,16 @@ function readArticle(id) {
 async function refresh() {
   pending?.abort();
   const controller = pending = new AbortController();
-  elements.refreshNewsStatus.textContent = "Refresh: loading";
+  if (!lastCut) elements.refreshNewsStatus.textContent = "Refresh: loading";
   try {
     const result = await api.getNews(controller.signal);
     if (controller.signal.aborted) return;
     const rows = Array.isArray(result) ? result : result.news;
     if (!Array.isArray(rows) || rows.length>100) throw Error("Invalid cut");
     metrics=result.metrics;
+    sourceMode=result.meta?.newsRead?.freshness?.sourceMode || 'stored';
     articles = rows.filter(row=>row.publicationStatus!=='withdrawn').map(row=>({
-      ...row, sourceName: row.sourceName || row.source || "Unknown Source",
+      ...row, sourceName: String(row.sourceName || row.source || "Unknown Source").replaceAll("&#8211;", "–"),
       url: /^https?:\/\//i.test(row.url) ? row.url : null
     }));
     currentWatchlist = [...new Set(articles.flatMap(row=>row.countryMentions || []))].sort();
@@ -572,8 +579,10 @@ async function refresh() {
     showQuality();
     lastCut = new Date();
     elements.lastUpdateText.textContent = "Last update: " + formatDate(lastCut);
-    elements.refreshNewsStatus.textContent = "Refresh: idle";
-    elements.sourceModeBadge.textContent = demo ? "Source: synthetic" : "Source: stored";
+    const alerts=articles.filter(row=>row.notice==='priority').length;
+    const fresh=articles.filter(row=>row.notice==='new').length;
+    elements.refreshNewsStatus.textContent = alerts || fresh ? 'RSS · '+alerts+' alerts · '+fresh+' other new' : 'Refresh: idle';
+    elements.sourceModeBadge.textContent = demo ? "Source: synthetic" : "Source: "+sourceMode;
   } catch {
     if (controller.signal.aborted) return;
     elements.refreshNewsStatus.textContent = "Refresh: error";
@@ -628,6 +637,7 @@ window.addEventListener("popstate", () => {
 function invalidateNews() {
   pending?.abort();
   articles=[];
+  elements.refreshNewsStatus.textContent='';
   metrics=null;
   lastCut=null;
   clearDrawer();

@@ -77,7 +77,7 @@ export class RssAggregatorService {
     this.config = config;
     this.refreshIntervalMs = toPositiveInt(config.refreshIntervalMs || config.news?.rssAggregateIntervalMs, 30_000);
     this.timeoutMs = toPositiveInt(config.timeoutMs || config.news?.timeoutMs, 9_000);
-    const catalog = buildExtendedRssFeedCatalog(config.rssFeeds || config.news?.rssFeeds || []);
+    const catalog = buildExtendedRssFeedCatalog(config.rssFeeds || config.news?.rssFeeds || [], {directOnly:config.news?.directRssOnly});
     this.feedCatalog = catalog.feeds;
     this.feedCatalogStats = catalog.stats;
     this.pipelineMode = ["legacy", "shadow", "canonical"].includes(String(config.pipelineMode || config.news?.rssPipelineMode || "legacy").toLowerCase())

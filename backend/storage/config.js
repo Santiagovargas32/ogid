@@ -25,6 +25,7 @@ export function storageConfig(overrides = {}, env = process.env) {
   const businessEnabled=overrides.businessEnabled ?? (env.NODE_ENV !== "test" && policy.businessEnabled);
   return {
     enabled,
+    localRadar:overrides.localRadar===true,
     analysisWorker:overrides.analysisWorker === true,
     readerRole:overrides.readerRole === "queries"?"queries":"analysis",
     isolateAnalysis:overrides.isolateAnalysis !== false,

@@ -19,7 +19,7 @@ import {ResourceAdmission,pressureError,pressureAllows} from './resourceAdmissio
 const log=createLogger('backend/storage/resources');
 const error = code => Object.assign(new Error(code), { code, statusCode: 503 });
 const commandLabel = value => typeof value === "string" ? value.slice(0,128) : null;
-const OPERATIONS = new Set(["demo.seed","demo.news","storage.status", "storage.verify", "storage.checkpoint", "pipeline.record", "domain.configure", "domain.call", "storage.import", "runtime.save", "runtime.load", "rss.fetch", "news.collect", "news.supplemental", "analysis.persist"]);
+const OPERATIONS = new Set(["storage.reclaimRadar","demo.seed","demo.news","storage.status", "storage.verify", "storage.checkpoint", "pipeline.record", "domain.configure", "domain.call", "storage.import", "runtime.save", "runtime.load", "rss.fetch", "news.collect", "news.supplemental", "analysis.persist"]);
 const ISOLATED_NEWS_METHODS = new Set(["getProjection","getFeed","getLiveFeed","search","getItem","getHistory","coverage","sourceAssessments","sourceAssessment","sourceCoverage","comparisons","comparison","comparisonClaim","comparisonChanges"]);
 const CPU_SERVICES = new Set(["situations","awareness"]);
 for(const method of ['admit','claim','renew','advance','release','get','pending','scope','notModifiedPage','pollReserve','pollStage','pollPage'])OPERATIONS.add(`continuation.${method}`);

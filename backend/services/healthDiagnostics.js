@@ -10,6 +10,11 @@ export function healthDiagnostics(locals,meta={},now=Date.now(),storage=locals.s
     const disk=storage?.volumes?.[role];
     if(disk?.paused)add('operational','resources','STORAGE_'+role+'_PAUSED',{reason:disk.reason});
   }
+  if(storage?.generation?.target==='HDD'){
+    const {deferred,overdue}=storage.generation;
+    if(deferred)add('operational','backup','BACKUP_DEFERRED',{reason:deferred.reason});
+    if(overdue)add('operational','backup','BACKUP_OVERDUE');
+  }
   if(storage?.walCheckpoint?.backpressure)add('operational','resources','STORAGE_WAL_BACKPRESSURE');
   for(const [id,s]of Object.entries(stages)){
     if(s.enabled===false)continue;

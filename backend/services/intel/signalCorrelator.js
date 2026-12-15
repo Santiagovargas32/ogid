@@ -115,7 +115,7 @@ export class SignalCorrelatorService {
         anomalyScore,
         isAnomalous:
           currentValue > baseline.mean &&
-          (zScore >= 1.2 || zeroVarianceSpike || (baseline.count < 2 && currentValue >= 2)),
+          baseline.count >= 2 && (zScore >= 1.2 || zeroVarianceSpike),
         samples: {
           active: activeValues.length,
           baseline: baseline.count
