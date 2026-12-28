@@ -14,7 +14,7 @@ export function createBusinessAdapters(manager, {context=()=>undefined,onCommit=
   };
   return {
     news,
-    situations: proxy('situations',['list','detail','changes','revisions','status','review','processPage']),
+    situations: proxy('situations',['list','detail','changes','revisions','status','review','processPage','syncRadar']),
     awareness: proxy('awareness',['getSnapshot','reconcile','parseSource','setSourceStale'])
   };
 }

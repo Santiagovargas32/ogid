@@ -123,7 +123,7 @@ export class BusinessRuntime {
     frozen.items=descriptor;return this.save('rss',frozen);
   }
   async call({service,method,args=[],context,analysisJob,requestId,preparedScenarios}){
-    if(service==='situations'&&['list','detail','revisions','changes','status','review','processPage'].includes(method)){
+    if(service==='situations'&&['list','detail','revisions','changes','status','review','processPage','syncRadar'].includes(method)){
       this.situations ||= new SituationStore(this.db);
       return this.situations[method](...args.map(value=>value===null?undefined:value));
     }

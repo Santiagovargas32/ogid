@@ -1,4 +1,5 @@
-import {inaccessible,visibleSituation} from './publicationAccess.js';
+import {readMeta,writeMeta} from './sqlRepositories.js';
+import {ADMISSION_KEY,admitted,inaccessible,visibleSituation} from './publicationAccess.js';
 import {editorialEvent,editorialEvidence} from '../services/news/editorialData.js';
 import {randomUUID} from 'node:crypto';
 import {stableHash} from '../utils/stableHash.js';
@@ -34,8 +35,34 @@ export class SituationStore{
   return this.db.transaction(()=>{
    if(requestId){const old=this.db.prepare('SELECT * FROM situation_requests WHERE request_id=?').get(requestId);if(old){if(old.input_hash!==hash)fail('SITUATION_REQUEST_CONFLICT',undefined,409);return parse(old.result_json);}}
    const result=execute();
+   if(requestId?.startsWith('radar-page:'))this.db.prepare("DELETE FROM situation_requests WHERE request_id GLOB 'radar-page:*'").run();
    if(requestId)this.db.prepare('INSERT INTO situation_requests VALUES(?,?,?)').run(requestId,hash,json(result));
    return result;
+  }).immediate();
+ }
+ // Only the writer receives this snapshot from the reviewed radar projection.
+ // Freeze both high water marks once, including across graceful restarts.
+ syncRadar({entries}){
+  if(!Array.isArray(entries)||entries.length>2000||entries.some(r=>!Array.isArray(r)||r.length!==3||!id(r[0])||!id(r[1])||!Number.isSafeInteger(r[2])||r[2]<1))fail('SITUATION_INVALID_ADMISSION');
+  return this.db.transaction(()=>{
+   const prior=readMeta(this.db,ADMISSION_KEY,null);
+   if(!prior){
+    for(const s of this.status().streams)
+     this.db.prepare('UPDATE situation_consumers SET bootstrap_upper=? WHERE stream=?').run(s.headSequence,s.stream);
+   }
+   if(!prior||json(entries)!==json(prior.entries)){
+    const cursor=this.db.prepare("SELECT last_sequence n FROM situation_consumers WHERE stream='awareness'").get().n;
+    const find=this.db.prepare('SELECT sequence FROM awareness_revisions WHERE source_id=? AND event_id=? AND revision=? AND sequence<=?');
+    const seen=new Set(prior?.entries.map(row=>json(row)));
+    const queued=new Set(prior?.pending);
+    const pending=new Set();
+    for(const row of entries){
+     const ref=find.get(...row,cursor);
+     if(ref && (queued.has(ref.sequence)||!seen.has(json(row))))pending.add(ref.sequence);
+    }
+    writeMeta(this.db,ADMISSION_KEY,{entries,pending:[...pending],revision:(prior?.revision||0)+1});
+   }
+   return this.status();
   }).immediate();
  }
  status(){
@@ -47,9 +74,11 @@ export class SituationStore{
     hasMore:head>s.last_sequence||Boolean(s.continuation_json),pendingSequenceSpan:Math.max(0,head-s.last_sequence),pendingMeaning:'sequence span; gaps are possible',continuation:s.continuation_json?parse(s.continuation_json):null,
     updatedAt:s.updated_at,errorCode:s.error_code,blockedSequence:s.blocked_sequence,bootstrapUpper:s.bootstrap_upper};
   });
+  const review=readMeta(this.db,ADMISSION_KEY,null);
+  const admissionPending=review?.pending.length||0;
   const initialized=bootstrap.every(s=>s.complete===1),error=bootstrap.find(s=>s.error_code)?.error_code||streams.find(s=>s.errorCode)?.errorCode||null;
   return {methodVersion:SITUATION_METHOD,initialized,state:error?'blocked':initialized?'ready':'bootstrapping',errorCode:error,bootstrap:bootstrap.map(s=>({phase:s.phase,cursor:s.cursor,upper:s.upper_rowid,part:s.part,complete:Boolean(s.complete),errorCode:s.error_code})),streams,
-   hasMore:!initialized||streams.some(s=>s.hasMore),domainSequence:this.upper(),outboxSequence:this.db.prepare('SELECT coalesce(max(sequence),0) n FROM situation_outbox').get().n,
+   admissionRevision:review?.revision??null,admissionPending,hasMore:!initialized||admissionPending>0||streams.some(s=>s.hasMore),domainSequence:this.upper(),outboxSequence:this.db.prepare('SELECT coalesce(max(sequence),0) n FROM situation_outbox').get().n,
    coverage:{partial:true,meaning:'collected reports and admitted official claims; unknowns remain explicit; not verified incident coverage'}};
  }
  checkedPayload(table,key,value){
@@ -93,6 +122,25 @@ export class SituationStore{
     if(processed>=limit||bytes>=MAX_BYTES||performance.now()>=deadline)return {updated,processed,...this.status(),durationMs:performance.now()-started};
    }
    phase=null;
+   // A shadow row may already have passed the cursor. Replay its exact
+   // revision silently, in the same transaction as acknowledging the queue.
+   const review=readMeta(this.db,ADMISSION_KEY,null);
+   if(review?.pending.length){
+    blockedStream='awareness';
+    while(review.pending.length && processed<limit && performance.now()<deadline){
+     blockedSequence=review.pending[0];
+     const ref=this.db.prepare('SELECT length(CAST(payload_json AS BLOB)) bytes FROM awareness_revisions WHERE sequence=?').get(blockedSequence);
+     if(!ref)fail('SITUATION_EVIDENCE_MISSING',undefined,409);
+     if(ref.bytes>MAX_BYTES)fail('SITUATION_SOURCE_TOO_LARGE',undefined,413);
+     if(bytes+ref.bytes>MAX_BYTES)break;
+     const row=this.db.prepare('SELECT * FROM awareness_revisions WHERE sequence=?').get(blockedSequence);
+     const v=this.awarenessVersion(row);
+     if(v.eligible)updated+=this.applySource('awareness',row.sequence,v,true,row.available_at,'publication');
+     bytes+=ref.bytes;processed++;review.pending.shift();
+    }
+    writeMeta(this.db,ADMISSION_KEY,review);
+    if(review.pending.length||processed>=limit||bytes>=MAX_BYTES||performance.now()>=deadline)return {updated,processed,...this.status(),durationMs:performance.now()-started};
+   }
    const states=this.db.prepare('SELECT * FROM situation_consumers ORDER BY coalesce(updated_at,\'\'),stream').all();
    for(const state of states){
     blockedStream=state.stream;
@@ -121,7 +169,7 @@ export class SituationStore{
       if(this.newsMembers(row,change,after,1).items.length){this.saveConsumer(state);break;}
       if(!members.items.length)state.excluded++;
      }else{
-      const v=this.awarenessVersion(row);if(!v.eligible)state.excluded++;updated+=this.applySource('awareness',row.sequence,v,Boolean(row.baseline),row.available_at,'publication');processed++;
+      const v=this.awarenessVersion(row);if(!v.eligible)state.excluded++;updated+=this.applySource('awareness',row.sequence,v,Boolean(row.baseline)||row.sequence<=state.bootstrap_upper,row.available_at,'publication');processed++;
      }
      state.last_sequence=row.sequence;state.processed++;state.continuation_json=null;
      this.saveConsumer(state);
@@ -171,9 +219,12 @@ export class SituationStore{
  awarenessVersion(row){
   const e=editorialEvent(parse(row.payload_json)),sourceId=e.source?.sourceId||row.source_id;
   const synthetic=Boolean(e.synthetic||e.provenance?.synthetic||['synthetic','fallback','seeded'].includes(e.dataMode));
-  const eligible=!synthetic&&AWARENESS_SOURCES.some(s=>s.sourceId===sourceId&&s.admissionState==='active')&&['official_security_release','maritime_alert','natural_hazard'].includes(e.kind)&&['released','updated','cancelled'].includes(e.status);
+  const reviewed=admitted(this.db,row.event_id,row.revision,sourceId);
+  const allowed=reviewed===null?AWARENESS_SOURCES.some(s=>s.sourceId===sourceId&&s.admissionState==='active')
+    : reviewed && sourceId===row.source_id && e.eventId===row.event_id && e.revision===row.revision;
+  const eligible=!synthetic&&allowed&&['official_security_release','maritime_alert','natural_hazard'].includes(e.kind)&&['released','updated','cancelled'].includes(e.status);
   return {sourceId:row.event_id,sourceRevision:row.revision,contextKey:`awareness:${row.event_id}`,title:clean(e.title),summary:clean(e.summary,1000),sourceUrl:safeUrl(e.canonicalUrl||e.url),publisherId:null,originChainId:null,
-   publishedAt:date(e.publishedAt),receivedAt:date(e.observedAt)||row.available_at,occurredAt:null,location:{reported:e.location||null,method:'attributed-source-location; occurrence-not-established',precision:e.location?.precision||'unknown'},
+   publishedAt:date(e.publishedAt),receivedAt:date(e.observedAt)||row.available_at,occurredAt:null,location:reviewed!==null?{reported:null,method:'unknown',precision:'unknown'}:{reported:e.location||null,method:'attributed-source-location; occurrence-not-established',precision:e.location?.precision||'unknown'},
    modality:e.status==='cancelled'?'retracted':'reported',classificationStatus:'official-source-claim',eventType:e.kind,verification:e.status==='cancelled'?'corrected':'official-claim',severity:e.importance||'medium',countries:e.countries||[],officialSourceId:sourceId,synthetic,dataMode:e.dataMode||'observed',stale:Boolean(e.provenance?.stale),eligible};
  }
  context(key,v){
@@ -207,10 +258,12 @@ export class SituationStore{
    const priorEvidence=this.db.prepare('SELECT payload_json FROM situation_evidence WHERE entity_id=? AND stream=? AND source_id=? ORDER BY domain_sequence DESC LIMIT 1').get(old.entity_id,stream,v.sourceId);
    if(priorEvidence&&parse(priorEvidence.payload_json).contentRevision===v.contentRevision)changeKind='metadata-updated';
   }
+  if(!historical&&!old&&previous&&stream==='news'&&readMeta(this.db,ADMISSION_KEY,null))
+   changeKind=v.modality==='negated'?'denial-reported':'additional-coverage';
   if(sourceKind!=='publication')changeKind='evidence-reviewed';
   this.db.prepare('INSERT INTO situation_members VALUES(?,?,?,?,?) ON CONFLICT(stream,source_id) DO UPDATE SET entity_id=excluded.entity_id,source_revision=excluded.source_revision,source_sequence=excluded.source_sequence').run(stream,v.sourceId,entityId,v.sourceRevision,sourceSequence);
   const memberCount=this.db.prepare('SELECT count(*) n FROM situation_members WHERE entity_id=?').get(entityId).n;
-  const value={title:v.publicationStatus==='withdrawn'?'':!v.eligible&&previous?previous.title:clean(v.title),summary:v.publicationStatus==='withdrawn'?'':!v.eligible&&previous?previous.summary:clean(v.summary,1000),verification:v.eligible?'unverified':'needs-review',...(!v.eligible?{qualityReason:'source-ineligible'}:{}),association:'candidate-coverage-context; not a physical incident',candidateGroupId:v.candidateGroupId||null,
+  const value={...(stream==='awareness'?{officialSourceId:v.officialSourceId,sourceRevision:v.sourceRevision}:{}),title:v.publicationStatus==='withdrawn'?'':!v.eligible&&previous?previous.title:clean(v.title),summary:v.publicationStatus==='withdrawn'?'':!v.eligible&&previous?previous.summary:clean(v.summary,1000),verification:v.eligible?'unverified':'needs-review',...(!v.eligible?{qualityReason:'source-ineligible'}:{}),association:'candidate-coverage-context; not a physical incident',candidateGroupId:v.candidateGroupId||null,
    publishedAt:v.publishedAt||null,receivedAt:v.receivedAt||null,occurredAt:null,location:v.location,modality:v.modality||'unknown',classificationStatus:v.classificationStatus||'unknown',memberCount,severity:v.severity,originChainId:v.originChainId,publisherId:v.publisherId||null};
   const eventKey=`${stream}:${sourceSequence}:${v.sourceId}:${entityId}`,domain=this.revise(entityId,eventKey,value,{stream,sourceSequence,sourceId:v.sourceId,historical,changeKind});
   this.db.prepare('INSERT OR IGNORE INTO situation_evidence(entity_id,domain_sequence,stream,source_id,source_revision,source_sequence,payload_json) VALUES(?,?,?,?,?,?,?)').run(entityId,domain.sequence,stream,v.sourceId,v.sourceRevision,sourceSequence,json({...v,stream,sourceSequence,sourceRevision:v.sourceRevision,attribution:'source claim; occurrence not established'}));
@@ -222,7 +275,9 @@ export class SituationStore{
   const link=this.db.prepare('SELECT alert_id FROM situation_legacy_links WHERE stream=? AND source_id=?').get(stream,v.sourceId);
   const alertId=link?.alert_id||(stream==='awareness'?v.sourceId:`news:${v.sourceId}`),priorRow=this.db.prepare('SELECT * FROM geopolitical_alerts WHERE alert_id=?').get(alertId),prior=priorRow?parse(priorRow.payload_json):null;
   if(!v.eligible&&!prior)return 0;
-  if((historical||['metadata-updated','evidence-reviewed'].includes(domain.changeKind))&&!prior)return 0;
+  if(!prior && readMeta(this.db,ADMISSION_KEY,null) &&
+    (v.modality!=='reported'||!date(v.publishedAt)||!(Date.parse(v.publishedAt)<=Date.parse(v.receivedAt)&&Date.parse(v.receivedAt)<=this.now())||v.stale))return 0;
+  if((historical||['metadata-updated','evidence-reviewed','additional-coverage','denial-reported'].includes(domain.changeKind))&&!prior)return 0;
   if(stream==='news'&&!['critical','elevated'].includes(v.severity)&&!prior)return 0;
   if(prior?.sourceRevision===v.sourceRevision&&old&&domain.changeKind!=='evidence-reviewed')return 0;
   const revision=(priorRow?.revision||0)+1,at=iso(this.now());
@@ -238,6 +293,8 @@ export class SituationStore{
   return 1;
  }
  permittedAlert(value){
+  if(!value.alertId?.startsWith('news:') && !value.evidenceIds?.some(k=>k.startsWith('news:')) &&
+     admitted(this.db,value.alertId,value.sourceRevision,value.sourceId)===false)return false;
   return !value.evidenceIds?.some(key=>key.startsWith('news:') && inaccessible(this.db,key.slice(5,key.lastIndexOf(':'))));
  }
  alerts(input={},legacy){

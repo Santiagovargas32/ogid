@@ -11,6 +11,7 @@ export function publicationNotice(row,startedAt,now) {
     row.publicationStatus==='withdrawn' || row.contentRevision!==1 || row.publishedAtQuality!=='source' ||
     !(startedAt<published && published<=seen && seen<=now && now-published<=NEWS_FRESHNESS_POLICY.publicationMs))
     return null;
+  if(row.classification?.modality && row.classification.modality!=='reported')return null;
   return ['critical','elevated'].includes(row.threatLevel)?'priority':'new';
 }
 

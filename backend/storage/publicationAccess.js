@@ -1,5 +1,14 @@
 import {permitsExcerpt,withdrawn} from '../services/news/publicationRights.js';
 
+import {readMeta} from './sqlRepositories.js';
+
+export const ADMISSION_KEY='radar.situations.admission.v1';
+export function admitted(db,eventId,revision,sourceId) {
+  const review=readMeta(db,ADMISSION_KEY,null);
+  if(!review)return null; // Non-radar installations retain their existing policy.
+  return review.entries.some(([channel,id,version])=>id===eventId && version===revision && channel===sourceId);
+}
+
 // Point queries against the live parent. A historical cut freezes evidence,
 // never the right to publish it. Do not send private text through a cursor.
 export function currentPublication(db,id) {
@@ -23,7 +32,10 @@ export function visibleMember(db,member) {
 
 export function visibleSituation(db,value) {
   const {stream,sourceId}=value.sourceChange||value;
-  if (stream!=='news' || !sourceId || !inaccessible(db,sourceId)) return value;
+  const hidden=stream==='awareness'
+    ? admitted(db,sourceId,value.sourceRevision,value.officialSourceId)===false
+    : stream==='news' && sourceId && inaccessible(db,sourceId);
+  if(!hidden)return value;
   const {id,kind,revision,sequence,sourceRevision}=value;
   return {id,kind,revision,sequence,stream,sourceId,sourceRevision,publicationStatus:'withdrawn',verification:'needs-review'};
 }

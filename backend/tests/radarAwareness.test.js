@@ -72,6 +72,13 @@ test('real writer stores both security channels, public API and websocket keep s
   assert.equal(calls.length,2);
   const saved=await runtime.storageManager.request('runtime.load',{kind:'awareness'});
   assert.equal(saved.events.length,2);
+  await runtime.orchestrator.situations.task;
+  const {situations}=runtime.app.locals.business;
+  const cut=await situations.status();
+  assert.equal(cut.streams[0].lastSequence,2);
+  assert.equal(cut.streams[0].excludedEntries,2);
+  assert.deepEqual((await situations.list({})).items,[]);
+  assert.deepEqual((await situations.changes({})).items,[]);
   assert.equal(saved.polls.length,2);
   assert.ok(saved.sourceStatus.every(row=>row.observationStartedAt));
   for (const path of ['/api/intel/awareness-snapshot','/api/intel/snapshot']){

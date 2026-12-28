@@ -6,6 +6,7 @@ export default class RefreshOrchestratorService {
   }
 
   async project() {
+    if(!this.collecting)this.situations?.wake();
     const epoch=this.rightsEpoch;
     const projection=await this.business.news.getProjection({countries:this.config.watchlistCountries});
     if(epoch!==this.rightsEpoch)return;
@@ -26,7 +27,7 @@ export default class RefreshOrchestratorService {
   async collect() {
     const {news}=this.config;
     const reserve=this.awareness?.dueCount?.() ?? 0;
-    let cut,rssError;
+    let cut,rssError,failed=false;
     this.nextPollAt=null;
     try {
       const options=news.lightRadar ? {maxFeedsPerCycle:Math.max(1,(news.rssFeedsPerCycle || 5)-reserve)} : {};
@@ -45,9 +46,11 @@ export default class RefreshOrchestratorService {
           counts:r=>({processed:r.results?.length??0,degraded:r.status!=='ok',reason:r.code??null}),
           revision:r=>r.snapshot.revision
         });
-      } catch { /* PipelineMonitor records the failure and the next tick retries. */ }
+      } catch { failed=true; /* PipelineMonitor records the failure and the next tick retries. */ }
     }
     if(!this.stopped && !reserve)this.awareness?.project?.();
+    if(!this.stopped && this.situations)
+      await this.situations.sync(failed?[]:this.awareness?.visible.events.values());
     if(rssError)throw rssError;
     if(!this.stopped && cut)this.maintenance?.schedule(cut.meta.revision);
     return cut;
@@ -78,6 +81,7 @@ export default class RefreshOrchestratorService {
   async stop() {
     this.stopped=true;
     clearTimeout(this.timer);
+    await this.situations?.stop();
     await this.awareness?.stop();
     await this.maintenance?.stop();
     await this.collecting;
