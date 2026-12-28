@@ -64,8 +64,14 @@ export class RadarAwareness {
     this.project();
   }
 
-  async collect() {
-    const result=await this.service.runCycle('scheduled-awareness');
+  dueCount() {
+    const due=new Set(this.service.eligibleSources().map(source=>source.sourceId));
+    for(const id of this.service.sourceContinuations.keys())due.add(id);
+    return due.size;
+  }
+
+  async collect(maxSources) {
+    const result=await this.service.runCycle('scheduled-awareness',maxSources);
     await this.persistence.flush();
     this.project();
     return result;

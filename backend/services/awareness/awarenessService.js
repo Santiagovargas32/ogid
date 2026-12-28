@@ -651,7 +651,7 @@ export class AwarenessService {
     }
   }
 
-  async runCycle(trigger = "scheduled-awareness") {
+  async runCycle(trigger = "scheduled-awareness", maxSources = this.sources.length) {
     if (this.mode === "off") return { status: "disabled", trigger, snapshot: this.syncProjection() };
     if (this.inFlight) return this.inFlight;
     this.inFlight = (async () => {
@@ -674,7 +674,7 @@ export class AwarenessService {
       this.resourceDeferred=false;
       const durablePending=await this.store.pendingPollTurns?.()||[];
       const pendingIds=new Set(durablePending.map(j=>j.scope.slice('awareness:'.length)));
-      const sources = [...new Map([...this.sources.filter(source=>this.sourceContinuations.has(source.sourceId)||pendingIds.has(source.sourceId)),...this.eligibleSources()].map(source=>[source.sourceId,source])).values()];
+      const sources = [...new Map([...this.sources.filter(source=>this.sourceContinuations.has(source.sourceId)||pendingIds.has(source.sourceId)),...this.eligibleSources()].map(source=>[source.sourceId,source])).values()].slice(0,maxSources);
       const settled = await Promise.allSettled(sources.map((source) => this.globalSemaphore.use(() =>
         this.hostSemaphore(source.hostname).use(() => this.pollSource(source,trigger),this.shutdownController.signal),this.shutdownController.signal)));
       const failed=settled.find(result=>result.status==="rejected");if(failed)throw failed.reason;

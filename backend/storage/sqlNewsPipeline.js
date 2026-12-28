@@ -21,14 +21,14 @@ export class SqlNewsPipeline {
         // Restarts and empty ticks cannot advance a receipt, replace a
         // checkpoint or turn a cached response into a successful poll.
         this.runtime.updateRssDiagnostics({meta:{queriedFeedCount:0,feedStatus:[],acquisition:{attempted:0}}});
-        return {skipped:true,articles:[],rawArticles:[]};
+        return {skipped:true,nextPollAt:rss.canonicalPipeline.nextPollAt(),articles:[],rawArticles:[]};
       }
     }
     const previousCollection={...this.diagnostics};
     this.runtime.restoreQuotas();
     this.diagnostics={...previousCollection,stage:"fetching", startedAt:new Date().toISOString(), providers:options.providers || this.config.providers};
     this.runtime.progress("news.acquire","running");
-    const result=await fetchAggregatedNews({...this.config, ...options, rssWorkerFetch:input => this.runtime.fetchRss({...input, lane:"editorial"})});
+    const result=await fetchAggregatedNews({...this.config, ...options, rssWorkerFetch:input => this.runtime.fetchRss({...input, maxFeedsPerCycle:options.maxFeedsPerCycle, lane:"editorial"})});
     checkOperation();
     const poll=result.sourceMeta?.rssAcquisition?.acquisition;
     const failed=this.config.directRssOnly && (!poll?.successfulChecks || poll.successfulChecks<poll.attempted);
@@ -59,7 +59,7 @@ export class SqlNewsPipeline {
     if(paidSuccess)this.observeAcquisition({successfulChecks:1,lastSuccessfulCheckAt:this.diagnostics.completedAt,
       lastCommittedAt:this.diagnostics.completedAt,lastContentChangeAt});
     this.runtime.save("news-collection",this.diagnostics);
-    return {articles:[], rawArticles:normalizeAdminArticles((result.rawArticles || []).slice(0,100), result.sourceMeta?.provider), sourceMode:result.sourceMode, sourceMeta:{...result.sourceMeta, acquiredAt:this.diagnostics.lastContentChangeAt || null,lastSuccessfulCheckAt:this.diagnostics.lastSuccessfulCheckAt || null,lastAttemptAt:this.diagnostics.lastAttemptAt,persistedBeforeAnalysis:true, rawPreviewLimit:100,supplemental}, quotas:providers,supplementalDue:supplementalDue && Boolean(options.deferSupplemental)};
+    return {nextPollAt:this.config.directRssOnly ? this.runtime.services.rss.canonicalPipeline.nextPollAt() : null,articles:[], rawArticles:normalizeAdminArticles((result.rawArticles || []).slice(0,100), result.sourceMeta?.provider), sourceMode:result.sourceMode, sourceMeta:{...result.sourceMeta, acquiredAt:this.diagnostics.lastContentChangeAt || null,lastSuccessfulCheckAt:this.diagnostics.lastSuccessfulCheckAt || null,lastAttemptAt:this.diagnostics.lastAttemptAt,persistedBeforeAnalysis:true, rawPreviewLimit:100,supplemental}, quotas:providers,supplementalDue:supplementalDue && Boolean(options.deferSupplemental)};
   }
   async collectSupplemental(){
     if(this.supplementalInFlight)return shareOperation(this.supplementalInFlight);
