@@ -16,6 +16,7 @@ import RefreshOrchestratorService from './services/refreshOrchestratorService.js
 import {NEWS_SOURCE_CATALOG,projectLegacyRssFeeds} from './services/news/newsSourceCatalog.js';
 import {RUNTIME_POLICY} from './config/runtimePolicy.js';
 import {mountClassic} from './classicAssets.js';
+import {createDashboardLan} from './dashboardLan.js';
 import {mcpOperatorAuth,readOperatorCredentials} from './middleware/mcpOperatorAuth.js';
 import {sensitiveRouteAuth} from './middleware/sensitiveRouteAuth.js';
 import routes from './routes/index.js';
@@ -47,6 +48,7 @@ export function createAppServer(options={}) {
   const app=express(),server=http.createServer(app);
   const stateManager=createStateManager();
   const socketServer=createSocketServer({server,stateManager,heartbeatMs:options.wsHeartbeatMs});
+  const lan=config.radarStartedAt && options.lan ? createDashboardLan(options.lan,app,socketServer.handleUpgrade) : null;
   const business=enabled?createBusinessAdapters(manager,{
     onCommit:()=>orchestrator.project()
   }):null;
@@ -117,6 +119,16 @@ export function createAppServer(options={}) {
     if (stopping || report.primaryCause) throw new AppError('Stopping',503,'STORAGE_NOT_READY');
     if (config.security.allowLocalAdmin) unsubscribe=shareSamples(manager,socketServer);
     runtimeMetrics.start();
+    if (lan) {
+      lan.listen(server.address().port,options.lan.host);
+      try {
+        await once(lan,'listening');
+        log.info('dashboard_lan_listening',{port:lan.address().port});
+      } catch(error) {
+        // A missing interface must not affect local collection or widen the bind.
+        log.warn('dashboard_lan_unavailable',{code:error.code});
+      }
+    }
     if (enabled && !options.disableBackgroundRefresh) orchestrator.start();
     log.info('server_started',{port:server.address().port});
   }
@@ -129,6 +141,7 @@ export function createAppServer(options={}) {
     await starting?.catch(()=>{});
     await close('scheduler',()=>orchestrator.stop());
     unsubscribe?.();
+    if(lan?.listening) await close('lan',()=>new Promise(resolve=>lan.close(resolve)));
     await close('sockets',()=>socketServer.close());
     if(server.listening) await close('http',()=>new Promise(resolve=>server.close(resolve)));
     await monitor.flush();

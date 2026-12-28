@@ -1,4 +1,5 @@
 import {fileURLToPath} from 'node:url';
+import {dashboardLanOptions} from './dashboardLan.js';
 import {projectLegacyRssFeeds} from './services/news/newsSourceCatalog.js';
 
 export const radarDatabase=fileURLToPath(new URL('./data/sqlite/radar.sqlite',import.meta.url));
@@ -38,6 +39,7 @@ export function localRadar(env) {
     .filter(feed=>feed.url.startsWith('https://') && new URL(feed.url).hostname!=='news.google.com');
   if(!rssFeeds.length)throw Error('No direct RSS sources available');
   return {
+    lan:dashboardLanOptions(env),
     watchlistCountries:[],
     awareness:{mode:env.OGID_RADAR_AWARENESS==='1'?'shadow':'off'},
     storage:{databasePath:radarDatabase,localRadar:true},

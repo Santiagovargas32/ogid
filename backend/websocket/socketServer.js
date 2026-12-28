@@ -211,6 +211,13 @@ export function createSocketServer({ server, requiredHost, path = "/ws", heartbe
     transportSamples.push(sample); if (transportSamples.length > 20) transportSamples.shift();
   }
   function send(client, type, data, meta = {}, coalesceKey = null) {
+    if (client.lanView && !(client.lanView==='admin' && type==='storage:sample:v1')) {
+      if (type==='heartbeat') meta={};
+      else if (['ws:ready:v2','state:revision:v2','resync:required:v2'].includes(type)) {
+        const {news,meta:version,awareness}=data.resources;
+        data={epoch:data.epoch,revision:data.revision,resources:{news,meta:version,awareness},reason:data.reason};
+      } else return;
+    }
     const started = performance.now();
     if(type==='error')({data,meta}=compactError(data,meta));
     let envelope=createEnvelope(type,data,meta);
@@ -255,6 +262,7 @@ export function createSocketServer({ server, requiredHost, path = "/ws", heartbe
   server.on("upgrade", handleUpgrade);
 
   wss.on("connection", (client, request) => {
+    client.lanView=request.lanView;
     client.connectionId = randomUUID(); client.connectedAtMs = performance.now();
     client.boundedTransport = new BoundedTransport(client, { limits: transportLimits, observe,
       onOversize: (sample) => {
@@ -361,6 +369,7 @@ export function createSocketServer({ server, requiredHost, path = "/ws", heartbe
 
   return {
     sync,
+    handleUpgrade,
     restrictNews(){
       const notice=sync.restrictNews();
       for(const client of clients)send(client,'resync:required:v2',notice,{},'resync');
