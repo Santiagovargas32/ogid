@@ -224,9 +224,20 @@ test('red-sea-v1 real RSS, FULL archive, replay after lost ACK and ordered WS in
   assert.equal(count('article_revisions'),13);
   assert.equal(count('article_aliases'),12);
   assert.equal(count('article_sources'),12);
-  assert.equal(count('news_comparison_groups'),13); // Current signatures are not origin chains.
-  assert.equal(count('situation_entities'),0);
-  assert.equal(count('situation_outbox'),0);
+  // Ten identical reports share one candidate. The denial and the account
+  // of delays lack a documentary link, so neither is automatically merged.
+  assert.equal(count('news_comparison_publication_versions'),13);
+  assert.equal(count('news_comparison_groups'),4);
+  assert.equal(count('situation_entities'),3);
+  assert.equal(count('situation_outbox'),13);
+  const related=situations.list().items.find(row=>row.title===timeline[12].title);
+  assert.equal(related.editorialChange,'correction');
+  const revisions=situations.revisions({id:related.id});
+  assert.equal(revisions.assessment.sample.publications,10);
+  assert.equal(revisions.assessment.sample.independentOrigins,null);
+  assert.equal(revisions.items.filter(row=>row.editorialChange==='first').length,1);
+  assert.equal(revisions.items.filter(row=>row.title===bulletin).length,10);
+  assert.equal(count('geopolitical_alerts'),0);
   assert.equal(sockets.getHealth().pendingMessages,0);
   const versions = db.prepare('SELECT payload_json FROM article_revisions WHERE article_id=? ORDER BY revision').all('article-270d8a25e2d6c5d8354def961744e4cd');
   assert.deepEqual(versions.map(row => JSON.parse(row.payload_json).title),[bulletin,timeline[12].title]);

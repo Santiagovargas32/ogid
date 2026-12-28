@@ -21,7 +21,9 @@ export function inaccessible(db,id,scope='headline') {
   return !current || withdrawn(current) || (scope!=='headline' && !permitsExcerpt(current));
 }
 
-export function visibleMember(db,member) {
+// The comparison contract carries claims. Editorial lifecycle fields are
+// available via situations, not repeated in each byte-limited comparison.
+export function visibleMember(db,{editorial,...member}) {
   if (inaccessible(db,member.articleId)) {
     return {articleId:member.articleId,articleRevision:member.articleRevision,publicationStatus:'withdrawn',claimIds:[],claims:[]};
   }
@@ -35,7 +37,13 @@ export function visibleSituation(db,value) {
   const hidden=stream==='awareness'
     ? admitted(db,sourceId,value.sourceRevision,value.officialSourceId)===false
     : stream==='news' && sourceId && inaccessible(db,sourceId);
-  if(!hidden)return value;
+  if(!hidden){
+    if(value.notice?.evidence?.stream==='news' && inaccessible(db,value.notice.evidence.sourceId)){
+      const {notice,...rest}=value;
+      return {...rest,editorialChange:'none'};
+    }
+    return value;
+  }
   const {id,kind,revision,sequence,sourceRevision}=value;
   return {id,kind,revision,sequence,stream,sourceId,sourceRevision,publicationStatus:'withdrawn',verification:'needs-review'};
 }

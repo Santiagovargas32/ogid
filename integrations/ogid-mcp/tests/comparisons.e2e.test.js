@@ -21,6 +21,7 @@ test('C comparison/claim/change contracts preserve frozen pagination through a r
     let page=await call('news.comparison',{limit:1},{id}),items=[...page.items];const upper=page.asOfSequence;
     while(page.hasMore){page=await call('news.comparison',{cursor:page.nextCursor,limit:1},{id});assert.equal(page.asOfSequence,upper);items.push(...page.items);}
     assert.equal(new Set(items.map(x=>x.articleId)).size,3);assert.ok(items.every(x=>x.claims[0].evidence.articleRevision===1));
+    assert.ok(items.every(item=>!Object.hasOwn(item,'editorial')));
     const claim=await call('news.claim',{}, {id:items[0].claims[0].claimId});assert.equal(claim.current,true);
     const changes=await call('news.comparison.changes');assert.equal(changes.items.length,3);assert.equal(changes.items[0].groupId,id);
 

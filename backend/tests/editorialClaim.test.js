@@ -79,7 +79,10 @@ test('the official journal preserves decisions, schedules, scope and vintages at
     const rows=keys.map(key=>append(key));
     assert.equal(new Set(rows.map(row=>row.id)).size,1);
     const id=rows[0].id;
-    const history=store.revisions({id}).items.reverse();
+    const versions=store.revisions({id});
+    assert.equal(versions.assessment.sample.publications,keys.length);
+    assert.equal(versions.assessment.trend.direction,'insufficient');
+    const history=versions.items.reverse();
     assert.equal(history.length,keys.length);
     for(const [index,key] of keys.entries()){
       const {oracle}=cases.find(row=>row.id===key);
@@ -125,4 +128,14 @@ test('high headline weight does not turn a denial or forecast into a new alert',
       dataMode:'observed',publishedAtQuality:'source'}],Date.parse(row.observedAt));
     assert.equal(result.length,key==='G01'?1:0);
   }
+});
+
+test('rate endpoints retain decimal precision and unknown levels',()=>{
+  const base=inputFor('I08');
+  const range=editorialClaim({...base,title:'FOMC raises federal funds target range to 4.125–4.50 percent from 4.00–4.25 percent'});
+  assert.deepEqual(range.endpointDeltaBp,[12.5,25]);
+  assert.equal(range.deltaBp,null);
+  assert.deepEqual(range.previousRangePct,['4.00','4.25']);
+  assert.equal(editorialClaim(inputFor('M01')).levelPct,null);
+  assert.equal(editorialClaim(inputFor('M05')).surprise,null);
 });

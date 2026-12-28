@@ -495,13 +495,16 @@ async function timeline(id){
     };
     add(panel,'h6','Cronología atribuida');
     const sample=data.items.filter(row=>row.title&&row.publicationStatus!=='withdrawn');
-    const publishers=new Set(sample.map(row=>row.publisherId||row.officialSourceId).filter(Boolean));
-    const chains=new Set(sample.map(row=>row.originChainId||row.editorial?.originId).filter(Boolean));
-    add(panel,'p',sample.length+' versiones visibles · '+publishers.size+' editores identificados · '+
-      chains.size+' orígenes documentados. Independencia sin acreditar.'+(data.hasMore?' Muestra parcial.':''));
-    const denied=sample.filter(row=>row.modality==='negated'||row.editorial?.stage==='denied');
-    if(denied.length)add(panel,'p','Hay versiones que desmienten la afirmación. Su aparición no resuelve el contraste.');
-    add(panel,'p','Tendencia sin determinar. Faltan ventanas de cobertura comparable.');
+    const coverage=data.assessment?.sample;
+    if(coverage){
+      add(panel,'p',coverage.visible+' versiones · '+coverage.publications+' documentos · '+
+        coverage.identifiedPublishers+' editores identificados · '+coverage.documentedOrigins+
+        ' orígenes documentados. Independencia sin acreditar.'+(coverage.partial?' Muestra parcial.':''));
+      if(coverage.denials.length)add(panel,'p','Hay versiones que desmienten la afirmación. Su aparición no resuelve el contraste.');
+      if(coverage.resolutions.length)add(panel,'p','El expediente incluye una reapertura o reanudación atribuida.');
+    }
+    if(data.assessment?.trend.direction==='insufficient')
+      add(panel,'p','Tendencia sin determinar. Faltan ventanas de cobertura comparable.');
     for(const row of sample){
       const section=document.createElement('details');
       section.open=true;

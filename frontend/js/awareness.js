@@ -32,14 +32,17 @@ export function situationCards(items,now=Date.now()) {
   return items.filter(row=>row.kind==='situation' && row.editorial && row.title &&
     row.publicationStatus!=='withdrawn' && row.verification!=='needs-review').map(row=>{
     const claim=row.editorial, age=now-Date.parse(row.publishedAt);
-    const material=['first','correction','resolved','update','agenda'].includes(row.editorialChange);
-    const recent=age>=0 && age<=DAY && !row.historical && material;
+    const transition=row.notice?.transition||row.editorialChange;
+    const material=['first','correction','resolved','update','agenda'].includes(transition);
+    const available=Date.parse(row.notice?.availableAt||row.availableAt);
+    const expiry=Date.parse(row.notice?.expiresAt||'');
+    const recent=age>=0 && available<=now && (Number.isFinite(expiry)?now<expiry:age<=DAY) && !row.historical && material;
     return {
-      id:row.id,sourceChange:row.sourceChange,key:'case/'+row.id+'/'+row.revision,
+      id:row.id,sourceChange:row.sourceChange,key:'case/'+(row.notice?.changeId||row.id+'/'+row.revision),
       title:row.title,source:row.officialSourceId||row.publisherId||'Origen sin resolver',
       url:row.sourceUrl,publishedAt:row.publishedAt,label:claim.stage,editorial:claim,
-      memberCount:row.memberCount,change:row.editorialChange,
-      recent,notify:recent && age<=1800000
+      memberCount:row.memberCount,change:transition,
+      recent,notify:recent && age<=1800000 && now-available<=1800000
     };
   });
 }

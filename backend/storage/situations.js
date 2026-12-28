@@ -1,3 +1,4 @@
+import {assessHistory} from '../services/situations/coverage.js';
 import {matchesProfile,profiles} from '../../frontend/js/editorialProfiles.js';
 import {editorialClaim,editorialTransition} from '../services/news/editorialClaim.js';
 import {readMeta,writeMeta} from './sqlRepositories.js';
@@ -216,7 +217,13 @@ export class SituationStore{
   const content=this.db.prepare("SELECT json_extract(payload_json,'$.contentRevision') content_revision,json_extract(payload_json,'$.threatLevel') threat_level,json_extract(payload_json,'$.synthetic') synthetic,json_extract(payload_json,'$.provenance.synthetic') provenance_synthetic,json_extract(payload_json,'$.dataMode') data_mode,json_extract(payload_json,'$.provider') provider FROM article_revisions WHERE article_id=? AND revision=?").get(articleId,revision);
   const synthetic=Boolean(content?.synthetic||content?.provenance_synthetic||content?.provider==='fallback'||['synthetic','fallback','seeded'].includes(content?.data_mode));
   const severity=['critical','elevated','monitoring','low','unknown'].includes(content?.threat_level)?content.threat_level:v.eventType==='military-attack'?'elevated':'monitoring';
-  return {...v,sourceId:articleId,sourceRevision:revision,contextKey:`news:${a?.group_id||articleId}`,candidateGroupId:a?.group_id||null,originChainId:a?.origin_override||v.originChainId||null,
+  // Derive the editorial projection only on the bounded consumer. Comparison
+  // reads keep their original wire contract and the writer stores no second
+  // copy in the publication journal. Replays use this exact headline version.
+  const editorial=v.eventType && !synthetic ? editorialClaim({title:v.title,language:v.language,
+    sourceRole:'press',sourceId:v.publisherId,documentId:articleId,originId:a?.origin_override||v.originChainId,
+    publishedAt:v.publishedAt}) : null;
+  return {...v,...(editorial?{editorial}:{}),sourceId:articleId,sourceRevision:revision,contextKey:`news:${a?.group_id||articleId}`,candidateGroupId:a?.group_id||null,originChainId:a?.origin_override||v.originChainId||null,
    originReviewId:originReview,contentRevision:content?.content_revision??null,
    verification:'unverified',occurredAt:null,location:{mentions:v.locations||[],method:'textual-place-alias; occurrence-not-established',precision:'mentioned-place'},sourceUrl:safeUrl(v.url),summary:'',severity,synthetic,dataMode:content?.data_mode||'observed',eligible:Boolean(v.eventType)&&v.classificationStatus==='evaluated'&&!synthetic};
  }
@@ -250,6 +257,12 @@ export class SituationStore{
   const entity=this.db.prepare('SELECT * FROM situation_entities WHERE entity_id=?').get(entityId),revision=entity.revision+1,changedAt=iso(this.now());
   const payload={...value,id:entityId,kind:entity.kind,revision,changedAt,availableAt:changedAt,occurredAt:value.occurredAt||null,verification:value.verification||'unverified',methodVersion:SITUATION_METHOD,
    independentCorroboration:'not-established',probability:null,sourceChange:{stream,sequence:sourceSequence,sourceId},changeKind,historical};
+  if(!historical && payload.editorialChange && payload.editorialChange!=='none'){
+   payload.notice={alertId:entityId,changeId:entityId+':'+revision,transition:payload.editorialChange,availableAt:changedAt,
+    expiresAt:iso(Date.parse(changedAt)+(payload.editorialChange==='agenda'?7*DAY:DAY)),
+    policyVersion:'attributed-notices-v1',sourceRevision:payload.sourceRevision,officialSourceId:payload.officialSourceId,
+    evidence:payload.sourceChange};
+  }
   const sequence=Number(this.db.prepare('INSERT INTO situation_revisions(entity_id,revision,kind,event_key,changed_at,occurred_at,published_at,payload_json) VALUES(?,?,?,?,?,?,?,?)').run(entityId,revision,entity.kind,eventKey,changedAt,payload.occurredAt,payload.publishedAt||null,json(payload)).lastInsertRowid);
   this.db.prepare('UPDATE situation_entities SET revision=? WHERE entity_id=?').run(revision,entityId);
   this.db.prepare('INSERT INTO situation_outbox(emission_key,entity_id,domain_sequence,change_kind,historical,available_at,payload_json) VALUES(?,?,?,?,?,?,?)').run(eventKey,entityId,sequence,changeKind,Number(historical),changedAt,json({entityId,domainRevision:revision,domainSequence:sequence,kind:entity.kind,changeKind,...(value.editorialChange?{editorialChange:value.editorialChange}:{}),historical,stream,sourceSequence,sourceId,occurredAt:payload.occurredAt,meaning:'change in attributed knowledge; not confirmation of a new event'}));
@@ -259,7 +272,10 @@ export class SituationStore{
   const old=this.db.prepare('SELECT * FROM situation_members WHERE stream=? AND source_id=?').get(stream,v.sourceId);
   if(!v.eligible&&!old)return 0;
   if(old&&v.sourceRevision<old.source_revision)return 0;
-  const entityId=!v.eligible&&old?old.entity_id:this.context(v.contextKey,v),previous=this.latest(entityId),changedContext=old&&old.entity_id!==entityId;
+  const correction=stream==='news' && sourceKind==='publication' && v.editorial?.stage==='corrected' &&
+   !v.locations?.length && old && this.latest(old.entity_id)?.editorial?.action.startsWith('port.');
+  const entityId=(!v.eligible||correction)&&old?old.entity_id:this.context(v.contextKey,v);
+  const previous=this.latest(entityId),changedContext=old&&old.entity_id!==entityId;
   const fresh=date(v.receivedAt)&&this.now()-Date.parse(v.receivedAt)>=-300000&&this.now()-Date.parse(v.receivedAt)<=DAY&&(!v.publishedAt||this.now()-Date.parse(v.publishedAt)<=DAY);
   const legacy=this.db.prepare('SELECT 1 FROM situation_legacy_links WHERE stream=? AND source_id=?').get(stream,v.sourceId);
   historical=historical||(!fresh&&!legacy);
@@ -284,6 +300,8 @@ export class SituationStore{
     synthetic:v.synthetic,dataMode:v.dataMode
    },v.editorial,previous?.editorial,{now:this.now(),historical});
    value.editorialChange=sourceKind==='publication' && changeKind!=='metadata-updated'?transition:'none';
+   if(!historical&&changeKind==='additional-coverage'&&value.editorialChange==='none'&&
+     previous?.editorial?.rule===v.editorial.rule&&previous.notice)value.notice=previous.notice;
   }
   const eventKey=`${stream}:${sourceSequence}:${v.sourceId}:${entityId}`,domain=this.revise(entityId,eventKey,value,{stream,sourceSequence,sourceId:v.sourceId,historical,changeKind});
   this.db.prepare('INSERT OR IGNORE INTO situation_evidence(entity_id,domain_sequence,stream,source_id,source_revision,source_sequence,payload_json) VALUES(?,?,?,?,?,?,?)').run(entityId,domain.sequence,stream,v.sourceId,v.sourceRevision,sourceSequence,json({...v,stream,sourceSequence,sourceRevision:v.sourceRevision,attribution:'source claim; occurrence not established'}));
@@ -419,9 +437,19 @@ export class SituationStore{
   if(!id(input.id))fail('SITUATION_INVALID_ID');
   const scope=stableHash(['history',input.id]),c=decode(input.cursor,scope),upper=c?.upper??this.upper(),before=c?.before??upper+1;
   const refs=this.db.prepare('SELECT sequence FROM situation_revisions WHERE entity_id=? AND sequence<=? AND sequence<? ORDER BY sequence DESC LIMIT ?').all(input.id,upper,before,cap(input.limit)+1);
-  const items=[];for(const ref of refs){const row=this.db.prepare('SELECT * FROM situation_revisions WHERE sequence=?').get(ref.sequence),item={...visibleSituation(this.db,parse(row.payload_json)),sequence:ref.sequence,detailPath:`/api/situations/${input.id}?atSequence=${ref.sequence}`};if(items.length>=cap(input.limit)||!fits(input,{items:[...items,item],asOfSequence:upper,hasMore:true,nextCursor:encode({scope,upper,before:ref.sequence})}))break;items.push(item);}
+  const items=[];
+  let page={items,asOfSequence:upper,hasMore:false,nextCursor:null,assessment:assessHistory([],Boolean(c))};
+  for(const ref of refs.slice(0,cap(input.limit))){
+   const payload=this.checkedPayload('situation_revisions','sequence',ref.sequence);
+   const item={...visibleSituation(this.db,payload),sequence:ref.sequence,detailPath:`/api/situations/${input.id}?atSequence=${ref.sequence}`};
+   const hasMore=items.length+1<refs.length;
+   const candidate={items:[...items,item],asOfSequence:upper,hasMore,nextCursor:hasMore?encode({scope,upper,before:ref.sequence}):null};
+   candidate.assessment=assessHistory(candidate.items,Boolean(c)||hasMore);
+   if(!fits(input,candidate))break;
+   items.push(item);page=candidate;
+  }
   if(refs.length&&!items.length)fail('SITUATION_OUTPUT_TOO_LARGE',undefined,413);
-  const hasMore=items.length<refs.length;return {items,asOfSequence:upper,hasMore,nextCursor:hasMore?encode({scope,upper,before:items.at(-1).sequence}):null};
+  return page;
  }
  changes(input={}){
   const scope=stableHash(['outbox',input.sinceSequence||0]),c=decode(input.cursor,scope),upper=c?.upper??this.db.prepare('SELECT coalesce(max(sequence),0) n FROM situation_outbox').get().n,after=c?.before??input.sinceSequence??0;

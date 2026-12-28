@@ -1,3 +1,5 @@
+import {StorageManager} from '../storage/StorageManager.js';
+import {NotModifiedCoordinator} from '../storage/awarenessPollContinuation.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAppServer} from '../editorialServer.js';
@@ -93,4 +95,25 @@ test('real writer stores both security channels, public API and websocket keep s
   }
   await runtime.orchestrator.runCycle();
   assert.equal(calls.length,2);
+});
+
+test('overlapping reads after different poll commits cannot share the earlier SQLite cut',async()=>{
+  let revision=1;
+  const reader={request:async()=>{
+    const ids=officialChannels.slice(0,revision).map(source=>source.sourceId);
+    return {revision,sourceStatus:ids.map(sourceId=>({sourceId})),
+      events:ids.map(sourceId=>({eventId:sourceId,source:{sourceId},revision:1})),
+      polls:ids.map(sourceId=>({sourceId,poll:{outcome:'ok'}}))};
+  }};
+  const manager={request:(...args)=>StorageManager.prototype.coalescedRead.call(reader,...args)};
+  const store={events:new Map(),pollHistories:new Map(),sourceStatuses:new Map(),revision:0,prune(){}};
+  const coordinator=new NotModifiedCoordinator(manager,store);
+  const load=i=>coordinator.hydrate({jobId:'commit-'+i,input:{sourceId:officialChannels[i].sourceId}},'ok');
+  const first=load(0);
+  revision=2;
+  const second=load(1);
+  await Promise.all([first,second]);
+  assert.equal(store.revision,2);
+  assert.equal(store.events.size,2);
+  assert.deepEqual([...store.pollHistories.values()].map(rows=>rows.length),[1,1]);
 });

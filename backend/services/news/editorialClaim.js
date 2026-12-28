@@ -73,12 +73,27 @@ function observations(input,action,stage){
   const monetary=action.startsWith('rates.')&&stage==='adopted'&&input.sourceRole==='authority'&&
     (!input.documentType||input.documentType==='policy_statement')&&input.body!=='Board of Governors';
   const fields={countsAsRateDecision:monetary,bodyIsFomc:input.body==='FOMC'};
+  if(monetary)Object.assign(fields,{levelPct:null,rangePct:null,previousRangePct:null,deltaBp:null});
+  if(input.series)fields.surprise=null;
   if(monetary){
     const range=headline.match(/(\d+\.\d+)\s*[-–]\s*(\d+\.\d+).*?\bfrom\s+(\d+\.\d+)\s*[-–]\s*(\d+\.\d+)/i);
     const points=headline.match(/\b(\d+)\s+(?:basis points|puntos b[aá]sicos)\b/i);
     if(range){
-      const [a,b,c,d]=range.slice(1).map(n=>Math.round(Number(n)*100));
-      if(a<=b && c<=d && a-c===b-d){fields.rangePct=range.slice(1,3);fields.deltaBp=a-c;}
+      // Compute endpoint changes as decimal integers at a common scale.
+      const raw=range.slice(1);
+      const places=Math.max(2,...raw.map(n=>n.split('.')[1].length));
+      if(places<=6&&raw.every(n=>n.length<=12)){
+        const [a,b,c,d]=raw.map(value=>{
+          const [whole,fraction]=value.split('.');
+          return Number(whole+fraction.padEnd(places,'0'));
+        });
+        if(a<=b && c<=d){
+          fields.rangePct=raw.slice(0,2);
+          fields.previousRangePct=raw.slice(2);
+          fields.endpointDeltaBp=[(a-c)/10**(places-2),(b-d)/10**(places-2)];
+          fields.deltaBp=a-c===b-d?fields.endpointDeltaBp[0]:null;
+        }
+      }
     }else if(points)fields.deltaBp=Number(points[1])*(action==='rates.cut'?-1:1);
     if(/\b(tres tipos|three rates)\b/i.test(headline)){
       fields.observations=['deposit','refinancing','marginal-lending'].map(series=>({series,level:null,deltaBp:fields.deltaBp??null}));
@@ -110,6 +125,9 @@ export function editorialClaim(input,{profile=DEFAULT_PROFILE,lab=false}={}){
     btcScope:scopeOf(text,[...topics],input,profile),incidentVerified:false,independentOrigin:false,
     contextKey:stableHash(identity(input,action,text)),originId:input.originId||null,
     sourceRole:input.sourceRole,body:input.body||null,documentType:input.documentType||null,
+    meetingId:input.meetingId||null,actId:input.actId||null,docketId:input.docketId||null,
+    fileNumber:input.fileNumber||null,filer:input.filer||null,distributor:input.distributor||null,
+    speakerCapacity:input.speakerCapacity||null,extraordinary:input.extraordinary===true,
     scheduledAt:input.scheduledAt||input.startsAt||null,effectiveAt:input.effectiveAt||null,
     period:input.period||null,series:input.series||null,jurisdiction:input.jurisdiction||null,
     languageStatus:classification.status,rule:action+'.'+stage,
@@ -135,8 +153,8 @@ export function editorialTransition(input,claim,previous,{now=Date.now(),histori
   if(['cpi','unemployment','meeting','executive_order','export_controls'].includes(action)&&
     !['authority','calendar','regulator'].includes(input.sourceRole))return 'none';
   if(previous?.rule===claim.rule&&previous.scheduledAt===claim.scheduledAt&&previous.value===claim.value&&
-    previous.deltaBp===claim.deltaBp)return 'none';
-  if(['denied','revised','cancelled'].includes(stage))return previous?'correction':'none';
+    (previous.deltaBp??null)===(claim.deltaBp??null) && JSON.stringify(previous.rangePct)===JSON.stringify(claim.rangePct))return 'none';
+  if(['denied','revised','cancelled','corrected'].includes(stage))return previous?'correction':'none';
   if(stage==='rescheduled')return previous?'update':'agenda';
   if(['scheduled','postponed'].includes(stage))return 'agenda';
   if(['port.reopened','trading.resumed'].includes(action))return previous?'resolved':'none';
