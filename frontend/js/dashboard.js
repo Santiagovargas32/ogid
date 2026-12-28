@@ -1,6 +1,6 @@
 import { api, demo } from "./api.js";
 import { RealtimeSocket } from "./websocket.js";
-import { mountAwarenessCenter } from "./awareness.js";
+import { matchesProfile, situationCards, mountAwarenessCenter } from "./awareness.js";
 import { HotspotMap } from "./map.js";
 
 const elements = {};
@@ -101,6 +101,8 @@ function openNewsDrawer(articleId = "") {
     .map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`)
     .join("");
 
+  historyRequest?.abort();
+  if(article.caseId && !demo)void timeline(article.caseId);
   if (demo && article.versions?.length) {
     const body=elements.newsDrawerBody;
     const clock=stamp=>stamp?.slice(11,19)+' UTC';
@@ -221,6 +223,11 @@ function renderCountryFilters() {
         .join("");
 
   elements.countryFilterBar.innerHTML = `
+    <select class="filter-chip" aria-label="Perfil del feed" id="news-profile">
+                  <option value="all">Todos</option><option value="geo">Geopolítica</option>
+                  <option value="agenda">Agenda</option><option value="macro">Economía</option>
+                  <option value="regulation">Regulación</option><option value="crypto">Cripto · BTCUSDT</option>
+                </select>
     <details class="country-picker">
       <summary class="country-picker-summary">${escapeHtml(summaryLabel)}</summary>
       <div class="country-picker-menu">
@@ -245,6 +252,19 @@ function renderCountryFilters() {
       ${selectedChipHtml || '<span class="small text-light-emphasis">No countries selected</span>'}
     </div>
   `;
+  byId("news-profile").value=profile;
+  byId("news-profile").onchange=event=>{
+    if(profile==='all'){
+      originalScroll=elements.newsFeed.scrollTop;
+      originalPlace=focusId;
+    }
+    profile=event.target.value;
+    void refreshProfile();
+    focusId=profile==='all'?originalPlace:null;
+    pageLimit=profile==='all'?Math.max(pageLimit,articles.length):40;
+    renderCut();
+    elements.newsFeed.scrollTop=profile==='all'?originalScroll:0;
+  };
 }
 function handleFilterClick(event) {
   const button = event.target.closest("[data-country]");
@@ -345,6 +365,7 @@ function renderNews(news = []) {
               <span class="news-meta-pill">${escapeHtml(level)}</span>
               <span class="news-meta-pill">${escapeHtml(mentions)}</span>
               <span class="news-meta-pill">${escapeHtml(provider)}</span>
+              ${article.editorial ? '<span class="news-meta-pill">'+escapeHtml([article.editorial.topics[0],article.editorial.stage,article.memberCount+' docs'].join(' · '))+'</span>':''}
               ${flag}
             </div>
             <div class="news-card-actions">
@@ -404,6 +425,110 @@ function selectPlace(id) {
   if (!next) hotspotMap.markers?.get(id)?.getElement().focus({preventScroll:true});
 }
 
+let profile='all', cases=[], caseRequest, historyRequest;
+let originalScroll=0,originalPlace=null,filteredCases=[],profileRequest;
+async function refreshProfile(){
+  profileRequest?.abort();
+  filteredCases=[];
+  if(demo||profile==='all')return;
+  const controller=profileRequest=new AbortController();
+  try{
+    const data=await api.getSituations(controller.signal,profile);
+    if(controller.signal.aborted)return;
+    filteredCases=situationCards(data.items||[]);
+    renderCut();
+    if(data.hasMore)elements.newsCount.textContent+=' · muestra parcial';
+  }catch{
+    if(!controller.signal.aborted)elements.newsCount.textContent+=' · expedientes no disponibles';
+  }
+}
+function combinedFeed(){
+  const sample=profile==='all'?cases:[...new Map([...cases,...filteredCases].map(item=>[item.id,item])).values()];
+  const linked=new Map(sample.filter(row=>row.sourceChange?.stream==='news').map(row=>[row.sourceChange.sourceId,row]));
+  const ids=new Set(articles.map(row=>row.id));
+  const result=articles.map(row=>{
+    const ref=linked.get(row.id);
+    return ref?{...row,editorial:ref.editorial,caseId:ref.id,memberCount:ref.memberCount}:row;
+  });
+  for(const entry of sample){
+    if(entry.sourceChange?.stream==='news' && ids.has(entry.sourceChange.sourceId))continue;
+    if(profile==='all' && entry.sourceChange?.stream==='news')continue;
+    result.push({...entry,caseId:entry.id,sourceName:entry.source,provider:entry.sourceChange?.stream,
+      countryMentions:[],usagePolicy:'headline-only-link-out',topicTags:entry.editorial.topics});
+  }
+  return result.filter(row=>matchesProfile(row,profile));
+}
+
+async function refreshCases(){
+  if(demo)return;
+  void refreshProfile();
+  caseRequest?.abort();
+  const controller=caseRequest=new AbortController();
+  try{
+    const data=await api.getSituations(controller.signal);
+    if(controller.signal.aborted)return;
+    cases=situationCards(data.items||[]);
+    awareness.setCases(cases,data.hasMore?'Muestra parcial':'');
+  }catch{
+    if(controller.signal.aborted)return;
+    cases=[];
+    awareness.setCases([],'Expedientes no disponibles');
+  }
+  renderCut();
+}
+
+async function timeline(id){
+  const request=historyRequest=new AbortController();
+  const panel=document.createElement('section');
+  panel.className='small';
+  panel.textContent='Consultando versiones…';
+  elements.newsDrawerBody.append(panel);
+  try{
+    const data=await api.getRevisions(id,request.signal);
+    if(request.signal.aborted)return;
+    panel.replaceChildren();
+    const add=(parent,tag,text)=>{
+      const element=document.createElement(tag);
+      element.textContent=text;
+      parent.append(element);
+      return element;
+    };
+    add(panel,'h6','Cronología atribuida');
+    const sample=data.items.filter(row=>row.title&&row.publicationStatus!=='withdrawn');
+    const publishers=new Set(sample.map(row=>row.publisherId||row.officialSourceId).filter(Boolean));
+    const chains=new Set(sample.map(row=>row.originChainId||row.editorial?.originId).filter(Boolean));
+    add(panel,'p',sample.length+' versiones visibles · '+publishers.size+' editores identificados · '+
+      chains.size+' orígenes documentados. Independencia sin acreditar.'+(data.hasMore?' Muestra parcial.':''));
+    const denied=sample.filter(row=>row.modality==='negated'||row.editorial?.stage==='denied');
+    if(denied.length)add(panel,'p','Hay versiones que desmienten la afirmación. Su aparición no resuelve el contraste.');
+    add(panel,'p','Tendencia sin determinar. Faltan ventanas de cobertura comparable.');
+    for(const row of sample){
+      const section=document.createElement('details');
+      section.open=true;
+      panel.append(section);
+      const claim=row.editorial;
+      add(section,'summary','V'+row.revision+' · '+(claim?.stage||row.modality)+' · '+formatDate(row.changedAt));
+      add(section,'p',row.title);
+      add(section,'p','Publicación '+formatDate(row.publishedAt)+' · Recepción '+formatDate(row.receivedAt));
+      if(claim){
+        add(section,'p',[claim.rule,claim.methodVersion,claim.geo,claim.jurisdiction,claim.body,
+          claim.btcScope!=='none'?'BTCUSDT · '+claim.btcScope:null].filter(Boolean).join(' · '));
+        if(claim.scheduledAt)add(section,'p','Convocatoria '+formatDate(claim.scheduledAt));
+        if(claim.value)add(section,'p',[claim.series,claim.period,claim.value,claim.unit].join(' · '));
+        if(claim.deltaBp!=null)add(section,'p',claim.deltaBp+' pb'+(claim.rangePct?' · '+claim.rangePct.join('–')+' %':''));
+      }
+      if(/^https?:\/\//i.test(row.sourceUrl)){
+        const link=add(section,'a','Documento original');
+        link.href=row.sourceUrl;
+        link.target='_blank';
+        link.rel='noopener noreferrer';
+      }
+    }
+  }catch{
+    if(!request.signal.aborted)panel.textContent='Cronología no disponible.';
+  }
+}
+
 function renderCut() {
   const {newsFeed, countryFilterBar} = elements;
   const anchor = [...newsFeed.querySelectorAll(".news-item")].find(el =>
@@ -412,7 +537,8 @@ function renderCut() {
   const top = anchor?.getBoundingClientRect().top;
   const previous = document.activeElement?.dataset.newsId;
   const countries = new Set(activeCountryList());
-  const scoped = articles.filter(row=>intersectsCountries(row.countryMentions, countries));
+  const source=combinedFeed();
+  const scoped = source.filter(row=>intersectsCountries(row.countryMentions, countries)||countries.has(row.editorial?.jurisdiction));
   const place = scoped.find(row=>row.place?.id===focusId)?.place;
   if (!place) focusId = null;
   countryFilterBar.querySelector("[data-clear-place]")?.remove();
@@ -426,7 +552,7 @@ function renderCut() {
   }
   const visible = place ? scoped.filter(row=>row.place?.id===focusId) : scoped;
   renderNews(visible);
-  hotspotMap.setMentions(articles, countries);
+  hotspotMap.setMentions(source, countries);
   const restored = articleButton(anchorId)?.closest(".news-item");
   if (restored) newsFeed.scrollTop += restored.getBoundingClientRect().top - top;
   if (previous) articleButton(previous)?.focus({preventScroll:true});
@@ -535,6 +661,7 @@ elements.newsFeed.addEventListener("click", event => {
 elements.refreshNewsBtn.addEventListener("click", refreshAll);
 elements.newsDrawer.addEventListener("hidden.bs.offcanvas", () => {
   const id = drawerId;
+  historyRequest?.abort();
   drawerId = null;
   if (history.state?.article===id) history.back();
   articleButton(id)?.focus({preventScroll:true});
@@ -545,6 +672,11 @@ window.addEventListener("popstate", () => {
 });
 function invalidateNews() {
   pending?.abort();
+  caseRequest?.abort();
+  historyRequest?.abort();
+  profileRequest?.abort();
+  filteredCases=[];
+  cases=[];
   articles=[];
   elements.refreshNewsStatus.textContent='';
   currentWatchlist=[];
@@ -558,6 +690,7 @@ function invalidateNews() {
 function refreshAll() {
   void refresh();
   void awareness.refresh();
+  void refreshCases();
 }
 let versions = {};
 const socket = new RealtimeSocket({
@@ -571,7 +704,10 @@ const socket = new RealtimeSocket({
     } else if (type === "state:revision:v2" && !demo) {
       // State updates carry a cumulative manifest, even after coalescing.
       if (["news","meta"].some(key=>versions[key] !== data.resources?.[key])) void refresh();
-      if (versions.awareness !== data.resources?.awareness) void awareness.refresh();
+      if (versions.awareness !== data.resources?.awareness) {
+        void awareness.refresh();
+        void refreshCases();
+      }
     } else return;
     versions = data?.resources || {};
   }

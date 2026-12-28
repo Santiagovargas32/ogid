@@ -7,7 +7,7 @@ const dependencies = fileURLToPath(new URL('./node_modules/', import.meta.url));
 const dashboardFiles = [
   'assets/ogid-logo.svg', 'assets/news-placeholder.svg', 'css/styles.css',
   'js/dashboard.js', 'js/map.js', 'js/api.js',
-  'js/awareness.js',
+  'js/awareness.js', 'js/editorialProfiles.js',
   'js/websocket.js'
 ];
 const files = [...dashboardFiles, 'js/admin.js', 'js/resourceView.js'];

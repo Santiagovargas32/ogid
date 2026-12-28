@@ -15,8 +15,10 @@ export function dashboardLanOptions(env) {
 }
 
 // Match the exact read requests made by the dashboard, including query strings.
-const reads=new Set(['/','/api/intel/news','/api/intel/awareness-snapshot?domain=geopolitical,security&limit=100']);
-const adminReads=new Set(['/admin','/js/admin.js','/js/resourceView.js','/api/health','/api/admin/api-limits']);
+const profiles=/^\/api\/situations\?limit=50&maxBytes=196608&profile=(?:geo|agenda|macro|regulation|crypto)$/;
+const revisions=/^\/api\/situations\/situation-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\/revisions\?limit=20$/;
+const reads=new Set(['/','/api/situations?limit=50&maxBytes=196608','/api/intel/news','/api/intel/awareness-snapshot?domain=geopolitical,security&limit=100']);
+const adminReads=new Set(['/api/situations/status','/admin','/js/admin.js','/js/resourceView.js','/api/health','/api/admin/api-limits']);
 const rawPage=/^\/api\/admin\/news-raw\?dataset=(?:intel|rss-aggregate)&page=(?:[1-9]\d{0,3}|10000)&pageSize=100$/;
 
 export function createDashboardLan({host,client,admin=false},app,handleUpgrade) {
@@ -32,7 +34,7 @@ export function createDashboardLan({host,client,admin=false},app,handleUpgrade) 
   const lan=http.createServer((req,res)=>{
     const adminRead=admin && (adminReads.has(req.url) || rawPage.test(req.url));
     if (!permitted(req) || !['GET','HEAD'].includes(req.method) ||
-        !(reads.has(req.url) || isDashboardAsset(req.url) || adminRead)) {
+        !(reads.has(req.url) || profiles.test(req.url) || revisions.test(req.url) || isDashboardAsset(req.url) || adminRead)) {
       res.writeHead(403,{'Connection':'close'}).end();
       return;
     }

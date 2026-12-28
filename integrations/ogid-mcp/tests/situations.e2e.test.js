@@ -23,6 +23,9 @@ test('D traverses real MCP stdio with AI off, exact evidence, operator permissio
   await runtime.app.locals.business.news.ingest([{title:'Missile strike in Kyiv <img src=x onerror=alert(1)>',url:'https://reuters.com/d-fixture',provider:'rss',publishedAt:new Date().toISOString()}]);
   assert.equal((await read('situations.status')).hasMore,true);await runtime.app.locals.business.situations.processPage({limit:100,budgetMs:100});
   const groups=await read('situations.list',{limit:1,maxBytes:16384});assert.equal(groups.items.length,1);assert.equal(groups.items[0].occurredAt,null);
+  const filtered=await read('situations.list',{profile:'geo',action:'military.attack',topic:'conflict',atSequence:groups.asOfSequence,maxBytes:16384});
+  assert.equal(filtered.items[0].id,groups.items[0].id);
+  assert.deepEqual((await read('situations.list',{profile:'crypto',maxBytes:16384})).items,[]);
   const detail=await read('situations.detail',{limit:1,maxBytes:16384},{id:groups.items[0].id});assert.equal(detail.items.length,1);assert.ok(detail.items[0].claimReferences[0].claimId);
   const body={requestId:'stdio-incident',action:'create-incident',entityId:detail.entity.id,title:'Reported source claim',reviewer:'Fixture operator',reason:'Explicit association with exact publication evidence',references:['https://example.org/review'],sourceRefs:[{stream:'news',sourceId:detail.items[0].sourceId,sourceRevision:detail.items[0].sourceRevision}]};
   const reviewed=await operator.callTool({name:'ogid_operator',arguments:{operationId:'situations.review',body}});assert.equal(reviewed.structuredContent.ok,true,JSON.stringify(reviewed.structuredContent));

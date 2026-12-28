@@ -164,6 +164,13 @@ function renderServerSummary(health = {}, pipeline = {}) {
       meta: `Status ${String(news.lastStatus || "idle")}`
     },
 
+    ...(health.situations?.streams||[]).map(stream=>({
+      label:'Situaciones · '+stream.stream,
+      value:stream.errorCode || (stream.hasMore?'Pendiente':'Al día'),
+      meta:'Cursor '+stream.lastSequence+'/'+stream.headSequence+' · '+stream.processedEntries+
+        ' procesadas · '+stream.excludedEntries+' excluidas'+(stream.oldestPendingAt?' · Pendiente desde '+formatDate(stream.oldestPendingAt):'')+
+        (stream.blockedSequence?' · Bloqueo '+stream.blockedSequence:'')
+    })),
     ...[...resourceCards(health.storage),...generationCards(health.storage)].map(({title, lines}) => ({
       label: title, value: lines[0], meta: lines.slice(1).join(" · ")
     }))
@@ -396,7 +403,8 @@ function display(sample) {
 
 async function refreshAll() {
   try {
-    const sample = await api.getHealth();
+    const [sample,situations]=await Promise.all([api.getHealth(),demo?null:api.getSituationStatus().catch(()=>null)]);
+    sample.situations=situations;
     display(sample);
     renderPipelineStatus({...sample.pipeline, generatedAt:sample.timestamp});
   } catch {

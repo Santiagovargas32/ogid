@@ -82,6 +82,11 @@
             <div>
               <div class="d-flex flex-wrap align-items-center gap-2">
                 <h2 class="panel-title mb-0">Awareness Center</h2>
+                <select class="filter-chip" aria-label="Perfil editorial" id="awareness-profile">
+                  <option value="all">Todos</option><option value="geo">Geopolítica</option>
+                  <option value="agenda">Agenda</option><option value="macro">Economía</option>
+                  <option value="regulation">Regulación</option><option value="crypto">Cripto · BTCUSDT</option>
+                </select>
                 <span id="awareness-inbox-badge" class="badge text-bg-secondary" aria-live="polite">0 sin leer</span>
               </div>
               <div id="awareness-meta" class="small text-light-emphasis mt-1" aria-live="polite">
@@ -102,8 +107,8 @@
             </section>
             <section class="awareness-agenda-column" aria-labelledby="awareness-official-title">
               <header>
-                <h3 id="awareness-official-title">Comunicados oficiales</h3>
-                <span>Seguridad · 7 días</span>
+                <h3 id="awareness-official-title">Comunicados y expedientes</h3>
+                <span>Oficiales · 7 días</span>
               </header>
               <div id="awareness-official-list" class="awareness-event-list"></div>
             </section>

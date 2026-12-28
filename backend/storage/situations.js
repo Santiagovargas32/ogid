@@ -1,3 +1,4 @@
+import {matchesProfile,profiles} from '../../frontend/js/editorialProfiles.js';
 import {editorialClaim,editorialTransition} from '../services/news/editorialClaim.js';
 import {readMeta,writeMeta} from './sqlRepositories.js';
 import {ADMISSION_KEY,admitted,inaccessible,visibleSituation} from './publicationAccess.js';
@@ -71,7 +72,9 @@ export class SituationStore{
   const streams=this.db.prepare('SELECT * FROM situation_consumers ORDER BY stream').all().map(s=>{
    const table=s.stream==='news'?'news_comparison_changes':'awareness_revisions';
    const head=this.db.prepare(`SELECT coalesce(max(sequence),0) n FROM ${table}`).get().n;
-   return {stream:s.stream,lastSequence:s.last_sequence,headSequence:head,roundUpper:s.upper_sequence,processedEntries:s.processed,excludedEntries:s.excluded,
+   const pending=head>s.last_sequence?this.db.prepare(`SELECT ${s.stream==='news'?'changed_at':'available_at'} stamp FROM ${table} WHERE sequence>? ORDER BY sequence LIMIT 1`).get(s.last_sequence):null;
+   const oldestPendingAt=date(pending?.stamp);
+   return {stream:s.stream,oldestPendingAt,pendingAgeMs:oldestPendingAt?Math.max(0,this.now()-Date.parse(oldestPendingAt)):null,lastSequence:s.last_sequence,headSequence:head,roundUpper:s.upper_sequence,processedEntries:s.processed,excludedEntries:s.excluded,
     hasMore:head>s.last_sequence||Boolean(s.continuation_json),pendingSequenceSpan:Math.max(0,head-s.last_sequence),pendingMeaning:'sequence span; gaps are possible',continuation:s.continuation_json?parse(s.continuation_json):null,
     updatedAt:s.updated_at,errorCode:s.error_code,blockedSequence:s.blocked_sequence,bootstrapUpper:s.bootstrap_upper};
   });
@@ -354,22 +357,35 @@ export class SituationStore{
   for(const x of [input.from,input.to])if(x!==undefined&&!date(x))fail('SITUATION_INVALID_FILTER');
   if(input.from&&input.to&&Date.parse(input.from)>Date.parse(input.to))fail('SITUATION_INVALID_FILTER');
   const from=date(input.from),to=date(input.to);
-  const scope=stableHash(['situations',kind,timeField,input.from||null,input.to||null]),c=decode(input.cursor,scope),upper=c?.upper??this.upper(),before=c?.before??upper+1;
+  const {profile='all',institution,body,topic,action,stage,geo,atSequence}=input;
+  const knownAt=date(input.knownAt);
+  if(!profiles.includes(profile)||input.knownAt!==undefined&&!knownAt ||
+    atSequence!==undefined&&(!Number.isSafeInteger(atSequence)||atSequence<0))fail('SITUATION_INVALID_FILTER');
+  const scopeParts=['situations',kind,timeField,input.from||null,input.to||null];
+  if(profile!=='all'||institution||body||topic||action||stage||geo||atSequence!==undefined||knownAt)
+   scopeParts.push({profile,institution,body,topic,action,stage,geo,atSequence,knownAt});
+  const scope=stableHash(scopeParts),c=decode(input.cursor,scope);
+  const upper=c?.upper??Math.min(atSequence??Number.MAX_SAFE_INTEGER,this.upper()),before=c?.before??upper+1;
   const refs=this.db.prepare('SELECT sequence,entity_id,changed_at,occurred_at,published_at,length(CAST(payload_json AS BLOB)) bytes FROM situation_revisions WHERE kind=? AND sequence<=? AND sequence<? ORDER BY sequence DESC LIMIT 500').all(kind,upper,before);
   const items=[];let scanned=0,last=before;
   for(const ref of refs){
-   const newer=this.db.prepare('SELECT 1 FROM situation_revisions WHERE entity_id=? AND sequence>? AND sequence<=? LIMIT 1').get(ref.entity_id,ref.sequence,upper);
+   if(knownAt&&ref.changed_at>knownAt){last=ref.sequence;scanned++;continue;}
+   const newer=this.db.prepare('SELECT 1 FROM situation_revisions WHERE entity_id=? AND sequence>? AND sequence<=? AND (? IS NULL OR changed_at<=?) LIMIT 1').get(ref.entity_id,ref.sequence,upper,knownAt,knownAt);
    const field=ref[`${timeField==='changed'?'changed':timeField==='occurred'?'occurred':'published'}_at`];
    if(newer||from&&(!field||field<from)||to&&(!field||field>to)){last=ref.sequence;scanned++;continue;}
    if(ref.bytes>MAX_BYTES)fail('SITUATION_OUTPUT_TOO_LARGE',undefined,413);
-   const row=this.db.prepare('SELECT * FROM situation_revisions WHERE sequence=?').get(ref.sequence),item=this.view(row,upper);
+   const row=this.db.prepare('SELECT * FROM situation_revisions WHERE sequence=?').get(ref.sequence),item=this.view(row,knownAt?row.sequence:upper);
+   const claim=item.editorial;
+   if(!matchesProfile(item,profile)||institution&&institution!==item.officialSourceId||
+    topic&&!claim?.topics.includes(topic)||body&&body!==claim?.body||stage&&stage!==claim?.stage||
+    action&&action!==claim?.action||geo&&geo!==claim?.geo){last=ref.sequence;scanned++;continue;}
    const draft={items:[...items,item],asOfSequence:upper,hasMore:true,nextCursor:encode({scope,upper,before:ref.sequence})};
    if(!fits(input,draft)){if(!items.length)fail('SITUATION_OUTPUT_TOO_LARGE',undefined,413);break;}
    items.push(item);last=ref.sequence;scanned++;
    if(items.length>=cap(input.limit))break;
   }
   const hasMore=last>0&&Boolean(this.db.prepare('SELECT 1 FROM situation_revisions WHERE kind=? AND sequence<? LIMIT 1').get(kind,last));
-  return {available:true,items,asOfSequence:upper,hasMore,nextCursor:hasMore?encode({scope,upper,before:last}):null,scanned,
+  return {available:true,items,asOfSequence:upper,...(knownAt?{knownAt}:{}),hasMore,nextCursor:hasMore?encode({scope,upper,before:last}):null,scanned,
    coverage:{partial:true,meaning:'candidate situations and explicitly reviewed incidents; missing event time remains null'},methodVersion:SITUATION_METHOD};
  }
  detail(input){

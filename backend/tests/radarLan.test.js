@@ -63,13 +63,16 @@ test('only the configured peer can read Dashboard assets, feeds and live revisio
   const paths=[...page.body.matchAll(/(?:src|href)="(\/[^"]*)"/g)].map(m=>m[1]);
   for(const path of new Set([...paths,'/js/api.js','/js/awareness.js','/js/map.js','/js/radarCountries.js',
     '/js/websocket.js','/vendor/ibm-plex-mono-400.woff2','/vendor/countries-110m.json','/assets/news-placeholder.svg',
-    '/api/intel/news','/api/intel/awareness-snapshot?domain=geopolitical,security&limit=100'])){
+    '/js/editorialProfiles.js','/api/situations?limit=50&maxBytes=196608&profile=crypto',
+    '/api/situations?limit=50&maxBytes=196608','/api/intel/news','/api/intel/awareness-snapshot?domain=geopolitical,security&limit=100'])){
     const response=await request(port,path,{headers:{origin}});
     assert.equal(response.status,200,path);
     if(path.startsWith('/api/')) assert.equal(JSON.parse(response.body).ok,true);
   }
   for(const path of ['/admin','/js/admin.js','/js/resourceView.js','/api/health','/api/admin/history',
-    '/api/intel/news?force=1','/api/intel/awareness-snapshot?force=1','/api/intel/sync','/vendor/../admin'])
+    '/api/situations?limit=50&maxBytes=196608&profile=crypto&force=1',
+    '/api/situations','/api/situations/status','/api/situations?limit=50&maxBytes=196608&force=1',
+    '/api/situations/incident-12121212-1234-1234-1234-123456789012/revisions?limit=20','/api/intel/news?force=1','/api/intel/awareness-snapshot?force=1','/api/intel/sync','/vendor/../admin'])
     assert.equal((await request(port,path)).status,403,path);
   for(const headers of [{host:'localhost:'+port},{origin:local},{'sec-fetch-site':'cross-site'},
     {'x-forwarded-for':client},{authorization:'Bearer test-only'},{'x-ogid-mcp-operation':'test'}])

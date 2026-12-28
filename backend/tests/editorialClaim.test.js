@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import {migrate} from '../storage/migrate.js';
 import {SituationStore} from '../storage/situations.js';
 import {SqlAwarenessStore} from '../storage/sqlAwarenessStore.js';
-import {rssAlerts} from '../../frontend/js/awareness.js';
+import {rssAlerts,situationCards,matchesProfile} from '../../frontend/js/awareness.js';
 import {classifyNews} from '../services/news/newsClassification.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -85,6 +85,13 @@ test('the official journal preserves decisions, schedules, scope and vintages at
       const {oracle}=cases.find(row=>row.id===key);
       const frozen=store.detail({id,atSequence:history[index].sequence});
       assert.equal(frozen.entity.editorialChange,oracle.change,key);
+      const [card]=situationCards([frozen.entity],Date.parse(inputFor(key).observedAt));
+      assert.equal(card.notify,oracle.change!=='none',key);
+      if(key==='I07'||key==='I01')assert.ok(matchesProfile(card,'agenda'));
+      if(key==='M05')assert.ok(matchesProfile(card,'macro'));
+      if(key==='C01')assert.ok(matchesProfile(card,'crypto'));
+      if(key==='G00')assert.ok(matchesProfile(card,'geo'));
+      assert.equal(situationCards([{...frozen.entity,historical:true}],now)[0].notify,false);
       assert.equal(frozen.entity.editorial.stage,oracle.stage,key);
       assert.equal(frozen.items.length,index+1);
       assert.ok(frozen.items.some(row=>row.sourceUrl.endsWith('doc-'+key)));
@@ -94,6 +101,16 @@ test('the official journal preserves decisions, schedules, scope and vintages at
     }
   }
   assert.equal(db.prepare('SELECT count(*) n FROM geopolitical_alerts').get().n,0);
+  const series=knownAt=>store.list({knownAt,profile:'macro',action:'cpi'}).items[0]?.editorial?.value;
+  assert.equal(series(inputFor('M04').observedAt),undefined);
+  assert.equal(series(new Date(Date.parse(inputFor('M05').observedAt)-1).toISOString()),undefined);
+  assert.equal(series(inputFor('M05').observedAt),'0.3');
+  assert.equal(series(inputFor('M06').observedAt),'0.2');
+  const first=store.list({profile:'macro',limit:1});
+  assert.ok(first.nextCursor);
+  assert.throws(()=>store.list({profile:'crypto',cursor:first.nextCursor}),{code:'SITUATION_INVALID_CURSOR'});
+  assert.equal(store.list({profile:'crypto',limit:1}).items[0].editorial.action,'trading.resumed');
+  assert.equal(store.list({profile:'agenda',body:'FOMC',stage:'scheduled',atSequence:4}).items.length,1);
   assert.equal(store.status().domainSequence,13);
   assert.equal(store.status().outboxSequence,13);
   store.syncRadar({entries:[]});

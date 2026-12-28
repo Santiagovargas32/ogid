@@ -167,6 +167,7 @@ export class HotspotMap {
     if (!this.demo) {
       this.legendElement.innerHTML = `
         <div class="map-legend-heading">Pulsa un país para filtrar</div>
+        <button class="filter-chip" type="button" data-unlocated hidden></button>
         <div class="map-legend-items">
           <span class="map-legend-pill"><span class="map-legend-swatch mentions"></span>Mención</span>
           <span class="map-legend-pill"><span class="map-legend-swatch selected"></span>Filtro activo</span>
@@ -215,6 +216,14 @@ export class HotspotMap {
 
   setMentions(articles, countries) {
     if (this.demo) return;
+    const button=this.legendElement?.querySelector('[data-unlocated]');
+    if(button){
+      const ids=new Set(articles.filter(row=>['global','unknown','jurisdiction','area'].includes(row.editorial?.geo))
+        .map(row=>row.caseId||row.id));
+      button.hidden=ids.size===0;
+      button.textContent=ids.size+' sin punto · Ver feed';
+      button.onclick=()=>document.getElementById('news-profile')?.focus();
+    }
     this.selectedCountries = countries;
     this.mentions.clear();
     for (const article of articles) {
@@ -256,10 +265,14 @@ export class HotspotMap {
   render(articles, selected) {
     if (!this.map) return;
     this.groups = new Map();
-    for (const {place} of articles) {
+    const represented=new Set();
+    for (const {place,caseId} of articles) {
       if (!place?.id || place.precision !== (this.demo ? "exercise-point" : "verified-point") || !place.evidence ||
           !Number.isFinite(place.lat) || !Number.isFinite(place.lng) ||
           Math.abs(place.lat)>90 || Math.abs(place.lng)>180) continue;
+      const key=caseId && caseId+'/'+place.id;
+      if(key && represented.has(key))continue;
+      if(key)represented.add(key);
       const group = this.groups.get(place.id) || {place, count: 0};
       group.count++;
       this.groups.set(place.id, group);

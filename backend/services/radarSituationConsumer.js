@@ -4,10 +4,17 @@ import {setImmediate as yieldTurn} from 'node:timers/promises';
 // A single drain per process. The SQLite writer owns all durable state,
 // including the per-page receipt for a lost acknowledgement.
 export class RadarSituationConsumer {
-  constructor({business,manager,socketServer}) {
+  constructor({business,manager,socketServer,stateManager}) {
+    this.stateManager=stateManager;
     this.store=business.situations;
     this.manager=manager;
     this.socketServer=socketServer;
+  }
+
+  notify(state) {
+    // Invalidate only the existing manifest resource, never stream content.
+    this.stateManager?.setSituationRevision(state.outboxSequence,state.admissionRevision);
+    this.socketServer.broadcast('awareness:update:v1',{});
   }
 
   async sync(events=[]) {
@@ -15,7 +22,7 @@ export class RadarSituationConsumer {
     const result=await this.store.syncRadar({entries});
     if(result.admissionRevision!==this.revision){
       this.revision=result.admissionRevision;
-      this.socketServer.broadcast('situations:update:v1',{});
+      this.notify(result);
     }
     this.wake();
   }
@@ -49,7 +56,10 @@ export class RadarSituationConsumer {
         this.requestId=null;
         this.lastPageMs=performance.now()-started;
         this.errorCode=null;
-        if(prior!==state.outboxSequence)this.socketServer.broadcast('situations:update:v1',{});
+        if(prior!==state.outboxSequence || this.lastSequence!==state.outboxSequence){
+          this.lastSequence=state.outboxSequence;
+          this.notify(state);
+        }
         if(!state.processed && state.hasMore)throw new Error('Empty page with backlog');
       }
     }
