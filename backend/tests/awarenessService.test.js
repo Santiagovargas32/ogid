@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { AWARENESS_DEFAULT_USER_AGENT, AwarenessService, jitteredInterval, resolveSourceRequestUrl } from "../services/awareness/awarenessService.js";
+import { getAwarenessSource } from "../services/awareness/awarenessCatalog.js";
 import { createAwarenessEvent } from "../services/awareness/awarenessParsers.js";
 import { AwarenessStore } from "../services/awareness/awarenessStore.js";
 
@@ -65,10 +66,41 @@ test("Fed calendar resolves official current and next monthly pages without a th
   assert.equal(resolveSourceRequestUrl({ ...source, monthOffset: 1 }, Date.parse("2026-12-15T12:00:00Z")), "https://www.federalreserve.gov/newsevents/2027-january.htm");
 });
 
-test("awareness cadence jitter stays within a bounded ten-percent envelope", () => {
-  assert.equal(jitteredInterval(300_000, () => 0), 270_000);
-  assert.equal(jitteredInterval(300_000, () => 0.5), 300_000);
+test("awareness jitter adds at most ten percent without advancing the source deadline", () => {
+  assert.equal(jitteredInterval(300_000, () => 0), 300_000);
+  assert.equal(jitteredInterval(300_000, () => 0.5), 315_000);
   assert.equal(jitteredInterval(300_000, () => 1), 330_000);
+});
+
+test("official schedules honor the minimum after restart and preserve longer cooldowns", async () => {
+  for (const id of ["awareness-centcom-dvids", "awareness-us-defense-releases"]) {
+    const source = getAwarenessSource(id);
+    const start = Date.parse("2026-07-29T18:00:00Z");
+    const deadline = start + source.minPollIntervalMs;
+    let now = deadline - 1;
+    const store = new AwarenessStore({ now: () => now });
+    store.registerSources([source]);
+    store.updateSourceStatus(id, {
+      lastAttemptAt: new Date(start).toISOString(),
+      nextEligibleAt: new Date(start + source.minPollIntervalMs * 0.9).toISOString()
+    });
+    let requests = 0;
+    const service = new AwarenessService({
+      mode: "shadow", store, sources: [source], now: () => now, random: () => 0,
+      fetchImpl: async () => { requests++; return new Response(null, { status: 304 }); }
+    });
+    await service.runCycle("startup-awareness");
+    assert.equal(requests, 0);
+    now = deadline;
+    await service.runCycle();
+    assert.equal(requests, 1);
+    assert.equal(Date.parse(store.sourceStatuses.get(id).nextEligibleAt), deadline + source.minPollIntervalMs);
+    now += source.minPollIntervalMs;
+    store.updateSourceStatus(id, { nextEligibleAt: new Date(now + 60_000).toISOString() });
+    assert.deepEqual(service.eligibleSources(), []);
+    now += 60_000;
+    assert.deepEqual(service.eligibleSources(), [source]);
+  }
 });
 
 test('editorial service has no market conversion path',()=>{

@@ -71,7 +71,7 @@ function resolveSourceRequestUrl(source, nowMs = Date.now()) {
 
 function jitteredInterval(intervalMs, random = Math.random) {
   const bounded = Math.max(1_000, Number(intervalMs || 0));
-  const jitter = 0.9 + Math.max(0, Math.min(1, Number(random()) || 0)) * 0.2;
+  const jitter = 1 + Math.max(0, Math.min(1, Number(random()) || 0)) * 0.1;
   return Math.round(bounded * jitter);
 }
 
@@ -300,6 +300,13 @@ export class AwarenessService {
       : source.minPollIntervalMs;
   }
 
+  // Older deadlines could precede the minimum. Keep any longer backoff or Retry-After.
+  pollDueAt(source, attemptedAt, nextEligibleAt) {
+    const start = Date.parse(attemptedAt);
+    const minimum = Number.isFinite(start) ? start + this.effectiveInterval(source) : 0;
+    return Math.max(minimum, Date.parse(nextEligibleAt) || 0);
+  }
+
   eligibleSources() {
     const nowMs = this.now();
     const statuses = new Map(this.getAdminSnapshot().sourceStatus.map((status) => [status.sourceId, status]));
@@ -307,8 +314,8 @@ export class AwarenessService {
       const admissionState = statuses.get(source.sourceId)?.admissionState || normalizeAwarenessAdmissionState(source);
       return admissionState === "active" || admissionState === "shadow";
     }).filter((source) => {
-      const next = Date.parse(statuses.get(source.sourceId)?.nextEligibleAt || 0);
-      return !Number.isFinite(next) || next <= nowMs;
+      const status = statuses.get(source.sourceId);
+      return this.pollDueAt(source, status?.lastAttemptAt, status?.nextEligibleAt) <= nowMs;
     }).sort((left, right) => right.priority - left.priority || left.sourceId.localeCompare(right.sourceId));
   }
 
@@ -386,8 +393,8 @@ export class AwarenessService {
         }
         // After a process loss a request authorization has an uncertain network outcome.
         // Honor its recorded cadence before authorizing another HTTP request.
-        const due=Date.parse(job.input.nextEligibleAt) || 0;
-        if (due>now) return {sourceId,changed:[],status:'pending',nextEligibleAt:job.input.nextEligibleAt};
+        const due = this.pollDueAt(source, job.input.attemptedAt, job.input.nextEligibleAt);
+        if (due > now) return {sourceId,changed:[],status:'pending',nextEligibleAt:new Date(due).toISOString()};
         continuation=new CycleContinuation(this.pollSteps(source,{job,coordinator}),this.admission);
         this.sourceContinuations.set(sourceId,continuation);
       }
@@ -439,8 +446,9 @@ export class AwarenessService {
     if (job.input.catalogHash!==stableHash(source) || job.input.basis.completedAt!==(previous.lastPoll?.completedAt || null)) {
       return {sourceId,changed:[],status:'skipped',reason:'selection-superseded'};
     }
-    if (Date.parse(previous.nextEligibleAt)>this.now()) {
-      return {sourceId,changed:[],status:'pending',nextEligibleAt:previous.nextEligibleAt};
+    const due = this.pollDueAt(source, previous.lastAttemptAt, previous.nextEligibleAt);
+    if (due > this.now()) {
+      return {sourceId,changed:[],status:'pending',nextEligibleAt:new Date(due).toISOString()};
     }
     return null;
   }

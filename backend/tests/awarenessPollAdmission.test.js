@@ -103,6 +103,10 @@ test('dispatch rechecks validators, a block, pressure and uncertain authorizatio
       aiBudget:{state:{}},marketHistoryStore:{},quotaTracker:{ensureProvider(){},providers:{}}});
     const request=manager.request.bind(manager);
     manager.request=async(op,input,...args)=>{
+      // Simulate an authorization persisted before the minimum interval was enforced.
+      if (inject==='unknown' && op==='continuation.advance' && input.phase==='request-authorized') {
+        input.input.nextEligibleAt=new Date(now+empsit.minPollIntervalMs*0.9).toISOString();
+      }
       const result=await request(op,input,...args);
       if(op==='continuation.advance' && input.phase==='request-authorized'){
         if(inject==='validators')store.updateSourceStatus(empsit.sourceId,{etag:'new'});
@@ -122,7 +126,13 @@ test('dispatch rechecks validators, a block, pressure and uncertain authorizatio
     pressured=false;inject='unknown';
     await assert.rejects(service.pollSource(empsit),{code:'STORAGE_OUTCOME_UNKNOWN'});
     assert.equal((await service.pollSource(empsit)).status,'pending');assert.equal(calls,0);
-    inject=null;now+=3600000;
+    inject=null;
+    now+=empsit.minPollIntervalMs-1;
+    const early=await service.pollSource(empsit);
+    assert.equal(early.status,'pending');
+    assert.equal(Date.parse(early.nextEligibleAt),now+1);
+    assert.equal(calls,0);
+    now++;
     assert.equal((await service.pollSource(empsit)).status,'not-modified');assert.equal(calls,1);
     const final=await request('continuation.get',{jobId:active.jobId});assert.equal(final.input.unknownAttempts,1);
     assert.equal(store.getPollHistory(empsit.sourceId).length,1);
