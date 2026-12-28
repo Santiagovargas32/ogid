@@ -36,6 +36,8 @@ function isSensitiveRequest(req) {
 }
 
 export function isAdminAuthorized(req, security = {}) {
+  // Set by the dedicated listener only for allowlisted reads from its single peer.
+  if (req.lanAdminRead === true && (req.method === "GET" || req.method === "HEAD")) return true;
   if (req.mcpOperatorAuthorized === true) return true;
   const remoteAddress = req.clientIpInfo?.remoteAddress || req.socket?.remoteAddress || req.ip || "";
   const localAllowed = security.allowLocalAdmin !== false && isLoopback(remoteAddress);

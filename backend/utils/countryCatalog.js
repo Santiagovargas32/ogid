@@ -1,5 +1,12 @@
 const COUNTRY_ROWS = [
   {
+    iso2: "ES",
+    name: "Spain",
+    lat: 40.4168,
+    lng: -3.7038,
+    aliases: ["españa", "espana", "spanish", "madrid"]
+  },
+  {
     iso2: "US",
     name: "United States",
     lat: 38.9072,
@@ -305,7 +312,7 @@ function buildAliases(country) {
 }
 
 const BASELINE_ISO2 = new Set([
-  "US", "RU", "CN", "UA", "IL", "IR", "SY", "IQ", "AF", "KP", "KR", "TW", "IN", "PK", "TR", "YE", "SD", "ET", "VE", "CO", "MM"
+  "US", "ES", "RU", "CN", "UA", "IL", "IR", "SY", "IQ", "AF", "KP", "KR", "TW", "IN", "PK", "TR", "YE", "SD", "ET", "VE", "CO", "MM"
 ]);
 
 const AMBIGUOUS_DETECTION_ALIASES = Object.freeze({
@@ -321,7 +328,7 @@ export const BASELINE_COUNTRIES = Object.freeze(COUNTRY_CATALOG.filter((country)
 
 const COUNTRY_ALIASES = COUNTRY_CATALOG.map((country) => ({
   iso2: country.iso2,
-  aliases: buildAliases(country).filter((alias) => !AMBIGUOUS_DETECTION_ALIASES[country.iso2]?.has(alias))
+  aliases: buildAliases(country).filter((alias) => !AMBIGUOUS_DETECTION_ALIASES[country.iso2]?.has(alias)).map(alias=>` ${alias} `)
 }));
 
 export function getCountryByIso2(iso2) {
@@ -355,7 +362,7 @@ export function detectCountryMentions(text = "") {
   const matches = new Set();
 
   for (const country of COUNTRY_ALIASES) {
-    if (country.aliases.some((alias) => normalized.includes(` ${alias} `))) {
+    if (country.aliases.some((alias) => normalized.includes(alias))) {
       matches.add(country.iso2);
     }
   }

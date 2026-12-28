@@ -1,3 +1,4 @@
+import {editorialEvent} from '../news/editorialData.js';
 import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname } from "node:path";
@@ -126,7 +127,7 @@ function timestampFor(event = {}) {
   return value ? Date.parse(value) || 0 : 0;
 }
 
-function hasValidCoordinates(location = null) {
+export function hasValidCoordinates(location = null) {
   if (location?.lat === null || location?.lat === undefined || location?.lat === "") return false;
   if (location?.lng === null || location?.lng === undefined || location?.lng === "") return false;
   const lat = Number(location.lat);
@@ -145,12 +146,10 @@ function matchesFilters(event, filters = {}) {
   const kinds = normalizeSet(filters.kinds || []);
   const statuses = normalizeSet(filters.statuses || filters.status || []);
   const countries = normalizeSet(filters.countries || []);
-  const instrumentIds = normalizeSet(filters.instrumentIds || []);
   if (domains.size && !(event.domains || []).some((value) => domains.has(String(value).toLowerCase()))) return false;
   if (kinds.size && !kinds.has(String(event.kind || "").toLowerCase())) return false;
   if (statuses.size && !statuses.has(String(event.status || "").toLowerCase())) return false;
   if (countries.size && !(event.countries || []).some((value) => countries.has(String(value).toLowerCase()))) return false;
-  if (instrumentIds.size && !(event.instrumentIds || []).some((value) => instrumentIds.has(String(value).toLowerCase()))) return false;
   const eventTime = timestampFor(event);
   const from = filters.from ? Date.parse(filters.from) : null;
   const to = filters.to ? Date.parse(filters.to) : null;
@@ -272,6 +271,7 @@ export class AwarenessStore {
     this.appendPollAudit(sourceId, normalized);
     return this.updateSourceStatus(sourceId, {
       ...patch,
+      observationStartedAt: this.sourceStatuses.get(sourceId)?.observationStartedAt || normalized.completedAt,
       lastPoll: normalized,
       lastDiagnostic: normalized.diagnostic,
       window7d: summarizePollHistory(history, this.now())
@@ -302,7 +302,8 @@ export class AwarenessStore {
     const changed = [];
     let deduplicated = 0;
     let rejected = 0;
-    for (const rawEvent of incoming) {
+    for (const input of incoming) {
+      const rawEvent = input && editorialEvent(input);
       if (!rawEvent?.eventId || !rawEvent?.title || !rawEvent?.source?.sourceId) {
         rejected += 1;
         continue;
@@ -372,8 +373,7 @@ export class AwarenessStore {
     }
   }
 
-  getSnapshot({ mode = "off", filters = {}, publicView = true } = {}) {
-    const nowMs = this.now();
+  getSnapshot({ mode = "off", filters = {}, publicView = true, nowMs = this.now() } = {}) {
     const limit = Math.min(500, Math.max(1, Number(filters.limit || 100)));
     const publicSourceIsActive = (event) => {
       const status = this.sourceStatuses.get(event.source?.sourceId);
@@ -431,7 +431,7 @@ export class AwarenessStore {
     const rank = (event) => (this.sourceStatuses.has(event.source?.sourceId) ? 2 : 0) + (event.provenance?.stale ? 0 : 1);
     for (const stored of events) {
       const kind = officialReleaseKind(stored);
-      const event = kind === stored.kind ? stored : { ...stored, kind };
+      const event = editorialEvent({ ...stored, kind });
       const admission = this.sourceStatuses.get(event.source?.sourceId)?.admissionState || sourceAdmissionState(event.source);
       const release = event.source?.official === true && ["released", "updated"].includes(event.status) && event.canonicalUrl && event.publishedAt;
       const beaSchedule = event.provenance?.adapter === "bea-schedule-html" && ["scheduled","live"].includes(event.status) && event.scheduledAt;
@@ -444,7 +444,7 @@ export class AwarenessStore {
       let preferred = rank(event) > rank(previous) || (rank(event) === rank(previous) && event.source.sourceId.localeCompare(previous.source.sourceId) < 0) ? event : previous;
       if(beaSchedule&&beaRank(event)!==beaRank(previous))preferred=beaRank(event)>beaRank(previous)?event:previous;
       const merged = { ...preferred };
-      for (const field of ["domains", "countries", "instrumentIds", "sectors", "assetClasses"]) {
+      for (const field of ["domains", "countries"]) {
         merged[field] = [...new Set([...(previous[field] || []), ...(event[field] || [])])].sort();
       }
       merged.relatedSources = [...new Set([previous.source.sourceId, event.source.sourceId, ...(previous.relatedSources || []), ...(event.relatedSources || [])])].sort();

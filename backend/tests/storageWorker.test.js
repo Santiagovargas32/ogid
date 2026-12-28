@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
 import { StorageManager } from "../storage/StorageManager.js";
 import { storageConfig } from "../storage/config.js";
-import { createAppServer } from "../server.js";
+import { createAppServer } from "../editorialServer.js";
 function fixture(options={}) {
   const directory=mkdtempSync(join(tmpdir(),"ogid-storage-test-"));
   const databasePath=join(directory,"ogid.sqlite");
@@ -19,16 +19,16 @@ test("SQLite migrations, idempotency, rollback and reopen preserve committed row
   const f=fixture();
   try {
     await f.manager.start();
-    const status=await f.manager.request("storage.status");assert.equal(status.migrations.length,9);assert.equal(status.businessStorage,"legacy-json");
+    const status=await f.manager.request("storage.status");assert.equal(status.migrations.length,42);assert.equal(status.businessStorage,"legacy-json");
     const row=run(),requestId=randomUUID();
     const first=await f.manager.request("pipeline.record",row,{requestId});
     assert.deepEqual(await f.manager.request("pipeline.record",{counts:row.counts,status:row.status,completedAt:row.completedAt,startedAt:row.startedAt,pipelineId:row.pipelineId,runId:row.runId},{requestId}),first);
     await assert.rejects(f.manager.request("pipeline.record",{...row,counts:{processed:2}},{requestId}),{code:"STORAGE_IDEMPOTENCY_CONFLICT"});
-    await assert.rejects(f.manager.request("pipeline.record",{...run(),pipelineId:"missing"}),{code:"SQLITE_CONSTRAINT_FOREIGNKEY"});
+    await assert.rejects(f.manager.request("pipeline.record",{...run(),pipelineId:"missing"}),{code:"STORAGE_INVALID_COMMAND"});
     const integrity=await f.manager.request("storage.verify");assert.deepEqual(integrity.foreignKeys,[]);assert.equal(integrity.integrity[0].integrity_check,"ok");
     await f.manager.close();
     const db=new Database(f.databasePath,{readonly:true});assert.equal(db.prepare("select count(*) as n from pipeline_runs").get().n,1);assert.equal(db.prepare("select count(*) as n from storage_commands").get().n,1);db.close();
-    f.manager=new StorageManager({enabled:true,databasePath:f.databasePath});await f.manager.start();assert.equal((await f.manager.request("storage.status")).migrations.length,9);
+    f.manager=new StorageManager({enabled:true,databasePath:f.databasePath});await f.manager.start();assert.equal((await f.manager.request("storage.status")).migrations.length,42);
   } finally {await f.close();}
 });
 
@@ -137,6 +137,21 @@ test("analysis failure is observable by the owner and leaves accepted writer wor
   }finally{await f.close();}
 });
 
+test('analytical reader recovery preserves interactive reads and the single writer',async()=>{
+ const f=fixture({businessEnabled:true});try{
+  await f.manager.start();await f.manager.request('domain.configure',{rootDir:f.directory,instruments:[],news:{},rss:{rssFeeds:[]}});
+  const queryThread=f.manager.queryManager.worker.threadId;
+  await f.manager.analysisManager.worker.terminate();
+  const feed=await f.manager.request('domain.call',{service:'news',method:'getFeed',args:[{limit:5}]});assert.equal(feed.items.length,0);
+  assert.equal((await f.manager.request('runtime.save',{kind:'news-collection',payload:{saved:true}})).persisted,true);
+  await f.manager.recoverAnalysis();assert.equal(f.manager.queryManager.worker.threadId,queryThread);
+  assert.equal(f.manager.queryManager.getStatus().queryOnly,true);assert.equal(f.manager.analysisManager.getStatus().queryOnly,true);
+  await f.manager.queryManager.worker.terminate();
+  assert.equal((await f.manager.analysisManager.request('storage.status')).readOnlyConnection,true);
+  await f.manager.recoverReader('queries');assert.deepEqual((await f.manager.request('domain.call',{service:'news',method:'getHistory',args:[{}]})),[]);
+ }finally{await f.close();}
+});
+
 test("server shutdown releases both SQL workers after stage persistence fails",async t=>{
   const f=fixture({businessEnabled:true});
   const runtime=createAppServer({port:0,host:"127.0.0.1",storageManager:f.manager,disableBackgroundRefresh:true,
@@ -156,6 +171,23 @@ test("server shutdown releases both SQL workers after stage persistence fails",a
     assert.equal(f.manager.state,"closed");assert.equal(f.manager.analysisManager.state,"closed");
     assert.equal(runtime.server.listening,false);assert.equal(runtime.app.locals.runtimeMetrics.ready,false);
   }finally{if(!stopped)await runtime.stop().catch(()=>{});await f.close();}
+});
+
+test('writer failure keeps its primary cause, reports unconfirmed persistence and closes idempotently',async()=>{
+  const f=fixture({businessEnabled:true}),runtime=createAppServer({port:0,host:'127.0.0.1',storageManager:f.manager,disableBackgroundRefresh:true,
+    agent:{mode:'off'},news:{providers:[],rssFeeds:[]},market:{enabled:false,historyPersist:false,historyDir:f.directory,initialTickers:[],tickers:[]}});
+  try{
+    await runtime.start();await runtime.app.locals.pipelineMonitor.flush();
+    runtime.app.locals.pipelineMonitor.update("news.normalize",{status:"running"});
+    f.manager.fail(Object.assign(Error('fixture timeout'),{code:'STORAGE_OUTCOME_UNKNOWN',causeCode:'STORAGE_EXECUTION_TIMEOUT'}));
+    const closing=runtime.stop();assert.equal(runtime.stop(),closing);await closing;
+    assert.ok(runtime.app.locals.shutdownReport.unconfirmedPersistence.some(row=>row.phase==='news.normalize.persistence'));
+    assert.equal(runtime.app.locals.shutdownReport.primaryCause.code,'STORAGE_OUTCOME_UNKNOWN');
+    assert.equal(runtime.app.locals.shutdownReport.primaryCause.causeCode,'STORAGE_EXECUTION_TIMEOUT');
+    assert.deepEqual(runtime.app.locals.shutdownReport.cleanupErrors,[]);
+    assert.equal(runtime.server.listening,false);assert.equal(f.manager.analysisManager.state,'failed');
+    assert.equal(runtime.app.locals.runtimeMetrics.ready,false);
+  }finally{await runtime.stop().catch(()=>{});await f.close();}
 });
 
 test("a dispatched command that expires before starting is skipped without killing an accepted write",async()=>{

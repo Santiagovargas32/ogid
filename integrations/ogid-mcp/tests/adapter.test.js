@@ -36,10 +36,10 @@ test("solo admite orígenes IP loopback sin credenciales ni rutas", () => {
 test("traduce solo filtros soportados y valida fechas e instrumentos antes del GET", async () => {
   const calls = [];
   const read = async (...args) => { calls.push(args); return snapshot(); };
-  const input = { domains: ["macro"], statuses: ["scheduled"], kinds: ["macro_scheduled"], countries: ["US"], instrumentIds: ["equity:MSFT"], from: "2026-10-05T00:00:00Z", to: "2026-10-10T00:00:00Z", limit: 4 };
-  const result = await invoke("ogid_get_awareness", input, read, { instrumentIds: ["equity:MSFT"] });
+  const input = { domains: ["macro"], statuses: ["scheduled"], kinds: ["macro_scheduled"], countries: ["US"], from: "2026-10-05T00:00:00Z", to: "2026-10-10T00:00:00Z", limit: 4 };
+  const result = await invoke("ogid_get_awareness", input, read);
   assert.equal(result.isError, undefined);
-  assert.deepEqual(calls[0], ["/api/intel/awareness-snapshot", { kinds: input.kinds, countries: input.countries, instrumentIds: input.instrumentIds, from: input.from, to: input.to, limit: 4, domain: input.domains, status: input.statuses }]);
+  assert.deepEqual(calls[0], ["/api/intel/awareness-snapshot", { kinds: input.kinds, countries: input.countries, from: input.from, to: input.to, limit: 4, domain: input.domains, status: input.statuses }]);
   for (const bad of [{ from: input.to, to: input.from }, { instrumentIds: ["unverified"] }, { from: "2026-02-30T00:00:00Z" }, { domains: ["other"] }, { limit: 101 }, { force: true }]) {
     assert.equal((await invoke("ogid_get_awareness", bad, read)).isError, true);
   }
@@ -114,17 +114,6 @@ test("salud no expone rutas, conexiones, tokens ni confunde checkout con proceso
   assert.deepEqual(result.structuredContent.data.storage.migrationVersions, [7]);
   assert.ok(!JSON.stringify(result).includes("SECRET"));
   assert.ok(!JSON.stringify(result).includes("/private"));
-});
-
-test("salud distingue mercado vacío y conserva las advertencias de precios sintéticos", async () => {
-  const result = await invoke("ogid_health", {}, async route => route === "/api/health" ? {
-    status: "ok", market: { availability: "empty", quoteCount: 0, selectedInstrumentCount: 0, historicalPersistence: { snapshotPath: "/private" } },
-    dataQuality: { market: { mode: "fallback", synthetic: true } }
-  } : snapshot());
-  assert.deepEqual(result.structuredContent.data.market, { availability: "empty", quoteCount: 0, selectedInstrumentCount: 0 });
-  assert.equal(result.structuredContent.data.dataQuality.market.synthetic, true);
-  assert.ok(result.structuredContent.warnings.some(w => w.includes("sin cotizaciones")));
-  assert.equal(JSON.stringify(result).includes("/private"), false);
 });
 
 test("schemas estrictos rechazan URL, headers, force, límites y enums inválidos", async () => {
@@ -202,4 +191,26 @@ test("errores JSON/contrato no se convierten en listas vacías", async () => {
   }
   const result = await invoke("ogid_get_news", {}, async () => ({ news: null, meta: {} }));
   assert.equal(result.isError, true);
+});
+
+test('radar exposes only configured official channels, freshness and RSS priority without private fields',async()=>{
+  const read=async()=>({...snapshot('shadow'),review:[{sourceId:'awareness-centcom-dvids',
+    reason:'observing',successRate:1,admitted:false,token:'PRIVATE'}]});
+  const channels=await invoke('ogid_get_awareness_sources',{},read);
+  assert.equal(channels.structuredContent.data.sources.length,1);
+  assert.equal(channels.structuredContent.data.sources[0].review.reason,'observing');
+  const data=await invoke('ogid_get_awareness',{},read);
+  assert.equal(data.structuredContent.data.review[0].admitted,false);
+  assert.ok(!JSON.stringify([channels,data]).includes('PRIVATE'));
+  const time=new Date().toISOString();
+  const messages=await invoke('ogid_get_news',{countries:['DE']},async()=>({
+    news:[{id:'one',publishedAt:time,notice:'priority',threatLevel:'critical'}],
+    meta:{newsRead:{freshness:{sourceMode:'live',acquisitionAgeMs:1000,secret:'PRIVATE'}}}
+  }));
+  const {news,meta}=messages.structuredContent.data;
+  assert.equal(news[0].notice,'priority');
+  assert.equal(news[0].threatLevel,'critical');
+  assert.equal(meta.sourceMode,'live');
+  assert.equal(meta.freshness.acquisitionAgeMs,1000);
+  assert.ok(!JSON.stringify(messages).includes('PRIVATE'));
 });

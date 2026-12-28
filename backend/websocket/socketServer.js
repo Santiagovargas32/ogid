@@ -1,3 +1,4 @@
+import {compactError} from './errorEnvelope.js';
 import { WebSocket, WebSocketServer } from "ws";
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
@@ -7,6 +8,7 @@ export { sendBoundedEnvelope } from "./boundedTransport.js";
 import { normalizeIp, resolveClientIp } from "../utils/clientIp.js";
 import { createLogger } from "../utils/logger.js";
 import { sanitizeSensitiveData } from "../utils/sanitize.js";
+import {operationalSummary,DASHBOARD_POLICY} from '../state/dashboardProjection.js';
 
 const log = createLogger("backend/websocket/socketServer");
 const MAX_ACTIVE_CONNECTIONS = 5;
@@ -173,16 +175,30 @@ function trackEvent(events, type, connection = {}, extra = {}) {
   }
 }
 
-export function createSocketServer({ server, path = "/ws", heartbeatMs = 15_000, stateManager, transportLimits = {}, trustedProxyIps = [], allowedOrigins = [] }) {
+export function createSocketServer({ server, requiredHost, path = "/ws", heartbeatMs = 15_000, stateManager, transportLimits = {}, trustedProxyIps = [], allowedOrigins = [] }) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   const clients = new Set();
   const sync = new StateSync(stateManager);
+  let pipelineTimer=null,operationalSequence=0,lastPipelineStatus={};
+  const publishState=resources=>{
+    const change=sync.change(resources);if(!change)return;
+    const manifest=sync.manifest();
+    const latest={...change,resources:manifest.resources,profiles:manifest.profiles};
+    for(const client of clients)send(client,'state:revision:v2',latest,{},'state');
+    if(resources.includes('pipelineStatus')){
+      const stages=operationalSummary(stateManager.getSyncResource?stateManager.getSyncResource('pipelineStatus'):stateManager.getSnapshot().pipelineStatus);
+      let summary={epoch:sync.epoch,sequence:++operationalSequence,stages};
+      if(Buffer.byteLength(createEnvelope('pipeline:status:v1',summary))>DASHBOARD_POLICY.operationalBytes)summary={epoch:sync.epoch,sequence:operationalSequence,stages:{},status:'unavailable',reason:'summary-budget-exceeded'};
+      for(const client of clients)send(client,'pipeline:status:v1',summary,{},'pipeline');
+    }
+  };
   const transportSamples = [];
   const recentEvents = [];
   const websocketState = {
     lastConnection: null,
     lastDisconnection: null
   };
+  const errorNotices=new Map();
   const metrics = { upgradeRejected: 0, envelopes: 0, bytes: 0, dropped: 0, maxBufferedBytes: 0, heartbeatTimeouts: 0, closeCodes: {} };
   function observe(sample) {
     metrics.maxBufferedBytes = Math.max(metrics.maxBufferedBytes, sample.bufferedBefore || 0, sample.bufferedAfter || 0,sample.bufferedAfterSend || 0);
@@ -195,7 +211,18 @@ export function createSocketServer({ server, path = "/ws", heartbeatMs = 15_000,
     transportSamples.push(sample); if (transportSamples.length > 20) transportSamples.shift();
   }
   function send(client, type, data, meta = {}, coalesceKey = null) {
-    const started = performance.now(); const envelope = createEnvelope(type, data, meta);
+    if (client.lanView && !(client.lanView==='admin' && type==='storage:sample:v1')) {
+      if (type==='heartbeat') meta={};
+      else if (['ws:ready:v2','state:revision:v2','resync:required:v2'].includes(type)) {
+        const {news,meta:version,awareness}=data.resources;
+        data={epoch:data.epoch,revision:data.revision,resources:{news,meta:version,awareness},reason:data.reason};
+      } else return;
+    }
+    const started = performance.now();
+    if(type==='error')({data,meta}=compactError(data,meta));
+    let envelope=createEnvelope(type,data,meta);
+    if(type==='error'&&Buffer.byteLength(envelope)>(transportLimits.maxMessageBytes || TRANSPORT_DEFAULTS.maxMessageBytes))
+      envelope=createEnvelope('error',{message:'Operation failed',code:data.code,requestId:data.requestId});
     return client.boundedTransport.enqueue(envelope, { event: type, revision: data?.revision ?? sync.revision, coalesceKey, serializationMs: performance.now() - started });
   }
 
@@ -216,7 +243,8 @@ export function createSocketServer({ server, path = "/ws", heartbeatMs = 15_000,
 
     const connectionInfo = buildConnectionInfo(request, path);
     const originValidation = validateWebSocketUpgradeOrigin(request, { trustedProxyIps, allowedOrigins });
-    if (!originValidation.allowed) {
+    if (!originValidation.allowed || (requiredHost && (request.headers.host!==requiredHost ||
+        request.url!==path || hasForwardingHeaders(request) || request.headers['sec-fetch-site']==='cross-site'))) {
       metrics.upgradeRejected++;
       log.warn("ws_upgrade_rejected", {
         reason: originValidation.reason,
@@ -234,6 +262,7 @@ export function createSocketServer({ server, path = "/ws", heartbeatMs = 15_000,
   server.on("upgrade", handleUpgrade);
 
   wss.on("connection", (client, request) => {
+    client.lanView=request.lanView;
     client.connectionId = randomUUID(); client.connectedAtMs = performance.now();
     client.boundedTransport = new BoundedTransport(client, { limits: transportLimits, observe,
       onOversize: (sample) => {
@@ -340,16 +369,35 @@ export function createSocketServer({ server, path = "/ws", heartbeatMs = 15_000,
 
   return {
     sync,
+    handleUpgrade,
+    restrictNews(){
+      const notice=sync.restrictNews();
+      for(const client of clients)send(client,'resync:required:v2',notice,{},'resync');
+    },
     broadcast(type, data, meta = {}) {
-      if (["snapshot", "update", "ai:update:v1", "awareness:update:v1"].includes(type)) {
-        const resources = type === "awareness:update:v1" ? ["awareness"] : type === "ai:update:v1" ? ["ai"] : Object.keys(data || {});
-        const change = sync.change(resources); if (!change) return;
-        // A replacement includes all current resource revisions: coalescing cannot lose invalidations.
-        const latest = { ...change, resources: sync.manifest().resources };
-        for (const client of clients) send(client, "state:revision:v2", latest, {}, "state");
+      if (["snapshot", "update", "awareness:update:v1"].includes(type)) {
+        const resources = type === "awareness:update:v1" ? ["awareness"] : Object.keys(data || {});
+        if(resources.length===1 && resources[0]==='pipelineStatus'){
+          const stages=data.pipelineStatus || {};
+          const urgent=Object.entries(stages).some(([id,stage])=>stage.status!==lastPipelineStatus[id] &&
+            (['failed','blocked','degraded'].includes(stage.status)||['failed','blocked','degraded'].includes(lastPipelineStatus[id])));
+          lastPipelineStatus=Object.fromEntries(Object.entries(stages).map(([id,stage])=>[id,stage.status]));
+          if(urgent){clearTimeout(pipelineTimer);pipelineTimer=null;publishState(resources);}
+          else if(!pipelineTimer){pipelineTimer=setTimeout(()=>{pipelineTimer=null;publishState(resources);},1000);pipelineTimer.unref?.();}
+        }else publishState(resources);
         return;
       }
-      for (const client of clients) send(client, type, data, meta);
+      // Unknown historical topics must never fall through to a raw transmission.
+      if (!["error","storage:sample:v1","media:streams:updated"].includes(type)) return;
+      let coalesceKey=null;
+      if(type==='error'&&data?.recoverable){
+        const key=`${meta.domain || data.domain || 'system'}:${data.code}`;
+        const previous=errorNotices.get(key),now=Date.now();
+        if(previous&&now-previous.at<1000){previous.count++;metrics.suppressedErrorNotices=(metrics.suppressedErrorNotices || 0)+1;return;}
+        if(errorNotices.size>=32)errorNotices.delete(errorNotices.keys().next().value);
+        errorNotices.set(key,{at:now,count:(previous?.count || 0)+1});coalesceKey=`error:${key}`;
+      }
+      for (const client of clients) send(client, type, data, meta,coalesceKey);
     },
     clientCount() {
       return clients.size;
@@ -373,6 +421,7 @@ export function createSocketServer({ server, path = "/ws", heartbeatMs = 15_000,
       };
     },
     close() {
+      clearTimeout(pipelineTimer);
       clearInterval(heartbeatTimer);
       server.removeListener("upgrade", handleUpgrade);
       for (const client of clients) {

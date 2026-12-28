@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { AWARENESS_DEFAULT_USER_AGENT, AwarenessService, financialEventFromArticle, jitteredInterval, resolveSourceRequestUrl } from "../services/awareness/awarenessService.js";
+import { AWARENESS_DEFAULT_USER_AGENT, AwarenessService, jitteredInterval, resolveSourceRequestUrl } from "../services/awareness/awarenessService.js";
 import { createAwarenessEvent } from "../services/awareness/awarenessParsers.js";
 import { AwarenessStore } from "../services/awareness/awarenessStore.js";
 
@@ -71,44 +71,8 @@ test("awareness cadence jitter stays within a bounded ten-percent envelope", () 
   assert.equal(jitteredInterval(300_000, () => 1), 330_000);
 });
 
-test("financial awareness identity remains stable when provider result order changes", () => {
-  const baseArticle = {
-    provider: "newsapi",
-    sourceName: "Market Wire",
-    sourceRole: "editorial",
-    title: "Federal Reserve issues interest rate decision",
-    description: "Official FOMC release.",
-    url: "https://example.com/fomc-release",
-    publishedAt: "2026-07-29T18:00:00.000Z",
-    financial: { domains: ["macro"], importance: { band: "high" } }
-  };
-  const first = financialEventFromArticle({ ...baseArticle, id: "provider-result-1" }, "2026-07-29T18:01:00.000Z");
-  const reordered = financialEventFromArticle({ ...baseArticle, id: "provider-result-7" }, "2026-07-29T18:06:00.000Z");
-
-  assert.equal(first.eventId, reordered.eventId);
-  assert.equal(first.provenance.sourceArticleId, "provider-result-1");
-  assert.equal(reordered.provenance.sourceArticleId, "provider-result-7");
-  const store = new AwarenessStore();
-  assert.equal(store.reconcile([first]).changed.length, 1);
-  assert.equal(store.reconcile([reordered]).deduplicated, 1);
-});
-
-test("one hybrid awareness event belongs to both market and geopolitical tabs", () => {
-  const event = financialEventFromArticle({
-    id: "hybrid-1",
-    provider: "rss",
-    sourceName: "Official Wire",
-    sourceRole: "official",
-    title: "Sanctions follow missile attack in Iran",
-    description: "The action freezes assets after the attack.",
-    url: "https://example.com/hybrid",
-    publishedAt: "2026-07-29T18:00:00.000Z",
-    conflict: { totalWeight: 5 },
-    financial: { domains: ["regulatory"], importance: { band: "high" } }
-  });
-
-  assert.equal(event.domains.includes("financial"), true);
-  assert.equal(event.domains.includes("geopolitical"), true);
+test('editorial service has no market conversion path',()=>{
+  assert.equal(AwarenessService.prototype.getMarketArticles,undefined);
 });
 
 test("adaptive polling remains active from T-5 through T+30 without mutating scheduled status", () => {
@@ -224,7 +188,7 @@ test("scheduler polls active and shadow admissions while shadow results stay unp
   assert.equal(calls, 1);
   assert.equal(service.getAdminSnapshot().recent.length, 1);
   assert.equal(service.getSnapshot().recent.length, 0);
-  assert.deepEqual(service.getMarketArticles(), []);
+  assert.equal(service.getMarketArticles,undefined);
   assert.deepEqual(service.getGeopoliticalArticles(), []);
   assert.equal(broadcasts.length, 0);
 });
@@ -468,7 +432,7 @@ test("shadow mode is analysis-isolated and visible security releases project onl
   store.reconcile([event]);
   const shadow = new AwarenessService({ mode: "shadow", store, sources: [securitySource], now: () => nowMs });
   assert.deepEqual(shadow.getGeopoliticalArticles(), []);
-  assert.deepEqual(shadow.getMarketArticles(), []);
+  assert.equal(shadow.getMarketArticles,undefined);
 
   const visible = new AwarenessService({ mode: "visible", store, sources: [securitySource], now: () => nowMs });
   const articles = visible.getGeopoliticalArticles();

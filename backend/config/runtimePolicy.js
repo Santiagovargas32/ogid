@@ -1,5 +1,6 @@
 // Application policy lives in code. Environment variables select deployment
 // endpoints, credentials and access; tests and tools may pass explicit overrides.
+import {NEWS_FRESHNESS_POLICY} from '../services/news/newsFreshness.js';
 function freeze(value) {
   if(value && typeof value === "object") { for(const child of Object.values(value))freeze(child);Object.freeze(value); }
   return value;
@@ -8,6 +9,7 @@ export const RUNTIME_POLICY = freeze({
   refreshIntervalMs: 30000,
   watchlistCountries: [
     "US",
+    "ES",
     "IL",
     "IR",
     "RU",
@@ -52,7 +54,8 @@ export const RUNTIME_POLICY = freeze({
     projectionIntervalMs: 60000,
     rssPollIntervalMs: 60000,
     rssFeedsPerCycle: 18,
-    freshnessMs: 600000,
+    freshnessMs: NEWS_FRESHNESS_POLICY.publicationMs,
+    acquisitionFreshnessMs: NEWS_FRESHNESS_POLICY.acquisitionMs,
     dayTimeZone: "Europe/Madrid",
     candidateWindowHours: 48,
     maxPerSource: 3,
@@ -89,70 +92,6 @@ export const RUNTIME_POLICY = freeze({
     persistent403Threshold: 2,
     forbiddenCooldownMs: 3600000
   },
-  ai: {
-    features: [
-      "market-explanation"
-    ],
-    timeoutMs: 180000,
-    maxRetries: 1,
-    maxConcurrency: 2,
-    maxQueueSize: 20,
-    maxJobsPerCycle: 1,
-    maxInputChars: 6000,
-    maxOutputTokens: 4096,
-    dailyRequestBudget: 50,
-    dailyTokenBudget: 100000,
-    jsonMode: "auto",
-    structuredOutputMode: "guided-json"
-  },
-  market: {
-    timeoutMs: 10000,
-    offHoursStrategy: "keep",
-    watchlistRollout: 1,
-    refreshIntervalMs: 60000,
-    minTickerTtlMs: 45000,
-    batchChunkSize: 25,
-    staleTtlMs: 14400000,
-    requestReserve: 1,
-    historyPersist: true,
-    activeIntervalMs: 300000,
-    offHoursIntervalMs: 1800000,
-    impactWindowMin: 120,
-    twelveEnablePrepost: false,
-    yahooUserAgent: "ogid/1.0",
-    intervalByBandMs: {
-      GREEN: {
-        activeIntervalMs: 300000,
-        offHoursIntervalMs: 1800000
-      },
-      YELLOW: {
-        activeIntervalMs: 300000,
-        offHoursIntervalMs: 1800000
-      },
-      RED: {
-        activeIntervalMs: 900000,
-        offHoursIntervalMs: 1800000
-      },
-      CRITICAL: {
-        activeIntervalMs: 7200000,
-        offHoursIntervalMs: 1800000
-      }
-    },
-    dailyCandles: {
-      enabled: true,
-      adjustmentMode: "splits",
-      retentionDays: 3650,
-      backfillMaxDays: 30,
-      equityDelayMinutes: 15,
-      cryptoCloseDelayMinutes: 5
-    },
-    intradayCandles: {
-      enabled: true,
-      interval: "5min",
-      pollIntervalMs: 900000,
-      adjustmentMode: "splits"
-    }
-  },
   apiLimits: {
     newsapiDailyLimit: 100,
     newsapiDailyBudget: 90,
@@ -164,32 +103,6 @@ export const RUNTIME_POLICY = freeze({
     rssDailyBudget: null,
     gdeltDailyLimit: null,
     gdeltDailyBudget: null,
-    yahooDailyLimit: null,
-    yahooDailyBudget: null
-  },
-  media: {
-    refreshIntervalMs: 300000,
-    timeoutMs: 8000,
-    youtube: {
-      searchDailyBudget: 100,
-      searchReserve: 40,
-      resolveConcurrency: 2,
-      streamResolvePolicy: "lazy",
-      criticalRefreshHours: 6,
-      normalRefreshHours: 12,
-      lazyRefreshHours: 24
-    }
-  },
-  research: {
-    sec: {
-      tickMs: 60000,
-      maxRequestsPerCycle: 4,
-      requestSpacingMs: 250,
-      timeoutMs: 15000,
-      maxResponseBytes: 33554432,
-      submissionsIntervalMs: 900000,
-      companyFactsIntervalMs: 21600000
-    }
   },
   storage: {
     enabled: true,
@@ -202,19 +115,62 @@ export const RUNTIME_POLICY = freeze({
     maxCommandBytes: 8388608,
     timeoutMs: 30000,
     queueTimeoutMs: 90000,
-    startupTimeoutMs: 30000,
+    startupTimeoutMs: 300000,
     shutdownTimeoutMs: 300000,
     busyTimeoutMs: 2000,
     providerTimeoutMs: 280000,
+    diagnosticsIntervalMs: 300000,
+    readPageRows: 128,
+    readPageBytes: 1048576,
+    commitBatchRows: 10,
+    commitBatchBytes: 131072,
+    acquisitionWriteBytesPerSecond: 1048576,
+    acquisitionWriteBurstBytes: 524288,
+    commitBatchMs: 100,
+    maintenancePageMs: 100,
+    maintenanceIdlePollMs: 25,
+    maintenanceIntervalMs: 1000,
     maintenanceTimeoutMs: 300000,
+    generationLab: {
+      timeoutMs: 30000, pagesPerStep: 64, stepDelayMs: 4, dailyMs: 86400000,
+      manifestBytes: 65536, tmpfs: {quotaBytes: 256 * 2**20, floorBytes: 3 * 2**30, intervalMs: 1000}
+    },
+    checkpointSoftBytes: 4194304,
+    checkpointHardBytes: 134217728,
+    volumeBudget: {
+      SSD: {quotaBytes: 4 * 2**30, floorBytes: 20 * 2**30, intervalMs: 1000},
+      HDD: {quotaBytes: 40 * 2**30, floorBytes: 50 * 2**30, intervalMs: 5000},
+      archiveMount: '/srv/bitcoin', archiveDirectory: 'ogid/radar',
+      warningPercent: 75, pausePercent: 90, staleMs: 10000, probeTimeoutMs: 2000,
+      recoveryBytes: 32 * 2**20, batchBytes: 16 * 2**20, scratchBytes: 8 * 2**20
+    },
+    resourcePressure: {
+      sampleIntervalMs: 1000,
+      staleMs: 10000,
+      badSamples: 3,
+      lowAvailableBytes: 1073741824,
+      criticalAvailableBytes: 536870912,
+      memoryFull: 5,
+      ioFull: 20,
+      criticalMemoryFull: 10,
+      criticalIoFull: 50,
+      resumeAvailableBytes: 1610612736,
+      resumeMemoryFull: 1,
+      resumeIoFull: 5,
+      recoveryMs: 30000
+    },
     commandTimeouts: {
+      "domain.call:awareness:getSnapshot": 90000,
       "rss.fetch": 90000,
       "news.collect": 180000,
       "news.supplemental": 180000,
-      "domain.configure": 90000,
+      "domain.configure": 300000,
       "domain.call:news:getProjection": 90000,
-      "domain.call:indicators:calculate": 90000,
-      "domain.call:advanced:getSnapshot": 180000,
+      "domain.call:news:getFeed": 90000,
+      "domain.call:news:getLiveFeed": 90000,
+      "domain.call:news:search": 90000,
+      "domain.call:news:getItem": 90000,
+      "domain.call:news:getHistory": 90000,
       "domain.call:map:getLayerBundle": 180000,
       "domain.call:map:getConfig": 180000
     },

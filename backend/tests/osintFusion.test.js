@@ -48,7 +48,8 @@ test("fusion normalizes events and hotspot escalation ranks convergent countries
   };
 
   const events = normalizeOsintEvents({ snapshot, aggregateNews, maxEvents: 50 });
-  assert.ok(events.length >= 3);
+  assert.equal(events.length, 3);
+  assert.ok(events.every(e => e.sourceKind === "news" && e.country === "UA"));
 
   const countryInstability = computeCountryInstability({ snapshot, aggregateNews });
   const hotspots = computeHotspotEscalation({ fusedEvents: events, countryInstability });

@@ -59,7 +59,7 @@ test("normalizeArticles preserves additive source metadata and provenance", () =
   assert.equal(article.sourceRole, "official");
   assert.equal(article.publisher, "Board of Governors of the Federal Reserve System");
   assert.deepEqual(article.topics, ["macro", "monetary-policy"]);
-  assert.deepEqual(article.instrumentIds, ["us-index-sp500"]);
+  assert.equal(article.instrumentIds,undefined);
   assert.deepEqual(article.provenance, provenance);
   assert.notEqual(article.provenance, provenance);
 });

@@ -9,15 +9,11 @@ export class RealtimeSocket {
     this.baseBackoffMs = 750;
     this.reconnectTimer = null;
     this.closedByClient = false;
-    this.stableTimer = null;
-    this.lastClose = null;
-    this.handlePageHide = () => this.close();
-    window.addEventListener("pagehide", this.handlePageHide);
   }
 
   setStatus(status) {
     if (typeof this.onStatusChange === "function") {
-      this.onStatusChange(status, this.lastClose);
+      this.onStatusChange(status);
     }
   }
 
@@ -27,22 +23,16 @@ export class RealtimeSocket {
   }
 
   connect() {
-    if (this.socket && this.socket.readyState <= WebSocket.OPEN) return;
-    clearTimeout(this.reconnectTimer);
-    this.reconnectTimer = null;
     this.closedByClient = false;
     this.setStatus("connecting");
-    const socket = this.socket = new WebSocket(this.buildUrl());
+    this.socket = new WebSocket(this.buildUrl());
 
-    socket.addEventListener("open", () => {
-      if (this.socket !== socket || this.closedByClient) return;
-      // A server repeatedly accepting then closing must still back off.
-      this.stableTimer = setTimeout(() => { this.reconnectAttempts = 0; }, 30_000);
+    this.socket.addEventListener("open", () => {
+      this.reconnectAttempts = 0;
       this.setStatus("connected");
     });
 
-    socket.addEventListener("message", (event) => {
-      if (this.socket !== socket || this.closedByClient) return;
+    this.socket.addEventListener("message", (event) => {
       try {
         const payload = JSON.parse(event.data);
         if (typeof this.onMessage === "function") {
@@ -53,43 +43,35 @@ export class RealtimeSocket {
       }
     });
 
-    socket.addEventListener("close", (event) => {
-      if (this.socket !== socket) return;
-      clearTimeout(this.stableTimer);
-      this.stableTimer = null;
-      this.lastClose = { code: event.code, reason: event.reason, wasClean: event.wasClean };
+    this.socket.addEventListener("close", () => {
       if (this.closedByClient) {
         this.setStatus("disconnected");
         return;
       }
 
-      if (event.code === 1008) { this.setStatus("error"); return; }
       this.setStatus("reconnecting");
       this.scheduleReconnect();
     });
 
-    socket.addEventListener("error", () => {
-      if (this.socket !== socket || this.closedByClient) return;
+    this.socket.addEventListener("error", () => {
       this.setStatus("error");
     });
   }
 
   scheduleReconnect() {
-    if (this.closedByClient || this.reconnectTimer) return;
     clearTimeout(this.reconnectTimer);
-    const ceiling = this.reconnectAttempts >= 20 ? 60_000 : Math.min(this.baseBackoffMs * 2 ** Math.min(6, this.reconnectAttempts), this.maxBackoffMs);
-    const delay = Math.round(ceiling * (0.5 + Math.random() * 0.5));
-    this.reconnectAttempts = Math.min(20, this.reconnectAttempts + 1);
-    this.reconnectTimer = setTimeout(() => { this.reconnectTimer = null; this.connect(); }, delay);
+    const jitter = Math.floor(Math.random() * 200);
+    const delay = Math.min(
+      this.baseBackoffMs * 2 ** this.reconnectAttempts + jitter,
+      this.maxBackoffMs
+    );
+    this.reconnectAttempts += 1;
+    this.reconnectTimer = setTimeout(() => this.connect(), delay);
   }
 
   close() {
     this.closedByClient = true;
     clearTimeout(this.reconnectTimer);
-    clearTimeout(this.stableTimer);
-    this.reconnectTimer = null;
-    this.stableTimer = null;
-    window.removeEventListener("pagehide", this.handlePageHide);
     if (this.socket && this.socket.readyState <= WebSocket.OPEN) {
       this.socket.close();
     }

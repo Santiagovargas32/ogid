@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import WebSocket from "ws";
-import { createAppServer } from "../server.js";
+import {editorialFixture,publication} from "./fixtures/editorial.js";
 import { validateWebSocketUpgradeOrigin } from "../websocket/socketServer.js";
 
 function waitForMessage(socket, expectedType, timeoutMs = 8_000) {
@@ -110,52 +110,8 @@ test("WebSocket origin policy requires same-origin or an originless loopback cli
   assert.equal(validateWebSocketUpgradeOrigin(request({ host: "dashboard.example:8080", origin: "null" })).allowed, false);
 });
 
-test("WebSocket v2 emits revisions and recovers snapshots over HTTP", async () => {
-  const originalFetch = global.fetch;
-  global.fetch = async (url, options) => {
-    const value = String(url);
-    if (value.includes("127.0.0.1") || value.includes("localhost")) {
-      return originalFetch(url, options);
-    }
-
-    return new Response(
-      `<?xml version="1.0" encoding="UTF-8"?>
-      <rss version="2.0">
-        <channel>
-          <title>WS Test Feed</title>
-          <item>
-            <title>Conflict alert in Jerusalem</title>
-            <description>Missile defenses remain active.</description>
-            <link>https://example.com/ws-test</link>
-            <pubDate>${new Date().toUTCString()}</pubDate>
-          </item>
-        </channel>
-      </rss>`,
-      {
-        status: 200,
-        headers: { "content-type": "application/xml" }
-      }
-    );
-  };
-
-  const runtime = createAppServer({
-    port: 0,
-    disableBackgroundRefresh: true,
-    refreshIntervalMs: 300_000,
-    wsHeartbeatMs: 60_000,
-    market: { provider: "", fallbackProvider: "", refreshIntervalMs: 300_000, requestReserve: 0 },
-    news: {
-      providers: ["rss"],
-      rssFeeds: [{ label: "WS Test Feed", url: "https://example.com/rss.xml" }],
-      newsApiKey: "",
-      gnewsApiKey: "",
-      mediastackApiKey: "",
-      timeoutMs: 200
-    }
-  });
-
-  await runtime.start();
-  await runtime.orchestrator.runCycle("test-bootstrap");
+test("WebSocket v2 emits revisions and recovers snapshots over HTTP", async t => {
+  const {runtime}=await editorialFixture(t,{wsHeartbeatMs:60000});
 
   const address = runtime.server.address();
   const wsUrl = `ws://127.0.0.1:${address.port}/ws`;
@@ -201,7 +157,7 @@ test("WebSocket v2 emits revisions and recovers snapshots over HTTP", async () =
     assert.equal(healthPayload.data.websocket.lastConnection.origin, `http://127.0.0.1:${address.port}`);
 
     const updatePromise = waitForMessage(socket, "state:revision:v2");
-    await runtime.orchestrator.runCycle("test-websocket-update");
+    await runtime.app.locals.business.news.ingest([publication()]);
     const updateMessage = await updatePromise;
 
     assert.equal(updateMessage.type, "state:revision:v2");
@@ -217,7 +173,6 @@ test("WebSocket v2 emits revisions and recovers snapshots over HTTP", async () =
     assert.equal(postCloseHealthPayload.data.websocket.lastDisconnection.clientIp, "127.0.0.1");
     assert.equal(postCloseHealthPayload.data.websocket.lastDisconnection.closeCode, 1000);
   } finally {
-    global.fetch = originalFetch;
     await closeSocket(socket);
     await runtime.stop();
   }

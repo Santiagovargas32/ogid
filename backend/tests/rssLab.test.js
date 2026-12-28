@@ -121,16 +121,15 @@ test("rss lab server preloader clears credentials and keeps outbound traffic fai
     "./scripts/rss-lab-setup.js",
     "--input-type=module",
     "--eval",
-    `const {profile}=await import("./scripts/rss-lab-setup.js");
-     let blocked = null;
+    `let blocked = null;
      try { await fetch("https://blocked.example.test/data"); } catch (error) { blocked = error.code; }
      console.log(JSON.stringify({
        nodeEnv: process.env.NODE_ENV,
        port: process.env.PORT,
-       background: String(Number(profile.options.disableBackgroundRefresh)),
+       background: process.env.DISABLE_BACKGROUND_REFRESH,
        providers: process.env.NEWS_PROVIDERS,
-       feedBatch: String(profile.options.news.rssAggregateFeedsPerRun),
-       market: process.env.MARKET_PROVIDER,
+       feedBatch: process.env.NEWS_RSS_AGGREGATE_FEEDS_PER_RUN,
+       market: Object.hasOwn(process.env,"MARKET_PROVIDER"),
        newsKey: process.env.NEWS_API_KEY,
        youtubeKey: process.env.YOUTUBE_API_KEY,
        blocked
@@ -157,7 +156,7 @@ test("rss lab server preloader clears credentials and keeps outbound traffic fai
     background: "1",
     providers: "rss",
     feedBatch: "2",
-    market: "",
+    market: false,
     newsKey: "",
     youtubeKey: "",
     blocked: "RSS_LAB_OUTBOUND_BLOCKED"

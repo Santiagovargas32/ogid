@@ -18,7 +18,6 @@ export class SmartPollLoop {
     this.timer = null;
     this.inFlight = false;
     this.stopped = true;
-    this.controller = null;
     this.handleVisibilityChange = () => {
       if (!this.stopped) {
         this.schedule();
@@ -48,15 +47,13 @@ export class SmartPollLoop {
     }
 
     this.inFlight = true;
-    this.controller = new AbortController();
-    const controller = this.controller;
     try {
-      const payload = await this.task(controller.signal);
-      if (!this.stopped && !controller.signal.aborted && typeof this.onData === "function") {
+      const payload = await this.task();
+      if (typeof this.onData === "function") {
         this.onData(payload);
       }
     } catch (error) {
-      if (!this.stopped && !controller.signal.aborted && typeof this.onError === "function") {
+      if (typeof this.onError === "function") {
         this.onError(error);
       }
     } finally {
@@ -97,7 +94,6 @@ export class SmartPollLoop {
 
   stop() {
     this.stopped = true;
-    this.controller?.abort();
     clearTimeout(this.timer);
     this.timer = null;
     document.removeEventListener("visibilitychange", this.handleVisibilityChange);
