@@ -222,7 +222,7 @@ const SOURCE_ROWS = [
     adapter: "rss",
     kind: "macro_release",
     domains: ["macro"],
-    timezone: "Europe/Frankfurt",
+    timezone: "Europe/Berlin",
     minPollIntervalMs: 15 * MINUTE_MS,
     priority: 80,
     tier: "P1",

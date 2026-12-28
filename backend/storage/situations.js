@@ -1,3 +1,4 @@
+import {editorialClaim,editorialTransition} from '../services/news/editorialClaim.js';
 import {readMeta,writeMeta} from './sqlRepositories.js';
 import {ADMISSION_KEY,admitted,inaccessible,visibleSituation} from './publicationAccess.js';
 import {editorialEvent,editorialEvidence} from '../services/news/editorialData.js';
@@ -222,8 +223,14 @@ export class SituationStore{
   const reviewed=admitted(this.db,row.event_id,row.revision,sourceId);
   const allowed=reviewed===null?AWARENESS_SOURCES.some(s=>s.sourceId===sourceId&&s.admissionState==='active')
     : reviewed && sourceId===row.source_id && e.eventId===row.event_id && e.revision===row.revision;
-  const eligible=!synthetic&&allowed&&['official_security_release','maritime_alert','natural_hazard'].includes(e.kind)&&['released','updated','cancelled'].includes(e.status);
-  return {sourceId:row.event_id,sourceRevision:row.revision,contextKey:`awareness:${row.event_id}`,title:clean(e.title),summary:clean(e.summary,1000),sourceUrl:safeUrl(e.canonicalUrl||e.url),publisherId:null,originChainId:null,
+  // Pilots have no network source. A document needs an exact writer-side
+  // admission as well as a matching issuer, role and original reference.
+  const document=reviewed && allowed && e.kind==='editorial_document' && e.source.official===true &&
+   e.document?.sourceId===sourceId && safeUrl(e.canonicalUrl) && !e.provenance?.stale && e.dataMode==='observed' &&
+   ['calendar','authority','regulator','issuer','operator','speaker','registry','filer'].includes(e.document.sourceRole)
+   ?editorialClaim({...e.document,documentId:row.event_id,publishedAt:e.publishedAt,title:e.title}):null;
+  const eligible=!synthetic&&allowed&&(document!==null||['official_security_release','maritime_alert','natural_hazard'].includes(e.kind))&&['released','updated','cancelled','scheduled'].includes(e.status);
+  return {sourceId:row.event_id,sourceRevision:row.revision,contextKey:document?'document:'+document.contextKey:`awareness:${row.event_id}`,...(document?{editorial:document}:{}),title:clean(e.title),summary:clean(e.summary,1000),sourceUrl:safeUrl(e.canonicalUrl||e.url),publisherId:null,originChainId:null,
    publishedAt:date(e.publishedAt),receivedAt:date(e.observedAt)||row.available_at,occurredAt:null,location:reviewed!==null?{reported:null,method:'unknown',precision:'unknown'}:{reported:e.location||null,method:'attributed-source-location; occurrence-not-established',precision:e.location?.precision||'unknown'},
    modality:e.status==='cancelled'?'retracted':'reported',classificationStatus:'official-source-claim',eventType:e.kind,verification:e.status==='cancelled'?'corrected':'official-claim',severity:e.importance||'medium',countries:e.countries||[],officialSourceId:sourceId,synthetic,dataMode:e.dataMode||'observed',stale:Boolean(e.provenance?.stale),eligible};
  }
@@ -242,7 +249,7 @@ export class SituationStore{
    independentCorroboration:'not-established',probability:null,sourceChange:{stream,sequence:sourceSequence,sourceId},changeKind,historical};
   const sequence=Number(this.db.prepare('INSERT INTO situation_revisions(entity_id,revision,kind,event_key,changed_at,occurred_at,published_at,payload_json) VALUES(?,?,?,?,?,?,?,?)').run(entityId,revision,entity.kind,eventKey,changedAt,payload.occurredAt,payload.publishedAt||null,json(payload)).lastInsertRowid);
   this.db.prepare('UPDATE situation_entities SET revision=? WHERE entity_id=?').run(revision,entityId);
-  this.db.prepare('INSERT INTO situation_outbox(emission_key,entity_id,domain_sequence,change_kind,historical,available_at,payload_json) VALUES(?,?,?,?,?,?,?)').run(eventKey,entityId,sequence,changeKind,Number(historical),changedAt,json({entityId,domainRevision:revision,domainSequence:sequence,kind:entity.kind,changeKind,historical,stream,sourceSequence,sourceId,occurredAt:payload.occurredAt,meaning:'change in attributed knowledge; not confirmation of a new event'}));
+  this.db.prepare('INSERT INTO situation_outbox(emission_key,entity_id,domain_sequence,change_kind,historical,available_at,payload_json) VALUES(?,?,?,?,?,?,?)').run(eventKey,entityId,sequence,changeKind,Number(historical),changedAt,json({entityId,domainRevision:revision,domainSequence:sequence,kind:entity.kind,changeKind,...(value.editorialChange?{editorialChange:value.editorialChange}:{}),historical,stream,sourceSequence,sourceId,occurredAt:payload.occurredAt,meaning:'change in attributed knowledge; not confirmation of a new event'}));
   return {...payload,sequence};
  }
  applySource(stream,sourceSequence,v,historical,availableAt,sourceKind){
@@ -265,6 +272,16 @@ export class SituationStore{
   const memberCount=this.db.prepare('SELECT count(*) n FROM situation_members WHERE entity_id=?').get(entityId).n;
   const value={...(stream==='awareness'?{officialSourceId:v.officialSourceId,sourceRevision:v.sourceRevision}:{}),title:v.publicationStatus==='withdrawn'?'':!v.eligible&&previous?previous.title:clean(v.title),summary:v.publicationStatus==='withdrawn'?'':!v.eligible&&previous?previous.summary:clean(v.summary,1000),verification:v.eligible?'unverified':'needs-review',...(!v.eligible?{qualityReason:'source-ineligible'}:{}),association:'candidate-coverage-context; not a physical incident',candidateGroupId:v.candidateGroupId||null,
    publishedAt:v.publishedAt||null,receivedAt:v.receivedAt||null,occurredAt:null,location:v.location,modality:v.modality||'unknown',classificationStatus:v.classificationStatus||'unknown',memberCount,severity:v.severity,originChainId:v.originChainId,publisherId:v.publisherId||null};
+  if(v.eligible && v.editorial){
+   value.editorial=v.editorial;
+   value.sourceUrl=v.sourceUrl;
+   const transition=editorialTransition({
+    sourceRole:v.editorial.sourceRole,channel:stream==='news'?'rss':'awareness',admitted:true,
+    sourceId:v.sourceId,observedAt:v.receivedAt,publishedAt:v.publishedAt,stale:v.stale,
+    synthetic:v.synthetic,dataMode:v.dataMode
+   },v.editorial,previous?.editorial,{now:this.now(),historical});
+   value.editorialChange=sourceKind==='publication' && changeKind!=='metadata-updated'?transition:'none';
+  }
   const eventKey=`${stream}:${sourceSequence}:${v.sourceId}:${entityId}`,domain=this.revise(entityId,eventKey,value,{stream,sourceSequence,sourceId:v.sourceId,historical,changeKind});
   this.db.prepare('INSERT OR IGNORE INTO situation_evidence(entity_id,domain_sequence,stream,source_id,source_revision,source_sequence,payload_json) VALUES(?,?,?,?,?,?,?)').run(entityId,domain.sequence,stream,v.sourceId,v.sourceRevision,sourceSequence,json({...v,stream,sourceSequence,sourceRevision:v.sourceRevision,attribution:'source claim; occurrence not established'}));
   if(old){this.db.prepare('INSERT OR IGNORE INTO situation_invalidations(stream,source_id,source_sequence,domain_sequence,reason,changed_at) VALUES(?,?,?,?,?,?)').run(stream,v.sourceId,sourceSequence,domain.sequence,changedContext?'context-changed':'source-revised',iso(this.now()));}
@@ -275,6 +292,8 @@ export class SituationStore{
   const link=this.db.prepare('SELECT alert_id FROM situation_legacy_links WHERE stream=? AND source_id=?').get(stream,v.sourceId);
   const alertId=link?.alert_id||(stream==='awareness'?v.sourceId:`news:${v.sourceId}`),priorRow=this.db.prepare('SELECT * FROM geopolitical_alerts WHERE alert_id=?').get(alertId),prior=priorRow?parse(priorRow.payload_json):null;
   if(!v.eligible&&!prior)return 0;
+  if(domain.editorialChange==='none'&&!prior)return 0;
+  if(stream==='awareness'&&domain.editorial)return 0; // the domain outbox owns pilot notifications
   if(!prior && readMeta(this.db,ADMISSION_KEY,null) &&
     (v.modality!=='reported'||!date(v.publishedAt)||!(Date.parse(v.publishedAt)<=Date.parse(v.receivedAt)&&Date.parse(v.receivedAt)<=this.now())||v.stale))return 0;
   if((historical||['metadata-updated','evidence-reviewed','additional-coverage','denial-reported'].includes(domain.changeKind))&&!prior)return 0;

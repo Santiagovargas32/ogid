@@ -162,5 +162,6 @@ test('a lost ACK is reconciled before the drain advances to a distinct page',asy
   assert.equal(store.status().hasMore,false);
   assert.equal(store.changes({limit:50}).items.filter(item=>item.changeKind==='new-report').length,1);
   assert.equal(db.prepare('SELECT count(*) n FROM geopolitical_alerts').get().n,1);
+  assert.equal(store.changes({limit:50}).items.filter(item=>item.editorialChange==='first').length,1);
   assert.equal(db.prepare('SELECT count(*) n FROM situation_requests').get().n,1);
 });

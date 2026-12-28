@@ -15,6 +15,7 @@ export function rssAlerts(articles, now = Date.now()) {
   return articles.filter(row=>{
     const published = Date.parse(row.publishedAt);
     return row.provider === "rss" && !row.synthetic && row.dataMode === "observed" &&
+      (!row.classification?.modality || row.classification.modality === "reported") &&
       row.publicationStatus !== "withdrawn" && row.publishedAtQuality === "source" &&
       published <= now && now - published <= DAY && ["critical","elevated"].includes(row.threatLevel);
   }).map(row=>({
