@@ -1,3 +1,6 @@
+import {matchesProfile} from './editorialProfiles.js';
+export {matchesProfile};
+
 // The inbox tracks publications and their material revisions, independently
 // of the map filter. Reading an alert is private to this browser.
 const READ_KEY = "ogid.awareness.radar.read.v1";
@@ -15,13 +18,33 @@ export function rssAlerts(articles, now = Date.now()) {
   return articles.filter(row=>{
     const published = Date.parse(row.publishedAt);
     return row.provider === "rss" && !row.synthetic && row.dataMode === "observed" &&
+      (!row.classification?.modality || row.classification.modality === "reported") &&
       row.publicationStatus !== "withdrawn" && row.publishedAtQuality === "source" &&
       published <= now && now - published <= DAY && ["critical","elevated"].includes(row.threatLevel);
   }).map(row=>({
-    key: "rss/" + row.id + "/" + row.contentRevision, title:row.title, url:row.url,
+    articleId:row.id,topicTags:row.topicTags,key: "rss/" + row.id + "/" + row.contentRevision, title:row.title, url:row.url,
     source:row.sourceName, publishedAt:row.publishedAt, notify:row.notice === "priority",
     label:row.threatLevel === "critical" ? "Crítica" : "Alta"
   }));
+}
+
+export function situationCards(items,now=Date.now()) {
+  return items.filter(row=>row.kind==='situation' && row.editorial && row.title &&
+    row.publicationStatus!=='withdrawn' && row.verification!=='needs-review').map(row=>{
+    const claim=row.editorial, age=now-Date.parse(row.publishedAt);
+    const transition=row.notice?.transition||row.editorialChange;
+    const material=['first','correction','resolved','update','agenda'].includes(transition);
+    const available=Date.parse(row.notice?.availableAt||row.availableAt);
+    const expiry=Date.parse(row.notice?.expiresAt||'');
+    const recent=age>=0 && available<=now && (Number.isFinite(expiry)?now<expiry:age<=DAY) && !row.historical && material;
+    return {
+      id:row.id,sourceChange:row.sourceChange,key:'case/'+(row.notice?.changeId||row.id+'/'+row.revision),
+      title:row.title,source:row.officialSourceId||row.publisherId||'Origen sin resolver',
+      url:row.sourceUrl,publishedAt:row.publishedAt,label:claim.stage,editorial:claim,
+      memberCount:row.memberCount,change:transition,
+      recent,notify:recent && age<=1800000 && now-available<=1800000
+    };
+  });
 }
 
 function officialAlerts(data, now = Date.now()) {
@@ -59,7 +82,9 @@ export function mountAwarenessCenter({api,demo}) {
   const region = byId("toast-region");
   const markAll = byId("mark-all-read");
   const seen = new Set();
-  let rss = [], official = [], review = [], pending;
+  let rss = [], official = [], review = [], pending, cases=[], casesLoaded=false, coverage='', filter='all';
+  const selector=byId('profile');
+  if(selector)selector.onchange=()=>{filter=selector.value;render();};
   let mode = demo ? "demo" : "loading", newsLoaded = false, officialLoaded = false;
 
   function mark(items) {
@@ -119,33 +144,48 @@ export function mountAwarenessCenter({api,demo}) {
   }
 
   function render() {
-    const unread = [...rss,...official].filter(item=>!read.has(item.key)).length;
+    const linked=new Set(cases.filter(row=>row.sourceChange?.stream==='news').map(row=>row.sourceChange.sourceId));
+    const news=rss.filter(item=>!linked.has(item.articleId));
+    const officialItems=[...cases.filter(row=>row.recent),...official];
+    const unread = [...news,...officialItems].filter(item=>!read.has(item.key)).length;
     byId("unread-badge").textContent = String(unread);
     byId("unread-badge").classList.toggle("d-none",!unread);
     byId("inbox-badge").textContent = unread + " sin leer";
     markAll.disabled = !unread;
     byId("meta").textContent = demo ? "Demostración local · Avisos desactivados" :
       "Todos los países · La prioridad indica relevancia del titular. El suceso puede estar sin confirmar.";
+    if(coverage)byId('meta').textContent+=' '+coverage+'.';
+    const filtered=officialItems.filter(item=>matchesProfile(item,filter));
+    const matching=news.filter(item=>matchesProfile(item,filter));
     const empty = text => node("div","awareness-empty-state",text);
     const rssState = demo ? "Sin alertas reales en la demo." : !newsLoaded ? "Esperando noticias…" :
       "Sin titulares de prioridad alta o crítica en las últimas 24 h.";
-    byId("rss-list").replaceChildren(...(rss.length ? rss.map(card) : [empty(rssState)]));
+    byId("rss-list").replaceChildren(...(matching.length ? matching.map(card) : [empty(rssState)]));
     const message = {
       loading:"Consultando canales…", error:"Canales no disponibles. Pulsa Update para reintentar.",
       shadow:"Publicación tras 7 días, un 95 % de consultas correctas y revisión de calidad.",
       visible:"Sin comunicados recientes de los canales admitidos."
     }[mode] || "Canales desactivados.";
-    byId("official-list").replaceChildren(...review.map(reviewLine),...(official.length ? official.map(card) : [empty(message)]));
+    byId("official-list").replaceChildren(...review.map(reviewLine),...(filtered.length ? filtered.map(card) : [empty(filter==='all'?message:'Sin expedientes de este perfil en la muestra.')]));
   }
 
   byId("inbox-button").onclick = () => document.getElementById("panel-awareness").scrollIntoView({block:"start"});
-  markAll.onclick = () => mark([...rss,...official]);
+  markAll.onclick = () => mark([...rss,...official,...cases.filter(row=>row.recent)]);
   render();
   return {
+    setCases(rows,note) {
+      coverage=note;
+      cases=rows;
+      announce(cases.filter(row=>row.recent),casesLoaded);
+      casesLoaded=true;
+      render();
+    },
     setNews(articles) {
       if (demo) return;
       rss = rssAlerts(articles);
-      announce(rss,newsLoaded);
+      // The durable case owns material alerts. RSS cards remain readable
+      // while a page is pending and never cause a second toast.
+      announce(rss,false);
       newsLoaded = true;
       render();
     },
@@ -172,6 +212,7 @@ export function mountAwarenessCenter({api,demo}) {
     clear() {
       pending?.abort();
       region.replaceChildren();
+      cases=[];casesLoaded=false;coverage="";
       rss = [];
       official = [];
       review = [];

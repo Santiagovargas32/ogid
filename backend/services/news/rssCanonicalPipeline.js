@@ -24,12 +24,24 @@ export class RssCanonicalPipeline {
   selectEligible(nowMs=this.now(),{feedIds=null,maxFeedsPerCycle=this.maxFeedsPerCycle}={}){
     const allowed=feedIds?new Set(feedIds):null;maxFeedsPerCycle=Math.min(this.maxFeedsPerCycle,maxFeedsPerCycle);
     for(const feed of this.catalog.feeds){const until=this.states.get(feed.feedId)?.hostCooldownUntil;if(until>nowMs){const host=new URL(feed.canonicalUrl).host;this.hostCooldowns.set(host,Math.max(until,this.hostCooldowns.get(host) || 0));}}
-    const eligible=this.catalog.feeds.filter(f=>!f.disabled && (!allowed || allowed.has(f.feedId))).filter(f=>{const s=this.state(f.feedId);return (!s.nextEligibleAt||s.nextEligibleAt<=nowMs)&&(!s.cooldownUntil||s.cooldownUntil<=nowMs)&&(!this.hostCooldowns.get(new URL(f.canonicalUrl).host)||this.hostCooldowns.get(new URL(f.canonicalUrl).host)<=nowMs);})
+    const eligible=this.catalog.feeds.filter(f=>!f.disabled && (!allowed || allowed.has(f.feedId))).filter(f=>{const s=this.state(f.feedId);return (!s.lastAttemptAt||s.lastAttemptAt+f.minPollIntervalMs<=nowMs)&&(!s.nextEligibleAt||s.nextEligibleAt<=nowMs)&&(!s.cooldownUntil||s.cooldownUntil<=nowMs)&&(!this.hostCooldowns.get(new URL(f.canonicalUrl).host)||this.hostCooldowns.get(new URL(f.canonicalUrl).host)<=nowMs);})
       .sort((a,b)=> (this.state(a.feedId).nextEligibleAt||0)-(this.state(b.feedId).nextEligibleAt||0)||b.priority-a.priority||a.feedId.localeCompare(b.feedId));
     // Round-robin por host: una cola de búsquedas no impide empezar publishers libres.
     const hosts=new Map();for(const f of eligible){const host=new URL(f.canonicalUrl).host;if(!hosts.has(host))hosts.set(host,[]);hosts.get(host).push(f);}
     const selected=[];while(hosts.size&&selected.length<maxFeedsPerCycle){for(const [host,queue] of hosts){selected.push(queue.shift());if(!queue.length)hosts.delete(host);if(selected.length===maxFeedsPerCycle)break;}}
     return selected;
+  }
+  nextPollAt(now=this.now()){
+    let next=Infinity;
+    for(const feed of this.catalog.feeds){
+      if(feed.disabled)continue;
+      const state=this.state(feed.feedId);
+      const host=new URL(feed.canonicalUrl).host;
+      next=Math.min(next, Math.max(state.nextEligibleAt||0,state.cooldownUntil||0,
+        state.hostCooldownUntil||0,this.hostCooldowns.get(host)||0,
+        state.lastAttemptAt ? state.lastAttemptAt+feed.minPollIntervalMs : now));
+    }
+    return Number.isFinite(next) ? next : null;
   }
   runCycle(options={}){if(this.inFlight)return shareOperation(this.inFlight);this.inFlight=this.collect(options).finally(()=>{this.inFlight=null;});return shareOperation(this.inFlight);}
   async collect(options={}){
@@ -90,7 +102,7 @@ export class RssCanonicalPipeline {
   }
   async pollFeed(feed,deadline,cycleSignal,timeoutMs=this.timeoutMs){
     const state=this.state(feed.feedId),host=new URL(feed.canonicalUrl).host,now=this.now();
-    state.lastAttemptAt=now;state.nextEligibleAt=now+feed.minPollIntervalMs*(0.95+this.random()*.1);
+    state.lastAttemptAt=now;state.nextEligibleAt=now+feed.minPollIntervalMs*(1+this.random()*.05);
     const controller=new AbortController(),signal=AbortSignal.any([controller.signal,cycleSignal]);
     const timer=setTimeout(()=>controller.abort(new DOMException('RSS feed timeout','TimeoutError')),Math.min(timeoutMs,Math.max(1,deadline-now)));
     const headers={'User-Agent':'ogid/1.0',Accept:'application/rss+xml, application/atom+xml, application/xml, text/xml'};

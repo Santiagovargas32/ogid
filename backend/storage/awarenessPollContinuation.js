@@ -62,7 +62,9 @@ export class NotModifiedCoordinator {
   }
   async hydrate(job,status){
     // Hydrate only after confirmed publication. The writer's result is canonical.
-    const saved=await this.manager.request('runtime.load',{kind:'awareness'});
+    // Each committed turn has its own read barrier. Identical retries may
+    // coalesce, but an older in-flight snapshot cannot satisfy a later poll.
+    const saved=await this.manager.request('runtime.load',{kind:'awareness',afterPoll:job.jobId});
     const sourceId=job.input.sourceId;
     const changed=(saved.events||[]).filter(event=>{
       const prior=this.store.events.get(event.eventId);

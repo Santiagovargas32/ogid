@@ -123,7 +123,7 @@ export class BusinessRuntime {
     frozen.items=descriptor;return this.save('rss',frozen);
   }
   async call({service,method,args=[],context,analysisJob,requestId,preparedScenarios}){
-    if(service==='situations'&&['list','detail','revisions','changes','status','review','processPage'].includes(method)){
+    if(service==='situations'&&['list','detail','revisions','changes','status','review','processPage','syncRadar'].includes(method)){
       this.situations ||= new SituationStore(this.db);
       return this.situations[method](...args.map(value=>value===null?undefined:value));
     }
@@ -190,7 +190,7 @@ export class BusinessRuntime {
     const runId=randomUUID(),startedAt=new Date().toISOString();
     this.db.prepare("INSERT INTO pipeline_runs VALUES(?,?,?,?,?,?,?)").run(runId,'rss',startedAt,null,'running','{}',null);
     try{
-      const snapshot=await this.rssAcquisitionContext.run(options,()=>rss.refresh({feedIds,timeoutMs:input.timeoutMs,maxFeedsPerCycle:this.newsCorpus?.config.rssFeedsPerCycle || 18}));
+      const snapshot=await this.rssAcquisitionContext.run(options,()=>rss.refresh({feedIds,timeoutMs:input.timeoutMs,maxFeedsPerCycle:Math.min(input.maxFeedsPerCycle || 18,this.newsCorpus?.config.rssFeedsPerCycle || 18)}));
       checkOperation();
       if(!snapshot.meta.stored && snapshot!==this.persistedRssSnapshot){await this.saveRssSnapshot(snapshot);this.persistedRssSnapshot=snapshot;}
       const feedStatus=snapshot.meta.feedStatus || [];

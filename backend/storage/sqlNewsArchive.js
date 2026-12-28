@@ -128,7 +128,7 @@ export class SqlNewsArchive extends NewsArchive {
       if(cached)return {...raw,countryMentions:cached.countryMentions,analysisFeatures:cached.analysisFeatures};
       const normalized=normalizeArticles([raw],raw.provider)[0];
       if(!normalized)return raw;
-      const features={countryMentions:[...new Set([...(raw.countryMentions || []),...normalized.countryMentions])],analysisFeatures:{methodVersion:"news-features-v1",sentiment:normalized.sentiment,conflict:normalized.conflict}};
+      const features={countryMentions:[...new Set([...(permitsExcerpt(raw) ? raw.countryMentions || [] : []),...normalized.countryMentions])],analysisFeatures:{methodVersion:"news-features-v2",sentiment:normalized.sentiment,conflict:normalized.conflict}};
       const bytes=Buffer.byteLength(JSON.stringify(features));
       while(this.featureCache.size&&(this.featureCache.size>=2048||this.featureCacheBytes+bytes>4194304)){const old=this.featureCache.keys().next().value;this.featureCacheBytes-=this.featureCache.get(old).bytes;this.featureCache.delete(old);}
       if(bytes>4194304)return {...raw,...features};

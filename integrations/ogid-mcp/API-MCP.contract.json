@@ -10,6 +10,56 @@
       "parameters": {
         "type": "object",
         "properties": {
+          "profile": {
+            "type": "string",
+            "enum": [
+              "all",
+              "geo",
+              "agenda",
+              "macro",
+              "regulation",
+              "crypto"
+            ]
+          },
+          "institution": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "topic": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "action": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "stage": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "geo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "atSequence": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "knownAt": {
+            "type": "string",
+            "format": "date-time"
+          },
           "kind": {
             "type": "string",
             "enum": [

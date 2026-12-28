@@ -26,7 +26,7 @@ const positive = (value, fallback, max = 10000) => Math.min(max, Math.max(1, Num
 // would evict them. Both the initial projection and subsequent reads use it.
 export function radarSelection(candidates, selected, limit) {
   const priority=candidates.filter(row=>row.provider==='rss' && row.dataMode==='observed' &&
-    row.publishedAtQuality==='source' && ['critical','elevated'].includes(row.threatLevel))
+    row.publishedAtQuality==='source' && (!row.classification?.modality || row.classification.modality==='reported') && ['critical','elevated'].includes(row.threatLevel))
     .sort((a,b)=>compareNews(a,b,'recent'));
   const ids=new Set(priority.map(row=>row.id));
   return [...priority,...selected.filter(row=>!ids.has(row.id))].slice(0,limit);
@@ -168,7 +168,7 @@ export class SqlNewsCorpus {
         article.archiveFirstSeenAt=stored.archiveFirstSeenAt;
         article.archiveChangedAt=stored.archiveChangedAt;
         article.contentRevision = stored.contentRevision;
-        if(stored.analysisFeatures?.methodVersion === "news-features-v1"){
+        if(stored.analysisFeatures?.methodVersion === "news-features-v2"){
           article.sentiment=stored.analysisFeatures.sentiment;
           article.conflict=stored.analysisFeatures.conflict;
         }
@@ -252,7 +252,7 @@ export class SqlNewsCorpus {
     for(const stored of rows) {
       const normalized=normalizeArticles([{...stored,description:stored.excerpt || ''}],stored.provider)[0];
       if(normalized){
-        const features=stored.analysisFeatures?.methodVersion==='news-features-v1'?stored.analysisFeatures:{};
+        const features=stored.analysisFeatures?.methodVersion==='news-features-v2'?stored.analysisFeatures:{};
         articles.push({...normalized,id:stored.id,revision:stored.revision,contentRevision:stored.contentRevision,
           countryMentions:[...new Set([...(stored.countryMentions || []),...(normalized.countryMentions || [])])],
           sentiment:features.sentiment || normalized.sentiment,conflict:features.conflict || normalized.conflict,

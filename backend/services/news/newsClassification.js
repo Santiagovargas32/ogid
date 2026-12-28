@@ -1,7 +1,8 @@
+import {editorialTopics} from './editorialRules.js';
 import {countryNumbers} from '../../utils/radarCountries.js';
 import { BASELINE_COUNTRIES, detectCountryMentions } from '../../utils/countryCatalog.js';
 
-export const NEWS_CLASSIFICATION_VERSION = 'news-classification-v2';
+export const NEWS_CLASSIFICATION_VERSION = 'news-classification-v3';
 export const NEWS_LANGUAGES = Object.freeze(['en', 'es', 'fr', 'de', 'pt']);
 export const normalizeNewsText = value => String(value || '').normalize('NFKD').replace(/\p{M}+/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim();
 // Compile the fixed vocabulary once. Article text is padded once per pass;
@@ -19,11 +20,11 @@ export function extractNewsCountries(value, existing = []) {
   return [...result];
 }
 const TOPICS = {
-  conflict:['conflict','war','missile','missiles','drone','drones','airstrike','troop','troops','artillery','misil','misiles','guerra','ataque aereo','tropas','frappe aerienne','guerre','rakete','raketen','raketenangriff','krieg','luftangriff','missil','misseis','ataque militar'],
-  cyber:['cyber','ransomware','hacked','malware','intrusion','ciberataque','ciberseguridad','cyberattaque','cyberangriff','ataque cibernetico'],
+  conflict:['conflict','war','missile','missiles','drone','drones','airstrike','airstrikes','troop','troops','artillery','misil','misiles','guerra','ataque aereo','tropas','frappe aerienne','guerre','rakete','raketen','raketenangriff','krieg','luftangriff','missil','misseis','ataque militar'],
+  cyber:['cyber','cyberattack','ransomware','hacked','malware','intrusion','ciberataque','ciberseguridad','cyberattaque','cyberangriff','ataque cibernetico'],
   sanctions:['sanction','sanctions','asset freeze','embargo','export control','sancion','sanciones','sanktionen','sancoes'],
   energy:['oil','gas','lng','pipeline','refinery','opec','petroleo','oleoducto','gazoduc','erdol','gasoduto'],
-  shipping:['shipping','strait','tanker','maritime','port','maritimo','estrecho','detroit','schifffahrt','estreito'],
+  shipping:['shipping','strait','tanker','maritime','port','maritimo','puerto','navieras','mar rojo','estrecho','detroit','schifffahrt','estreito'],
   economics:['tariff','inflation','default','debt','market','arancel','inflacion','dette','schulden','inflacao'],
   space:['satellite','rocket','space launch','orbital','satelite','lanzamiento espacial','lancement spatial','weltraumstart','lancamento espacial'],
   civil_unrest:['protest','protests','riot','demonstration','uprising','workers strike','labor strike','union strike','general strike','protesta','protestas','huelga','greve','manifestacion','manifestation','proteste','streik','manifestacao'],
@@ -33,18 +34,18 @@ const TOPICS = {
 const topicMatchers=Object.entries(TOPICS).map(([tag,words])=>[tag,any(words)]);
 const topicTags=text=>topicMatchers.filter(([,matches])=>matches(text)).map(([tag])=>tag);
 export function newsTopicTags(value) {return topicTags(` ${normalizeNewsText(value)} `);}
-const LANGUAGE_HINTS = {es:['el','la','los','las','un','una','con','misil','misiles','ataque','huelga','ucrania','sanciones'],fr:['le','les','des','une','frappe','guerre','greve'],de:['der','die','das','und','raketen','streik','krieg'],pt:['uma','dos','com','misseis','sancoes','lancamento'],en:['the','and','in','after','missile','strike','workers','war','sanctions','release','report','news']};
+const LANGUAGE_HINTS = {es:['el','la','los','las','un','una','con','misil','misiles','ataque','huelga','ucrania','sanciones','reanuda','convoca','aplaza','desmiente','suspende','tipos de interes'],fr:['le','les','des','une','frappe','guerre','greve'],de:['der','die','das','und','raketen','streik','krieg'],pt:['uma','dos','com','misseis','sancoes','lancamento'],en:['the','and','in','after','missile','strike','workers','war','sanctions','release','report','news','suspends','resumes','schedules','pauses','redemptions','denies','approves','airstrikes','meeting','raises','interest rates','charges','signs','unemployment','scheduled','revised','government','trading','export controls','closed','closure','delays','correction']};
 const languageNeedles=Object.entries(LANGUAGE_HINTS).map(([language,words])=>[language,needles(words)]);
 const ballisticMissile=any(['ballistic missile','misil balistico','missile balistique','ballistische rakete','missil balistico']);
 const missileStrike=any(['missile strike','ataque con misiles','frappe de missiles','raketenangriff','ataque com misseis']);
 const militaryEscalation=any(['airstrike','troop deployment','ataque aereo','frappe aerienne','luftangriff','mobilizacao de tropas']);
 const MODAL = {
-  negated: /\b(?:no|not|never|denies|denied|sin|niega|niegan|pas|aucun|kein|keine|keinen|nicht|nao)\s+(?:(?:a|an|any|un|una|hubo|houve|there|was|confirmed|reported|the|que|ningun|ninguna|de|einen|ein)\s+){0,4}(?:missile|strike|attack|ataque|misil|frappe|angriff|raketen|misseis)\b|\b(?:attack|strike|ataque|frappe|angriff)\s+(?:did not occur|never happened|no ocurrio|nao ocorreu)/,
-  prospective: /\b(?:may|might|could|will|plans?|planned|threatens?|tomorrow|podria|podrian|amenaza|manana|pourrait|demain|menace|konnte|morgen|droht|pode|podera|amanha)\b/,
+  negated: /\b(?:desmiente|desmienten|niega|niegan|denies|denied)\b|\b(?:no|not|never|denies|denied|sin|niega|niegan|pas|aucun|kein|keine|keinen|nicht|nao)\s+(?:(?:a|an|any|un|una|hubo|houve|there|was|confirmed|reported|the|que|ningun|ninguna|de|einen|ein)\s+){0,4}(?:missile|strike|attack|ataque|misil|frappe|angriff|raketen|misseis)\b|\b(?:attack|strike|ataque|frappe|angriff)\s+(?:did not occur|never happened|no ocurrio|nao ocorreu)/,
+  prospective: /\b(?:may(?! \d)|might|could|will|plans?|planned|threatens?|tomorrow|podria|podrian|amenaza|manana|pourrait|demain|menace|konnte|morgen|droht|pode|podera|amanha)\b/,
   opinion: /\b(?:opinion|editorial|commentary|analysis|analisis|analyse|kommentar|opiniao)\b/
 };
 export function classifyNews({text = '', language = null, textScope = 'headline'} = {}) {
-  const normalized = normalizeNewsText(text), padded=` ${normalized} `, tags = topicTags(padded);
+  const normalized = normalizeNewsText(text), padded=` ${normalized} `, tags = editorialTopics(normalized,topicTags(padded));
   const declared = typeof language === 'string' ? language.toLowerCase().split(/[-_]/)[0] : null;
   const nonLatin = /[\p{Script=Cyrillic}\p{Script=Han}\p{Script=Arabic}\p{Script=Hebrew}]/u.test(text);
   const hints = languageNeedles.map(([lang, words])=>[lang, words.filter(word=>padded.includes(word)).length]).sort((a,b)=>b[1]-a[1]);
@@ -64,8 +65,8 @@ export function classifyNews({text = '', language = null, textScope = 'headline'
 }
 
 export function classificationProjection(value) {
-  if (!value || value.methodVersion !== NEWS_CLASSIFICATION_VERSION) return undefined;
-  return {methodVersion: NEWS_CLASSIFICATION_VERSION, language: typeof value.language==='string' && /^[a-z]{2,3}$/.test(value.language) ? value.language : null,
+  if (!value || !['news-classification-v2',NEWS_CLASSIFICATION_VERSION].includes(value.methodVersion)) return undefined;
+  return {methodVersion: value.methodVersion, language: typeof value.language==='string' && /^[a-z]{2,3}$/.test(value.language) ? value.language : null,
     status: ['evaluated','unsupported-language','unknown-language','insufficient-text'].includes(value.status) ? value.status : 'unknown-language',
     textScope: ['headline','excerpt','permitted-text'].includes(value.textScope) ? value.textScope : 'headline',
     modality: ['negated','prospective','opinion','mixed','reported','unknown'].includes(value.modality) ? value.modality : 'unknown'};

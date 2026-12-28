@@ -1,3 +1,4 @@
+import {RadarSituationConsumer} from './services/radarSituationConsumer.js';
 import {RadarAwareness} from './services/awareness/radarAwareness.js';
 import {RadarMaintenance} from './storage/radarMaintenance.js';
 import {SignalCorrelatorService} from './services/intel/signalCorrelator.js';
@@ -113,6 +114,10 @@ export function createAppServer(options={}) {
         ...(config.radarStartedAt?{news}:{})},
         awarenessMode:config.awareness.mode,newsRetentionDays:news.retentionDays,apiLimits:RUNTIME_POLICY.apiLimits});
       await orchestrator.awareness?.init();
+      if(manager.options.localRadar && news.lightRadar){
+        orchestrator.situations=new RadarSituationConsumer(orchestrator);
+        await orchestrator.situations.sync(orchestrator.awareness?.visible.events.values());
+      }
       await orchestrator.project();
       await monitor.flush();
     }

@@ -6,6 +6,7 @@ export default class RefreshOrchestratorService {
   }
 
   async project() {
+    if(!this.collecting)this.situations?.wake();
     const epoch=this.rightsEpoch;
     const projection=await this.business.news.getProjection({countries:this.config.watchlistCountries});
     if(epoch!==this.rightsEpoch)return;
@@ -24,25 +25,48 @@ export default class RefreshOrchestratorService {
   }
 
   async collect() {
-    if (this.config.news.providers.length) await this.manager.request('news.collect',{});
-    const cut=await this.project();
+    const {news}=this.config;
+    const reserve=this.awareness?.dueCount?.() ?? 0;
+    let cut,rssError,failed=false;
+    this.nextPollAt=null;
+    try {
+      const options=news.lightRadar ? {maxFeedsPerCycle:Math.max(1,(news.rssFeedsPerCycle || 5)-reserve)} : {};
+      const result=news.providers.length ? await this.manager.request('news.collect',options) : null;
+      this.nextPollAt=result?.nextPollAt;
+      if(!result?.skipped || !news.lightRadar)cut=await this.project();
+    } catch (error) {
+      // Finish the independent official turn before reporting RSS failure.
+      rssError=error;
+    }
     // Never overlap the two network pools. A failed official source must not
     // prevent the already committed RSS cut reaching clients or the backup.
-    if(!this.stopped && this.awareness){
+    if(!this.stopped && this.awareness && (reserve || !this.awareness.dueCount)){
       try {
-        await this.monitor.run('awareness',()=>this.awareness.collect(),{
+        await this.monitor.run('awareness',()=>this.awareness.collect(reserve || undefined),{
           counts:r=>({processed:r.results?.length??0,degraded:r.status!=='ok',reason:r.code??null}),
           revision:r=>r.snapshot.revision
         });
-      } catch { /* PipelineMonitor records the failure and the next tick retries. */ }
+      } catch { failed=true; /* PipelineMonitor records the failure and the next tick retries. */ }
     }
+    if(!this.stopped && !reserve)this.awareness?.project?.();
+    if(!this.stopped && this.situations)
+      await this.situations.sync(failed?[]:this.awareness?.visible.events.values());
+    if(rssError)throw rssError;
     if(!this.stopped && cut)this.maintenance?.schedule(cut.meta.revision);
     return cut;
   }
 
+  nextDelay() {
+    const {intervalMs,lightRadar}=this.config.news;
+    if(!lightRadar)return intervalMs;
+    const until=this.nextPollAt-Date.now();
+    // Bound a cold backlog to one batch per minute, including retry storms.
+    return Math.min(intervalMs || 60000,60000,until>0 ? Math.max(1000,until) : Infinity);
+  }
+
   start() {
     if (!this.config.news.providers.length || this.timer) return;
-    const schedule=(delay=this.config.news.intervalMs)=>{
+    const schedule=(delay=this.nextDelay())=>{
       if (this.stopped) return;
       this.timer=setTimeout(async()=>{
         try {await this.runCycle();}
@@ -57,6 +81,7 @@ export default class RefreshOrchestratorService {
   async stop() {
     this.stopped=true;
     clearTimeout(this.timer);
+    await this.situations?.stop();
     await this.awareness?.stop();
     await this.maintenance?.stop();
     await this.collecting;

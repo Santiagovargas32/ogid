@@ -1,3 +1,4 @@
+import {matchEditorialRule} from './editorialRules.js';
 import {permitsExcerpt} from './publicationRights.js';
 import {createHash} from 'node:crypto';
 import {classifyNews,extractNewsCountries,normalizeNewsText} from './newsClassification.js';
@@ -21,15 +22,19 @@ const TYPES=[
   ['earthquake',['earthquake','terremoto','seisme','erdbeben']],
   ['cyberattack',['cyberattack','ciberataque','cyberattaque','cyberangriff']]
 ];
-const has=(text,term)=>` ${text} `.includes(` ${normalizeNewsText(term)} `);
+const compile=terms=>terms.map(term=>' '+normalizeNewsText(term)+' ');
+const placeTerms=PLACES.map(([id,country,aliases])=>[id,country,compile(aliases)]);
+const eventTerms=TYPES.map(([type,terms])=>[type,compile(terms)]);
 export function comparisonFacts(article){
   const headlineOnly = !permitsExcerpt(article);
   const title=cleanText(article.title,512)||'',excerpt=headlineOnly?'':cleanText(article.excerpt,1000)||'';
   const text=[title,excerpt].filter(Boolean).join(' '),normalized=normalizeNewsText(text);
-  const {classification}=classifyNews({text,language:article.classification?.language||article.language,textScope:excerpt?'permitted-text':'headline'});
-  const locations=PLACES.filter(([, ,aliases])=>aliases.some(alias=>has(normalized,alias))).map(([id,country])=>({id,country,method:'exact-place-alias-v1'}));
-  const eventType=TYPES.find(([,terms])=>terms.some(term=>has(normalized,term)))?.[0]||null;
-  const entities=extractNewsCountries(text,article.countryMentions||[]).sort();
+  const analysis=classifyNews({text,language:article.classification?.language||article.language,textScope:excerpt?'permitted-text':'headline'});
+  const {classification}=analysis;
+  const padded=' '+normalized+' ';
+  const locations=placeTerms.filter(([, ,aliases])=>aliases.some(alias=>padded.includes(alias))).map(([id,country])=>({id,country,method:'exact-place-alias-v1'}));
+  const eventType=eventTerms.find(([,terms])=>terms.some(term=>padded.includes(term)))?.[0]||matchEditorialRule(normalizeNewsText(title))?.[1]||null;
+  const entities=article.countryMentions?.length?extractNewsCountries(text,article.countryMentions).sort():analysis.countryMentions.slice().sort();
   const dates=[...new Set(text.match(/\b20\d{2}(?:-\d{2}-\d{2})?\b/g)||[])].sort();
   const effectiveAt=article.publishedAt||article.receivedAt;
   const eligible=classification.status==='evaluated'&&locations.length===1&&Boolean(eventType)&&Number.isFinite(Date.parse(article.publishedAt));
@@ -37,7 +42,7 @@ export function comparisonFacts(article){
   const facts={articleId:article.id,articleRevision:article.revision,title,url:safeUrl(article.url),publishedAt:article.publishedAt||null,receivedAt:article.receivedAt,effectiveAt,timeBasis:article.publishedAt?'publication':'reception-fallback',publisherId:article.publisherResolution?.status==='resolved'?article.publisherId:null,originChainId:article.originChainId||null,language:classification.language,classificationStatus:classification.status,modality:classification.modality,textScope:classification.textScope,entities,locations,eventType,temporalHints:dates,signature,groupingStatus:eligible?'candidate-related-coverage':'insufficient-context',methodVersion:COMPARISON_METHOD};
   const spans=[{scope:'headline',text:title},...(excerpt?[{scope:'excerpt',text:excerpt}]:[])];
   const claims=spans.filter(s=>s.text.trim()).map((span,ordinal)=>{
-    const {classification:c}=classifyNews({text:span.text,language:classification.language,textScope:span.scope});
+    const {classification:c}=span.text===text?analysis:classifyNews({text:span.text,language:classification.language,textScope:span.scope});
     return {claimId:`claim-${comparisonHash([article.id,article.revision,ordinal,span.text,COMPARISON_METHOD]).slice(0,32)}`,articleId:article.id,articleRevision:article.revision,ordinal,text:span.text,textScope:span.scope,modality:c.modality,classificationStatus:c.status,language:c.language,conceptKey:signature,attributedTo:{kind:'publication',publisherId:facts.publisherId,articleId:article.id},evidence:{articleId:article.id,articleRevision:article.revision,url:facts.url,textHash:comparisonHash(span.text)},methodVersion:COMPARISON_METHOD,verification:'attributed-publication; occurrence-not-verified'};
   });
   return {...facts,claimIds:claims.map(c=>c.claimId),claims};

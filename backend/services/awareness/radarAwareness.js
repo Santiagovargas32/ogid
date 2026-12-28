@@ -36,7 +36,8 @@ function validRelease(source,event,now) {
   try {
     const url=new URL(event.canonicalUrl);
     const path=source.sourceId==='awareness-centcom-dvids'?'/news/':'/news/releases/';
-    return event.source?.sourceId===source.sourceId && event.source.official===true &&
+    return !event.synthetic && !event.provenance?.synthetic && !['synthetic','fallback','seeded','demo'].includes(event.dataMode) &&
+      event.source?.sourceId===source.sourceId && event.source.official===true &&
       event.source.name===source.name && event.provenance?.sourceUrl===source.url &&
       event.kind==='official_security_release' && event.title?.trim() &&
       url.protocol==='https:' && !url.username && !url.password && !url.port &&
@@ -64,8 +65,14 @@ export class RadarAwareness {
     this.project();
   }
 
-  async collect() {
-    const result=await this.service.runCycle('scheduled-awareness');
+  dueCount() {
+    const due=new Set(this.service.eligibleSources().map(source=>source.sourceId));
+    for(const id of this.service.sourceContinuations.keys())due.add(id);
+    return due.size;
+  }
+
+  async collect(maxSources) {
+    const result=await this.service.runCycle('scheduled-awareness',maxSources);
     await this.persistence.flush();
     this.project();
     return result;
