@@ -82,6 +82,7 @@ export function publicationDate(value,now=Date.now()){
   if(!value)return {publishedAt:null,publishedAtQuality:'missing'};
   const date=sourceDate(value);
   if(!date?.instant)return {publishedAt:null,publishedAtQuality:'invalid'};
+  if(date.precision==='day')return {publishedAt:null,publishedAtQuality:'day'};
   if(Date.parse(date.instant)>now+300_000)return {publishedAt:null,publishedAtQuality:'future'};
   return {publishedAt:date.instant,publishedAtQuality:'source'};
 }

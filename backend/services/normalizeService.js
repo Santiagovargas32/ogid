@@ -1,6 +1,5 @@
-import {permitsExcerpt,minimumPolicy} from './news/publicationRights.js';
+import {permitsExcerpt,minimumPolicy,editorialText} from './news/publicationRights.js';
 import {resolveEditorialIdentity} from './news/publisherIdentity.js';
-import {extractNewsCountries} from './news/newsClassification.js';
 import { articleIdentity, publicationDate } from "./news/articleIdentity.js";
 import { classifyRssArticle } from "./news/rssClassifier.js";
 import { analyzeSentiment } from "../utils/sentimentRules.js";
@@ -55,9 +54,10 @@ function normalizeArticle(rawArticle, index, provider) {
   const identity=articleIdentity(rawArticle);
   const publishedAt = date.publishedAt;
   const receivedAt = toIsoDate(rawArticle?.receivedAt || rawArticle?.fetchedAt, Date.now());
-  const textBlob = `${title}. ${description}. ${content}`;
-  const countryMentions = extractNewsCountries(textBlob);
-  const classified = classifyRssArticle({...rawArticle,title,description,content});
+  const scoped={...rawArticle,title,description,excerpt:description ? sanitized.excerpt : rawArticle.excerpt || ''};
+  const {text:textBlob}=editorialText(scoped);
+  const classified = classifyRssArticle(scoped);
+  const countryMentions=classified.countryMentions;
   const sentiment = analyzeSentiment(textBlob);
   const conflict = extractConflictSignal(textBlob);
 

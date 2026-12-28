@@ -171,7 +171,7 @@ test('archive filtering releases its consistent SQLite view before asynchronous 
  }finally{corpus.close();archive.close();db.close();rmSync(dir,{recursive:true,force:true});}
 });
 
-test("SQL preserves derived news features without storing restricted provider text and invalidates revised evidence",async()=>{
+test("SQL excludes restricted text from features and invalidates revised licensed evidence",async()=>{
   const dir=mkdtempSync(join(tmpdir(),"ogid-news-features-")),db=new Database(join(dir,"test.sqlite"));db.pragma("journal_mode=WAL");db.pragma("foreign_keys=ON");migrate(db);
   const archive=new SqlNewsArchive(db,{now:()=>Date.parse(at)}),corpus=new SqlNewsCorpus(archive,{watchlistCountries:["RU"]});
   const description="Russia faces a military attack with civilian casualties.";
@@ -179,12 +179,26 @@ test("SQL preserves derived news features without storing restricted provider te
     archive.ingest([article("features",{title:"Official update",description,usagePolicy:"headline-only-link-out"})]);
     const stored=archive.getItem("source-features").article,first=await corpus.read({now:Date.parse(at)});
     assert.equal(stored.excerpt,null);assert.equal(JSON.stringify(stored).includes(description),false);
-    assert.equal(first.news.length,1);assert.equal(first.riskResult.countries.RU.metrics.newsVolume,1);
-    assert.ok(first.riskResult.countries.RU.metrics.conflictTagWeight>0);
+    assert.deepEqual(stored.countryMentions,[]);
+    assert.equal(first.news.length,0);
+    assert.equal(first.riskResult.countries.RU.metrics.newsVolume,0);
+    assert.equal(first.riskResult.countries.RU.metrics.conflictTagWeight,0);
     archive.ingest([article("features",{title:"Official update",description:"Russia signs a peace agreement.",usagePolicy:"headline-only-link-out"})]);
     const second=await corpus.read({now:Date.parse(at)});
-    assert.ok(second.meta.revision>first.meta.revision);
-    assert.notEqual(second.riskResult.countries.RU.metrics.conflictTagWeight,first.riskResult.countries.RU.metrics.conflictTagWeight);
+    assert.equal(second.meta.revision,first.meta.revision);
+    assert.equal(second.news.length,0);
+    archive.ingest([article("licensed",{title:"Official update",description})]);
+    const licensed=await corpus.read({now:Date.parse(at)});
+    assert.equal(licensed.news.length,1);
+    assert.equal(licensed.riskResult.countries.RU.metrics.newsVolume,1);
+    assert.ok(licensed.riskResult.countries.RU.metrics.conflictTagWeight>0);
+    archive.ingest([article("licensed",{title:"Official update",description:"Russia signs a peace agreement."})]);
+    const revised=await corpus.read({now:Date.parse(at)});
+    assert.ok(revised.meta.revision>licensed.meta.revision);
+    assert.notEqual(revised.riskResult.countries.RU.metrics.conflictTagWeight,licensed.riskResult.countries.RU.metrics.conflictTagWeight);
+    archive.ingest([article("licensed",{title:"Official update",description,usagePolicy:"headline-only-link-out"})]);
+    assert.equal((await corpus.read({now:Date.parse(at)})).news.length,0);
+    assert.equal(archive.search({countries:['RU']}).total,0);
   }finally{archive.close();db.close();rmSync(dir,{recursive:true,force:true});}
 });
 

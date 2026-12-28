@@ -1,3 +1,4 @@
+import {parseDocument,DomUtils} from 'htmlparser2';
 import { Semaphore } from "../../shared/cancellableSemaphore.js";
 import { publicationDate, sourceDate, guidDigest } from "../articleIdentity.js";
 import { parseRateLimitHeaders } from "../../admin/apiQuotaTrackerService.js";
@@ -8,46 +9,35 @@ import {resolveEditorialIdentity} from '../publisherIdentity.js';
 const INVALID_FEED_CACHE_MS = 6 * 60 * 60 * 1_000;
 const invalidFeedCache = new Map();
 
-function decodeEntities(value = "") {
-  return String(value)
-    .replaceAll("&amp;", "&")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&#39;", "'");
+// Only direct children carry item metadata. Quoted markup in a description
+// cannot supply a publication clock, an identity or the destination link.
+const localName=node=>node.name.split(':').at(-1).toLowerCase();
+function elements(node,name) {
+  const match=name.toLowerCase();
+  return (node?.children || []).filter(child=>child.name &&
+    (name.includes(':') ? child.name.toLowerCase()===match : localName(child)===match));
 }
-
-function stripCdata(value = "") {
-  return String(value).replace(/^<!\[CDATA\[/, "").replace(/\]\]>$/, "");
+function extractTag(node,name) {
+  const field=elements(node,name)[0];
+  return field ? DomUtils.textContent(field).trim() : '';
 }
-
-function extractTag(block, tagName) {
-  const name = tagName.includes(":") ? tagName : `(?:[A-Za-z_][\\w.-]*:)?${tagName}`;
-  const pattern = new RegExp(`<(${name})(?=[\\s>])[^>]*>([\\s\\S]*?)<\\/\\1\\s*>`, "i");
-  const match = String(block || "").match(pattern);
-  return match ? decodeEntities(stripCdata(match[2]).trim()) : "";
-}
-
-function extractAtomLink(block) {
-  const match = String(block || "").match(/<(?:[A-Za-z_][\w.-]*:)?link\b[^>]+href="([^"]+)"[^>]*\/?>/i);
-  return match ? decodeEntities(match[1].trim()) : "";
-}
-
-function extractImage(block) {
-  const mediaMatch = String(block || "").match(/<media:content[^>]+url="([^"]+)"[^>]*\/?>/i);
-  if (mediaMatch) {
-    return decodeEntities(mediaMatch[1].trim());
-  }
-
-  const enclosureMatch = String(block || "").match(/<enclosure[^>]+url="([^"]+)"[^>]*\/?>/i);
-  return enclosureMatch ? decodeEntities(enclosureMatch[1].trim()) : null;
+function storyLink(item) {
+  const links=elements(item,'link');
+  const normal=links.find(x=>!x.attribs.rel && !x.attribs.href && DomUtils.textContent(x).trim());
+  if(normal)return DomUtils.textContent(normal).trim();
+  const link=links.find(x=>x.attribs.rel==='alternate' && x.attribs.href) ||
+    links.find(x=>!x.attribs.rel && x.attribs.href);
+  return link?.attribs.href?.trim() || '';
 }
 
 export function parseFeedArticles(xml = "", feedLabel = "RSS Feed", sourceDefinition = {}, maxItems = 200, now = Date.now()) {
-  const sourceName = extractTag(xml, "title") || feedLabel;
-  const sourceType = sourceDefinition.type || "rss";
-  const items = String(xml || "").match(/<((?:[A-Za-z_][\w.-]*:)?item)\b[\s\S]*?<\/\1\s*>/gi) || String(xml || "").match(/<((?:[A-Za-z_][\w.-]*:)?entry)\b[\s\S]*?<\/\1\s*>/gi) || [];
-
+  const root=parseDocument(String(xml),{xmlMode:true,decodeEntities:true}).children.find(node=>node.type==='tag');
+  if(!root || !['rss','rdf','feed','channel'].includes(localName(root)))return [];
+  const channel=elements(root,'channel')[0] || root;
+  const sourceName=extractTag(channel,'title') || feedLabel;
+  const sourceType=sourceDefinition.type || 'rss';
+  const items=localName(root)==='feed' ? elements(root,'entry') :
+    elements(localName(root)==='rdf' ? root : channel,'item');
   return items.slice(0, maxItems).map(item => {
     const title = extractTag(item, "title");
     const description =
@@ -55,14 +45,14 @@ export function parseFeedArticles(xml = "", feedLabel = "RSS Feed", sourceDefini
       extractTag(item, "summary") ||
       extractTag(item, "content:encoded");
     const content = extractTag(item, "content:encoded") || description;
-    const imageUrl = extractImage(item);
+    const imageUrl = elements(item,'media:content')[0]?.attribs.url || elements(item,'enclosure')[0]?.attribs.url || null;
     const sanitized = sanitizeArticleContent({
       title,
       description,
       content,
       urlToImage: imageUrl
     });
-    const rawLink = extractTag(item, "link") || extractAtomLink(item);
+    const rawLink = storyLink(item);
     // EIA publishes origin-relative press room links. Never infer a host
     // from an item or treat protocol-relative links as the feed's publisher.
     const link = sourceDefinition.sourceId === "rss-eia-press-releases" && /^\/pressroom\/releases\/[\w.-]+$/.test(rawLink)
@@ -72,10 +62,13 @@ export function parseFeedArticles(xml = "", feedLabel = "RSS Feed", sourceDefini
     const rawPublishedAt = publishedAtBasis ? extractTag(item, publishedAtBasis) : "";
     const publishedAt = publicationDate(publishedAtBasis === "updated" ? null : rawPublishedAt, now);
     const date=sourceDate(rawPublishedAt);
+    const update=sourceDate(extractTag(item,'updated'));
+    const categories=elements(item,'category').slice(0,32).map(node=>
+      (node.attribs.term || DomUtils.textContent(node)).trim().slice(0,100)).filter(Boolean);
     const guidHash=guidDigest(extractTag(item,'guid') || extractTag(item,'id'));
-    const sourceUrl = item.match(/<(?:[\w.-]+:)?source\b[^>]*\burl=["']([^"']+)["']/i)?.[1];
+    const sourceUrl=elements(item,'source')[0]?.attribs.url;
     const publisherCandidate = {name: extractTag(item,'source') || sourceDefinition.publisher || null,
-      url: sourceUrl ? decodeEntities(sourceUrl) : null};
+      url: sourceUrl || null};
     const identity = resolveEditorialIdentity({provider:'rss',url:link,sourceId:sourceDefinition.sourceId,
       publisherCandidate,sourceName:sourceName,source:{type:sourceType}});
 
@@ -91,11 +84,13 @@ export function parseFeedArticles(xml = "", feedLabel = "RSS Feed", sourceDefini
       },
       sourceRole: sourceDefinition.role || null,
       role: sourceDefinition.role || null,
-      topics: Array.isArray(sourceDefinition.topics) ? sourceDefinition.topics : [],
+      sourceTopics: Array.isArray(sourceDefinition.topics) ? sourceDefinition.topics : [],
+      itemCategories:[...new Set(categories)],
+      topics:[],
       ...identity,
       publisherCandidate,
       // Catalog languages describe expected coverage, not the item's language.
-      language: extractTag(item,'dc:language') || extractTag(item,'language') || null,
+      language: extractTag(item,'dc:language') || extractTag(item,'language') || item.attribs['xml:lang'] || null,
       title: sanitized.title,
       description: sanitized.description,
       content: sanitized.content,
@@ -105,7 +100,7 @@ export function parseFeedArticles(xml = "", feedLabel = "RSS Feed", sourceDefini
       urlToImage: sanitized.leadImageUrl,
       leadImageUrl: sanitized.leadImageUrl,
       publishedAt: publishedAt.publishedAt,
-      updatedAt: publishedAtBasis === "updated" ? publicationDate(rawPublishedAt, now).publishedAt : null,
+      updatedAt: publicationDate(update?.raw, now).publishedAt,
       usagePolicy: "headline-only-link-out",
       dataMode: "observed",
       provenance: {
@@ -116,6 +111,7 @@ export function parseFeedArticles(xml = "", feedLabel = "RSS Feed", sourceDefini
         publishedAtQuality: publishedAt.publishedAtQuality,
         publishedAtBasis,
         ...(date ? {sourceDate:date} : {}),
+        ...(update ? {sourceUpdatedDate:update} : {}),
         ...(guidHash ? {guidHash} : {})
       }
     };

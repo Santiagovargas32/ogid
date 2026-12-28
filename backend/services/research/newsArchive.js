@@ -3,7 +3,6 @@ import { AtomicJsonWriter } from "../shared/atomicJsonWriter.js";
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { detectCountryMentions } from "../../utils/countryCatalog.js";
 import { AppError } from "../../utils/error.js";
 import { permittedArticle, safeUrl } from "../../utils/researchProjection.js";
 
@@ -11,6 +10,7 @@ import { normalizeNewsFilters } from "../../utils/stableHash.js";
 import {resolveEditorialIdentity} from '../news/publisherIdentity.js';
 import {permitsExcerpt,minimumPolicy,projectPublication,tightened,withdrawn} from '../news/publicationRights.js';
 import {articleIdentity,guidWitness,canonicalizeArticleUrl,publisherScope,suppliedTime} from '../news/articleIdentity.js';
+import {classificationProjection} from '../news/newsClassification.js';
 import {classifyRssArticle} from '../news/rssClassifier.js';
 const DAY = 86400000;
 const hash = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -128,14 +128,14 @@ export class NewsArchive {
       const reference=withdrawn(raw) && !raw.url && raw.id ? this.resolveItem(raw.id) : null;
       const incoming=reference?{...reference,...raw,title:reference.title,url:reference.url}:raw;
       const classified = classifyRssArticle(incoming);
-      const article = permittedArticle({ ...incoming, publicationStatus:undefined, ...resolveEditorialIdentity(incoming), classification:classified.classification, threatLevel:raw.threatLevel || classified.threatLevel, sourceId: raw.sourceId || raw.source?.sourceId || raw.provenance?.sourceId, sourceName: raw.sourceName || raw.source?.name,
+      const article = permittedArticle({ ...incoming, topicTags:classified.topicTags, publicationStatus:undefined, ...resolveEditorialIdentity(incoming), classification:classified.classification, threatLevel:raw.threatLevel || classified.threatLevel, sourceId: raw.sourceId || raw.source?.sourceId || raw.provenance?.sourceId, sourceName: raw.sourceName || raw.source?.name,
         publisher: raw.publisher || raw.source?.publisher, topics: raw.topics || raw.source?.topics }, now);
       if (!article.title) continue;
       const legacyUrl=legacyCanonicalUrl(article.url);
       article.url=canonicalizeArticleUrl(legacyUrl)||null;
       const identity=articleIdentity({...raw,url:article.url});
       if(!article.url)article.publicationKey=identity;
-      article.countryMentions = [...new Set([...(article.countryMentions || []), ...detectCountryMentions(`${article.title} ${article.excerpt || ""}`)])];
+      article.countryMentions = [...new Set([...(article.countryMentions || []), ...classified.countryMentions])];
       const id=reference?.id||publicationKey(this,article,legacyUrl,identity);
       const previous = reference||this.records.get(id);
       if (withdrawn(previous)) {
@@ -163,12 +163,21 @@ export class NewsArchive {
         analysisFeatures: editorialArticle(raw).analysisFeatures || previous?.analysisFeatures || null,
         receivedAt: previous?.receivedAt || article.receivedAt, archiveFirstSeenAt: previous?.archiveFirstSeenAt || now, archiveLastSeenAt: now,
         revision: previous?.revision || 0, provenances: [...provenanceByKey.values()],
-        topics: [...new Set([...(previous?.topics || []), ...(article.topics || []), ...(article.topicTags || [])])],
-        countryMentions: [...new Set([...(previous?.countryMentions || []), ...article.countryMentions])] };
+        topics: [...new Set([...(article.topics || []), ...(article.topicTags || [])])],
+        countryMentions: [...new Set(article.countryMentions)] };
       // La política más restrictiva prevalece entre duplicados del mismo artículo.
       if (!permitsExcerpt(record) || (previous && !permitsExcerpt(previous))) {
+        const safe=permitsExcerpt(record)?classifyRssArticle({...incoming,usagePolicy:minimumPolicy}):classified;
         record.excerpt=null;
         record.usagePolicy=minimumPolicy;
+        record.countryMentions=safe.countryMentions;
+        record.topicTags=safe.topicTags;
+        record.topics=[...new Set([...(article.topics || []), ...safe.topicTags])];
+        if (permitsExcerpt(incoming) || permitsExcerpt(previous)) {
+          record.classification=classificationProjection(safe.classification);
+          record.threatLevel=safe.threatLevel;
+          record.analysisFeatures=null;
+        }
       }
       if (tightened(previous,record)) {
         this.snapshots.clear();
@@ -311,4 +320,4 @@ export class NewsArchive {
 }
 function pickContent(article) { return { title: article.title, excerpt: article.excerpt, publishedAt:suppliedTime(article), publicationStatus:article.publicationStatus,
   updatedAt:article.provenance?.publishedAtBasis==='updated'?article.provenance.sourceDate?.instant??article.updatedAt:article.updatedAt,...(article.permittedExcerptHash?{permittedExcerptHash:article.permittedExcerptHash}:{}) }; }
-function pickSemantic(article) { return { ...pickContent(article), excerptAllowed:permitsExcerpt(article), publishedAtValidated:article.publishedAt, updatedAtValidated:article.updatedAt, dateQuality:article.provenance?.publishedAtQuality, publisherId:article.publisherId, publisherResolution:article.publisherResolution, transportProvider:article.transportProvider, discoverySourceId:article.discoverySourceId, originChainId:article.originChainId, classification:article.classification, synthetic: article.synthetic, dataMode: article.dataMode, analysisFeatures: article.analysisFeatures, topics: article.topics, countryMentions: article.countryMentions, provenances: article.provenances?.map(p => ({ provider: p.provider, sourceId: p.sourceId, publisher: p.publisher, url: p.url })) }; }
+function pickSemantic(article) { return { ...pickContent(article), excerptAllowed:permitsExcerpt(article), publishedAtValidated:article.publishedAt, updatedAtValidated:article.updatedAt, dateQuality:article.provenance?.publishedAtQuality, publisherId:article.publisherId, publisherResolution:article.publisherResolution, transportProvider:article.transportProvider, discoverySourceId:article.discoverySourceId, originChainId:article.originChainId, classification:article.classification, synthetic: article.synthetic, dataMode: article.dataMode, analysisFeatures: article.analysisFeatures, sourceTopics:article.sourceTopics,itemCategories:article.itemCategories, topics: article.topics, countryMentions: article.countryMentions, provenances: article.provenances?.map(p => ({ provider: p.provider, sourceId: p.sourceId, publisher: p.publisher, url: p.url })) }; }

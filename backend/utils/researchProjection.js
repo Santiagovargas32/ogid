@@ -39,7 +39,7 @@ export function permittedArticle(value, now = new Date().toISOString()) {
   const instant = date => sourceDate(date)?.instant ?? null;
   const synthetic = Boolean(value.synthetic || value.provenance?.synthetic || ["synthetic", "fallback"].includes(value.dataMode) || value.provider === "fallback");
   return {
-    ...pick(value, ["id", "provider", "sourceId", "sourceName", "publisher", "topics", "topicTags", "countryMentions", "synthetic", "dataMode"]),
+    ...pick(value, ["id", "provider", "sourceId", "sourceName", "publisher", "topics", "sourceTopics", "itemCategories", "topicTags", "countryMentions", "synthetic", "dataMode"]),
     ...editorialProjection(value),
     ...(classificationProjection(value.classification) ? {classification:classificationProjection(value.classification)} : {}),
     ...(['critical','elevated','monitoring','low','unknown'].includes(value.threatLevel) ? {threatLevel:value.threatLevel} : {}),
@@ -50,6 +50,7 @@ export function permittedArticle(value, now = new Date().toISOString()) {
     receivedAt: instant(value.receivedAt || value.fetchedAt || (fallback ? value.publishedAt : null)) || now,
     usagePolicy: typeof policy === "string" ? cleanText(policy, 100) : pick(policy, ["contentPolicy", "mode", "allowFullText", "attributionRequired"]),
     provenance: {
+      ...(value.provenance?.sourceUpdatedDate?.raw ? {sourceUpdatedDate:sourceDate(value.provenance.sourceUpdatedDate.raw)} : {}),
       ...(value.provenance?.sourceDate?.raw ? {sourceDate:sourceDate(value.provenance.sourceDate.raw)} : {}),
       ...(/^[a-f0-9]{64}$/.test(value.provenance?.guidHash) ? {guidHash:value.provenance.guidHash} : {}),
       ...pick(value.provenance, ["sourceId", "sourceType", "feedId", "queryProvider", "provider", "publisher", "fetchedAt", "publishedAtQuality", "publishedAtBasis", "stale", "synthetic", "methodVersion", "contentPolicy"]), ...(supplied && !fallback && !updateOnly && !date.publishedAt ? {publishedAtQuality:date.publishedAtQuality,sourceDate:sourceDate(supplied)} : {}),
