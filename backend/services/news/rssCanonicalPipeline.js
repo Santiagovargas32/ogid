@@ -93,7 +93,7 @@ export class RssCanonicalPipeline {
     state.lastAttemptAt=now;state.nextEligibleAt=now+feed.minPollIntervalMs*(0.95+this.random()*.1);
     const controller=new AbortController(),signal=AbortSignal.any([controller.signal,cycleSignal]);
     const timer=setTimeout(()=>controller.abort(new DOMException('RSS feed timeout','TimeoutError')),Math.min(timeoutMs,Math.max(1,deadline-now)));
-    const headers={'User-Agent':'ogid/1.0',Accept:'application/rss+xml, application/atom+xml, application/xml'};
+    const headers={'User-Agent':'ogid/1.0',Accept:'application/rss+xml, application/atom+xml, application/xml, text/xml'};
     if(state.etag)headers['If-None-Match']=state.etag;if(state.lastModified)headers['If-Modified-Since']=state.lastModified;
     try{
       this.metrics.externalRequests++;

@@ -5,7 +5,7 @@ export function shareSamples(storage,sockets) {
     const {volumes,generation,resourcePressure,walCheckpoint,worker,recentCommands,queue,oldestReader}=storage.getStatus();
     sockets.broadcast('storage:sample:v1',{volumes,generation,resourcePressure,walCheckpoint,queue,oldestReader,
       recentCommands:recentCommands.map(({commitMs})=>({commitMs})),
-      rssFeeds:storage.options?.localRadar?worker?.rss?.catalogStatus?.slice(0,7).map(
+      rssFeeds:storage.options?.localRadar?worker?.rss?.catalogStatus?.slice(0,64).map(
         ({label,status,lastSuccessfulCheckAt,count})=>({label,status,lastSuccessfulCheckAt,count})):undefined,
       worker:worker&&{pageSize:worker.pageSize,reusablePages:worker.reusablePages,lastCommitMs:worker.lastCommitMs}});
   };

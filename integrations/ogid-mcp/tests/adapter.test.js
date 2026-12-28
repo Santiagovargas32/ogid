@@ -192,3 +192,25 @@ test("errores JSON/contrato no se convierten en listas vacías", async () => {
   const result = await invoke("ogid_get_news", {}, async () => ({ news: null, meta: {} }));
   assert.equal(result.isError, true);
 });
+
+test('radar exposes only configured official channels, freshness and RSS priority without private fields',async()=>{
+  const read=async()=>({...snapshot('shadow'),review:[{sourceId:'awareness-centcom-dvids',
+    reason:'observing',successRate:1,admitted:false,token:'PRIVATE'}]});
+  const channels=await invoke('ogid_get_awareness_sources',{},read);
+  assert.equal(channels.structuredContent.data.sources.length,1);
+  assert.equal(channels.structuredContent.data.sources[0].review.reason,'observing');
+  const data=await invoke('ogid_get_awareness',{},read);
+  assert.equal(data.structuredContent.data.review[0].admitted,false);
+  assert.ok(!JSON.stringify([channels,data]).includes('PRIVATE'));
+  const time=new Date().toISOString();
+  const messages=await invoke('ogid_get_news',{countries:['DE']},async()=>({
+    news:[{id:'one',publishedAt:time,notice:'priority',threatLevel:'critical'}],
+    meta:{newsRead:{freshness:{sourceMode:'live',acquisitionAgeMs:1000,secret:'PRIVATE'}}}
+  }));
+  const {news,meta}=messages.structuredContent.data;
+  assert.equal(news[0].notice,'priority');
+  assert.equal(news[0].threatLevel,'critical');
+  assert.equal(meta.sourceMode,'live');
+  assert.equal(meta.freshness.acquisitionAgeMs,1000);
+  assert.ok(!JSON.stringify(messages).includes('PRIVATE'));
+});

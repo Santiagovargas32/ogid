@@ -6,7 +6,8 @@ import {stableHash} from '../utils/stableHash.js';
 import {AppError} from '../utils/error.js';
 
 export function supportsPollAdmission(sourceId) {
-  return sourceId === 'awareness-bls-empsit' || sourceId === 'awareness-usgs-significant';
+  return sourceId === 'awareness-centcom-dvids' || sourceId === 'awareness-us-defense-releases' ||
+    sourceId === 'awareness-bls-empsit' || sourceId === 'awareness-usgs-significant';
 }
 
 function mismatch() {

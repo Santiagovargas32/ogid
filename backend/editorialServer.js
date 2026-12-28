@@ -1,3 +1,4 @@
+import {RadarAwareness} from './services/awareness/radarAwareness.js';
 import {RadarMaintenance} from './storage/radarMaintenance.js';
 import {SignalCorrelatorService} from './services/intel/signalCorrelator.js';
 import ManualRefreshService from './services/manualRefreshService.js';
@@ -56,6 +57,12 @@ export function createAppServer(options={}) {
   const orchestrator=new RefreshOrchestratorService({stateManager,manager,business,socketServer,monitor,config});
   if(options.backupRadar && manager.options.localRadar && enabled)
     orchestrator.maintenance=new RadarMaintenance(manager,options.archiveUUID);
+  if(manager.options.localRadar && enabled && config.awareness.mode==='shadow'){
+    orchestrator.awareness=app.locals.radarAwareness=new RadarAwareness(manager,config.awareness,summary=>{
+      stateManager.setAwareness(summary);
+      socketServer.broadcast('awareness:update:v1',{});
+    });
+  }
   orchestrator.signals=new SignalCorrelatorService();
   app.locals.signalCorrelator=orchestrator.signals;
   app.locals.manualRefresh=new ManualRefreshService({orchestrator});
@@ -103,6 +110,7 @@ export function createAppServer(options={}) {
       await manager.request('domain.configure',{news,rss:{rssFeeds:news.rssFeeds,
         ...(config.radarStartedAt?{news}:{})},
         awarenessMode:config.awareness.mode,newsRetentionDays:news.retentionDays,apiLimits:RUNTIME_POLICY.apiLimits});
+      await orchestrator.awareness?.init();
       await orchestrator.project();
       await monitor.flush();
     }

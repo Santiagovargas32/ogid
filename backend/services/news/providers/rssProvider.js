@@ -62,7 +62,11 @@ export function parseFeedArticles(xml = "", feedLabel = "RSS Feed", sourceDefini
       content,
       urlToImage: imageUrl
     });
-    const link = extractTag(item, "link") || extractAtomLink(item);
+    const rawLink = extractTag(item, "link") || extractAtomLink(item);
+    // EIA publishes origin-relative press room links. Never infer a host
+    // from an item or treat protocol-relative links as the feed's publisher.
+    const link = sourceDefinition.sourceId === "rss-eia-press-releases" && /^\/pressroom\/releases\/[\w.-]+$/.test(rawLink)
+      ? "https://www.eia.gov" + rawLink : rawLink;
     const dateTags = ["pubDate", "dc:date", "published", "cb:publicationDate", "cb:occurrenceDate", "updated"];
     const publishedAtBasis = dateTags.find(tag => extractTag(item, tag)) || null;
     const rawPublishedAt = publishedAtBasis ? extractTag(item, publishedAtBasis) : "";

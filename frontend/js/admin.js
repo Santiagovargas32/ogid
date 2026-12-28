@@ -380,9 +380,14 @@ function display(sample) {
   health = sample;
   const feeds=sample.storage?.rssFeeds ?? sample.storage?.worker?.rss?.catalogStatus;
   if(!demo && feeds?.length){
-    const cards=feeds.filter(row=>row.enabled!==false && row.status!=='unqueried').slice(0,20)
+    const cards=feeds.filter(row=>row.enabled!==false).slice(0,64)
       .map(row=>({label:row.label,value:row.status,meta:row.lastSuccessfulCheckAt
         ?'Last success '+formatDate(row.lastSuccessfulCheckAt)+' · '+row.count+' items':'No successful poll'}));
+    for(const row of sample.awareness??[]){
+      const quality=row.attempts?Math.floor(row.successRate*100)+'%':'—';
+      cards.push({label:'Awareness · '+row.name,value:row.status+' · '+row.reason,
+        meta:row.successes+'/'+row.attempts+' · '+quality+(row.eligibleAt?' · 7 d '+formatDate(row.eligibleAt):'')});
+    }
     if(cards.length)elements.rssFeedStatusBody.innerHTML=renderSummaryCard(cards);
   }
   renderServerSummary(sample, sample.pipeline);

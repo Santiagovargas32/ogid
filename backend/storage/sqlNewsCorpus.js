@@ -1,3 +1,4 @@
+import {radarMentions} from '../services/news/newsClassification.js';
 import {withdrawn,projectPublication} from '../services/news/publicationRights.js';
 import {AppError} from '../utils/error.js';
 import {editorialArticle} from '../services/news/editorialData.js';
@@ -20,6 +21,16 @@ import {restoreArticleObservation} from './articleObservations.js';
 
 const HOUR = 3600000;
 const positive = (value, fallback, max = 10000) => Math.min(max, Math.max(1, Number(value) || fallback));
+
+// Keep high-priority headlines in the bounded cut even if publisher diversity
+// would evict them. Both the initial projection and subsequent reads use it.
+export function radarSelection(candidates, selected, limit) {
+  const priority=candidates.filter(row=>row.provider==='rss' && row.dataMode==='observed' &&
+    row.publishedAtQuality==='source' && ['critical','elevated'].includes(row.threatLevel))
+    .sort((a,b)=>compareNews(a,b,'recent'));
+  const ids=new Set(priority.map(row=>row.id));
+  return [...priority,...selected.filter(row=>!ids.has(row.id))].slice(0,limit);
+}
 
 // Retain bounded, versioned payloads across read transactions. Model loading can
 // evict the OS file cache; unchanged archive rows must not require another cold
@@ -77,7 +88,9 @@ export class SqlNewsCorpus {
   }
 
   async scan({ now, hours, countries, viewSources, awarenessMode }) {
-    for(const id of ["news.normalize","news.classify","news.risk","news.select"])this.config.progress?.(id,"running");
+    const light=this.config.lightRadar;
+    const stages=light?['news.normalize','news.classify','news.select']:['news.normalize','news.classify','news.risk','news.select'];
+    for(const id of stages)this.config.progress?.(id,'running');
     const reader=new Database(this.archive.db.name,{readonly:true,timeout:1500}),frozen=new FrozenRows();
     let captureMs=0;
     try {
@@ -89,14 +102,15 @@ export class SqlNewsCorpus {
       const from = new Date(Math.min(now-hours*HOUR, Date.parse(dayStart))).toISOString();
       const analyzeLimit = positive(this.config.analyzeLimit, 3000), displayLimit = positive(this.config.displayLimit, 40, 200);
       const selectionOptions = { now:new Date(now), watchlistCountries:countries, candidateWindowHours:hours, analyzeLimit, displayLimit, maxPerSource:this.config.maxPerSource || 3, maxSimilarHeadline:this.config.maxSimilarHeadline || 1, ensureCountryCoverage:true, fillAvailable:true,memo:new WeakMap() };
-      const risk = new CountryRiskAccumulator(asOf), seen = new Set(), recent = new Map(), countryLeaders = new Map();
+      const risk = light?null:new CountryRiskAccumulator(asOf), seen = new Set(), recent = new Map(), countryLeaders = new Map();
       let geo = [], daily = [], diverseDay = [], batch = [], scanned = 0, eligible = 0, dailyCount = 0, displayCandidateCount = 0, geoCount = 0, duplicateCount = 0, latestGeopoliticalPublishedAt = null;
       const providerCounts = {}, sources = new Set();
       const rankBatch = () => {
-        const geopolitical = batch.filter(article => article.countryMentions?.length);
+        const geopolitical = batch.filter(article => article.countryMentions?.length ||
+          (light && article.topicTags?.some(topic=>topic!=='economics')));
         geoCount += geopolitical.length;
         for(const article of geopolitical) if(!latestGeopoliticalPublishedAt || article.publishedAt>latestGeopoliticalPublishedAt) latestGeopoliticalPublishedAt=article.publishedAt;
-        for (const article of geopolitical) if (article.publishedAt >= dayStart) { risk.add(article); dailyCount++; }
+        for (const article of geopolitical) if (article.publishedAt >= dayStart) { risk?.add(article); dailyCount++; }
         geo = buildIntelNewsSelection({ ...selectionOptions, articles:[...geo, ...geopolitical] }).signalCorpus;
         const dayCandidates=filterNewsBySources(geopolitical.filter(article=>article.publishedAt>=displayFrom && (!countries.length || article.countryMentions.some(country=>countries.includes(country)))),viewSources);
         displayCandidateCount+=dayCandidates.length;
@@ -147,6 +161,7 @@ export class SqlNewsCorpus {
         if (!article) continue;
         article.id = stored.id;
         article.countryMentions = [...new Set([...(stored.countryMentions || []), ...article.countryMentions])];
+        if(light) article.countryMentions=radarMentions(article.title,article.countryMentions);
         article.leadImageUrl = stored.leadImageUrl || null;
         article.imageUrl = article.leadImageUrl;
         article.revision = stored.revision;
@@ -169,10 +184,11 @@ export class SqlNewsCorpus {
       const displayCandidates = [...new Map([...daily, ...diverseDay, ...countryLeaders.values()].map(article => [article.id,article])).values()];
       const visibleCandidates = displayCandidates.filter(article => !countries.length || article.countryMentions.some(country => countries.includes(country)));
       const selection = buildIntelNewsSelection({...selectionOptions, articles:visibleCandidates});
-      for(const id of ["news.normalize","news.classify","news.risk","news.select"])this.config.progress?.(id,"completed",{processed:id==="news.risk"?dailyCount:eligible,discarded:scanned-eligible,revision});
+      if(light)selection.displaySelection=radarSelection(visibleCandidates,selection.displaySelection,displayLimit);
+      for(const id of stages)this.config.progress?.(id,"completed",{processed:id==="news.risk"?dailyCount:eligible,discarded:scanned-eligible,revision});
       return { signalCorpus:geo, news:selection.displaySelection, displayCandidates, selectionMeta:selection.selectionMeta,
-        riskResult:risk.finish(),
-        meta:{ source:"sqlite", revision, asOf, from, to:asOf, displayFrom, dayStart, dayTimeZone:this.config.dayTimeZone || "Europe/Madrid", windowHours:hours, scannedCount:scanned, eligibleCount:eligible, duplicateCount, dailyCandidateCount:dailyCount, displayCandidateCount, geopoliticalCandidateCount:geoCount, analysisCount:geo.length, displayCount:selection.displaySelection.length, analyzeLimit, displayLimit, analysisTruncated:geoCount>geo.length, riskUsesAllDailyCandidates:true, providerCounts, sourceCount:sources.size, lastIngestAt:capturedMeta.lastIngestAt || null, latestGeopoliticalPublishedAt,captureMs,capturedBytes:frozen.bytes, durationMs:Math.round(performance.now()-started) } };
+        riskResult:risk?.finish(),
+        meta:{ source:"sqlite", revision, asOf, from, to:asOf, displayFrom, dayStart, dayTimeZone:this.config.dayTimeZone || "Europe/Madrid", windowHours:hours, scannedCount:scanned, eligibleCount:eligible, duplicateCount, dailyCandidateCount:dailyCount, displayCandidateCount, geopoliticalCandidateCount:geoCount, analysisCount:geo.length, displayCount:selection.displaySelection.length, analyzeLimit, displayLimit, analysisTruncated:geoCount>geo.length, riskUsesAllDailyCandidates:!light, providerCounts, sourceCount:sources.size, lastIngestAt:capturedMeta.lastIngestAt || null, latestGeopoliticalPublishedAt,captureMs,capturedBytes:frozen.bytes, durationMs:Math.round(performance.now()-started) } };
     } finally { reader.close();frozen.close(); }
   }
 
@@ -291,7 +307,8 @@ export class SqlNewsCorpus {
     const corpus=await this.read({countries,sources,awarenessMode:this.config.awarenessMode || "off"});
     const articles=filterNewsBySources(corpus.displayCandidates.filter(article=>!countries.length || article.countryMentions.some(country=>countries.includes(country))),sources);
     const selection=buildIntelNewsSelection({articles,watchlistCountries:countries,now:new Date(corpus.meta.asOf),candidateWindowHours:this.config.candidateWindowHours || 36,analyzeLimit:this.config.analyzeLimit || 3000,displayLimit:positive(limit,40,200),maxPerSource:this.config.maxPerSource || 3,maxSimilarHeadline:this.config.maxSimilarHeadline || 1,ensureCountryCoverage:true,fillAvailable:true});
-    return {news:selection.displaySelection.sort((a,b)=>compareNews(a,b,order)),meta:{...corpus.meta,filteredDailyCandidateCount:corpus.meta.displayCandidateCount,displayCount:selection.displaySelection.length}};
+    const news=this.config.lightRadar ? radarSelection(articles,selection.displaySelection,positive(limit,40,200)) : selection.displaySelection;
+    return {news:news.sort((a,b)=>compareNews(a,b,order)),meta:{...corpus.meta,filteredDailyCandidateCount:corpus.meta.displayCandidateCount,displayCount:news.length}};
   }
 
   async getFeed({countries=[], topic="", threat="", limit=120, offset=0, paginate=false,page=1,windowHours, rssOnly=false, awarenessMode=this.config.awarenessMode || "off"} = {}) {

@@ -116,7 +116,18 @@ export class SqlNewsPipeline {
       this.runtime.progress('news.projection','completed',{processed:this.projectionCache.result.news.length,revision:corpus.meta.revision});
       return structuredClone(this.projectionCache.result);
     }
-    this.projectionDiagnostics={...this.projectionDiagnostics,stage:"country-risk",corpusMs:Math.round(performance.now()-started)};
+    // The local radar consumes one bounded cut. No analytical second scan,
+    // risk history or analytical checkpoints are needed by the map or alerts.
+    if(this.config.lightRadar){
+      const freshness=newsFreshness({...corpus.meta,lastSuccessfulCheckAt:this.diagnostics?.lastSuccessfulCheckAt});
+      const meta={...corpus.meta,freshness,freshnessPolicy:freshness.policy,sourceMode:freshness.sourceMode,
+        lastSuccessfulCheckAt:this.diagnostics?.lastSuccessfulCheckAt??null,
+        lastCommittedAt:this.diagnostics?.lastCommittedAt??null,staleReasons:freshness.staleReasons};
+      this.projectionDiagnostics={...this.projectionDiagnostics,stage:'completed',completedAt:new Date().toISOString()};
+      this.runtime.progress('news.projection','completed',{processed:corpus.news.length,revision:meta.revision});
+      return {news:corpus.news,meta,sourceMode:meta.sourceMode};
+    }
+    this.projectionDiagnostics={...this.projectionDiagnostics,stage:"country-risk" ,corpusMs:Math.round(performance.now()-started)};
     const riskResult=riskWithPrevious(corpus.riskResult, snapshot.countries);
     const analytical=await this.corpus.readAnalytical({asOf:corpus.meta.asOf,windowHours:this.config.candidateWindowHours || 36,awarenessMode:input.awarenessMode || this.config.awarenessMode || 'off'});
     this.corpus.checkRights(epoch);

@@ -37,14 +37,19 @@ export async function getNews(req,res) {
   const radar=config.radarStartedAt && !archive;
   const freshness=radar?newsFreshness({...meta,lastSuccessfulCheckAt:current.corpus?.lastSuccessfulCheckAt},now):undefined;
   const items=radar?news.map(row=>({...row,notice:publicationNotice(row,config.radarStartedAt,now)})):news;
+  const readMeta={newsRead:{...meta,freshness,displayLimit,limit:input.limit}};
+  if(config.news.lightRadar){
+    return res.json({ok:true,data:{news:items,meta:readMeta}});
+  }
   const ranking=news.length?computeCountryInstability({snapshot:{countries},articles:news}).ranking:[];
   const metrics={countries,ranking,anomalies:req.app.locals.signalCorrelator.getAnomalies()};
-  res.json({ok:true,data:{news:items,metrics,meta:{newsRead:{...meta,freshness,displayLimit,limit:input.limit}}}});
+  res.json({ok:true,data:{news:items,metrics,meta:readMeta}});
 }
 
 export async function getAwareness(req,res) {
   const {business,config}=req.app.locals;
   const filters=params(req,'awareness');
-  const data=await business.awareness.getSnapshot({filters,mode:config.awareness.mode,publicView:true});
+  const radar=req.app.locals.radarAwareness;
+  const data=radar?radar.snapshot(filters):await business.awareness.getSnapshot({filters,mode:config.awareness.mode,publicView:true});
   res.json({ok:true,data});
 }

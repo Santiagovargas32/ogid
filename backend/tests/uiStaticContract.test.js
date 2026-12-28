@@ -34,9 +34,10 @@ test("dashboard and admin share valid branding and primary navigation", async ()
 
 test("the classic map and feed share the original row, navigation and brief drawer",async()=>{
   const [html,script,map,css]=await Promise.all(['index.html','js/dashboard.js','js/map.js','css/styles.css'].map(frontendFile));
-  for (const id of ['panel-hotspots','hotspot-map','panel-news','news-feed','country-filter-bar','news-detail-drawer','refresh-news-btn','panel-advanced-intel','panel-situational','panel-risk']) {
+  for (const id of ['panel-hotspots','hotspot-map','panel-news','news-feed','country-filter-bar','news-detail-drawer','refresh-news-btn','panel-awareness','awareness-rss-list','awareness-official-list','awareness-mark-all-read']) {
     assert.ok(html.includes('id="'+id+'"'),id);
   }
+  assert.doesNotMatch(html+script,/panel-advanced-intel|panel-situational|panel-risk|chart\.umd|intelligence\//);
   assert.ok(html.indexOf('panel-hotspots')<html.indexOf('panel-news'));
   assert.ok(css.includes('@media (min-width: 1200px)'));
   assert.ok(css.includes('grid-template-columns: minmax(0, 3fr) minmax(0, 2fr)'));

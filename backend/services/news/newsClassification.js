@@ -1,3 +1,4 @@
+import {countryNumbers} from '../../utils/radarCountries.js';
 import { BASELINE_COUNTRIES, detectCountryMentions } from '../../utils/countryCatalog.js';
 
 export const NEWS_CLASSIFICATION_VERSION = 'news-classification-v2';
@@ -68,4 +69,32 @@ export function classificationProjection(value) {
     status: ['evaluated','unsupported-language','unknown-language','insufficient-text'].includes(value.status) ? value.status : 'unknown-language',
     textScope: ['headline','excerpt','permitted-text'].includes(value.textScope) ? value.textScope : 'headline',
     modality: ['negated','prospective','opinion','mixed','reported','unknown'].includes(value.modality) ? value.modality : 'unknown'};
+}
+
+// Additional country names for the world map only. Match complete names in
+// headlines and prefer longer phrases (e.g. Papua New Guinea over Guinea).
+// Allow only specific uppercase abbreviations, never the pronoun "us".
+let mapNames;
+export function radarMentions(title, existing = []) {
+  if (!mapNames) {
+    const names = new Map();
+    const ambiguous = new Set(['JO','GE','TD','CG','CD']);
+    for (const language of ['en','es']) {
+      const labels = new Intl.DisplayNames([language],{type:'region'});
+      for (const code of Object.keys(countryNumbers)) {
+        const name = normalizeNewsText(labels.of(code));
+        if (name.length > 2 && !ambiguous.has(code)) names.set(name,code);
+      }
+    }
+    names.set('palestine','PS');
+    names.set('palestina','PS');
+    const words = [...names.keys()].sort((a,b)=>b.length-a.length).join('|');
+    mapNames = {names,pattern:new RegExp('(?:^| )('+words+')(?= |$)','g')};
+  }
+  const countries = new Set(existing);
+  if (/\bUS\b/.test(title)) countries.add('US');
+  if (/\bUK\b/.test(title)) countries.add('GB');
+  if (/\bUAE\b/.test(title)) countries.add('AE');
+  for (const [,name] of normalizeNewsText(title).matchAll(mapNames.pattern)) countries.add(mapNames.names.get(name));
+  return [...countries];
 }

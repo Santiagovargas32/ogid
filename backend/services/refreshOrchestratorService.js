@@ -10,7 +10,7 @@ export default class RefreshOrchestratorService {
     const projection=await this.business.news.getProjection({countries:this.config.watchlistCountries});
     if(epoch!==this.rightsEpoch)return;
     this.stateManager.updateIntel(projection);
-    this.signals.recordSnapshot(this.stateManager.getSnapshot(),{items:projection.signalCorpus});
+    if(!this.config.news.lightRadar)this.signals.recordSnapshot(this.stateManager.getSnapshot(),{items:projection.signalCorpus});
     this.socketServer.broadcast('update',{news:projection.news,meta:projection.meta,countries:projection.riskResult?.countries});
     return projection;
   }
@@ -26,6 +26,16 @@ export default class RefreshOrchestratorService {
   async collect() {
     if (this.config.news.providers.length) await this.manager.request('news.collect',{});
     const cut=await this.project();
+    // Never overlap the two network pools. A failed official source must not
+    // prevent the already committed RSS cut reaching clients or the backup.
+    if(!this.stopped && this.awareness){
+      try {
+        await this.monitor.run('awareness',()=>this.awareness.collect(),{
+          counts:r=>({processed:r.results?.length??0,degraded:r.status!=='ok',reason:r.code??null}),
+          revision:r=>r.snapshot.revision
+        });
+      } catch { /* PipelineMonitor records the failure and the next tick retries. */ }
+    }
     if(!this.stopped && cut)this.maintenance?.schedule(cut.meta.revision);
     return cut;
   }
@@ -47,6 +57,7 @@ export default class RefreshOrchestratorService {
   async stop() {
     this.stopped=true;
     clearTimeout(this.timer);
+    await this.awareness?.stop();
     await this.maintenance?.stop();
     await this.collecting;
   }

@@ -8,6 +8,7 @@ export async function request(path, signal) {
   return data;
 }
 export const api = {
+  getAwarenessSnapshot: signal => request('/api/intel/awareness-snapshot?domain=geopolitical,security&limit=100',signal),
   getAdminNewsRaw: input => request("/api/admin/news-raw?" + new URLSearchParams(input)),
   getLimits: () => request("/api/admin/api-limits"),
   getHealth: signal => request("/api/health", signal),

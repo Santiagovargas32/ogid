@@ -1,10 +1,22 @@
 # OGID · OSINT Geopolitical Intelligence Dashboard
 
-El Dashboard reúne un mapa y un flujo de noticias. El perfil editorial usa Express, WebSocket, SQLite con WAL y un escritor. Leaflet dibuja la cartografía local. Bootstrap, Chart.js y las fuentes tipográficas se sirven desde las dependencias instaladas.
+El Dashboard clásico reúne el mapa de menciones, las noticias y el centro de alertas Awareness. Admin conserva la salud del servidor y el estado de cada canal. El perfil editorial usa Express, WebSocket y SQLite con WAL y un escritor. El mapa de Leaflet, la cartografía, Bootstrap y las fuentes tipográficas se sirven localmente.
+
+## Radar de noticias
+
+Se necesitan Node 26.13.1 y npm 12.2.2. En un clon limpio, instala las dependencias con `npm ci` en `backend` y en `integrations/ogid-mcp`. Para activar la captación local, configura `OGID_RADAR_RSS=1` y `OGID_RADAR_AWARENESS=1` en `backend/.env`. Desde la raíz ejecuta `cd backend && npm start`. El [Dashboard](http://127.0.0.1:3000/) y [Admin](http://127.0.0.1:3000/admin) escuchan en loopback. La base del radar es `backend/data/sqlite/radar.sqlite`.
+
+El [perfil local](backend/localRadar.js) selecciona 45 RSS/Atom directos. Consulta hasta cinco por ciclo con dos descargas simultáneas y una por servidor. Espera dos minutos entre ciclos y respeta los plazos de cada fuente. Los comunicados de Defensa se recogen una sola vez, en Awareness. CNN y Politico Europe quedan pendientes de un canal operativo. Se excluyen CoinDesk, la Reserva Federal, la SEC y la CFTC, las búsquedas de Google y los proveedores API. Los registros con fecha de actualización únicamente se consultan en el archivo por `updatedAt`.
+
+El feed muestra hasta 100 publicaciones de las últimas 24 horas. Pulsa un país para ver las noticias que lo mencionan y vuelve a pulsarlo para quitar el filtro. Una mención no acredita el lugar del suceso. El selector también cubre territorios pequeños sin polígono en la cartografía local.
+
+Awareness mantiene los titulares de prioridad alta o crítica al margen del filtro del mapa. Los avisos emergentes requieren una primera publicación reciente de la sesión. La lectura se guarda en el navegador. Los comunicados de Defensa y CENTCOM/DVIDS se evalúan por canal tras siete días de observación. Su publicación requiere continuidad, al menos un 95 % de consultas correctas y revisión automática de origen, enlace, fecha, título y vigencia. Se retiran de la vista si falla el control.
+
+El adaptador MCP por stdio usa el perfil de lectura `OGID_PROFILE=research`. Configura el cliente con el ejecutable de Node y la ruta absoluta de `integrations/ogid-mcp/src/index.js`. Consulta las noticias con `ogid_get_news`, los comunicados con `ogid_get_awareness` y la observación con `ogid_get_awareness_sources`. Las claves del túnel se mantienen fuera del repositorio.
 
 ## Prueba local acotada
 
-Se necesitan Node 26.13.1 y npm 12.2.2. En un clon limpio, instala las dependencias con `npm ci` en `backend` y en `integrations/ogid-mcp`. Inicia OGID desde la raíz del proyecto.
+Para una demostración aislada, inicia OGID desde la raíz del proyecto.
 
 ```sh
 cd backend
@@ -28,7 +40,7 @@ Al arrancar se hace un único ensayo sobre datos sintéticos. Admin muestra por 
 
 ## Contrato editorial
 
-El perfil habitual de OGID se inicia con `npm start` en `backend`. Usa almacenamiento persistente. El catálogo incluye 68 direcciones RSS y 435 búsquedas generadas. La existencia de una dirección en el catálogo no acredita disponibilidad ni habilita su consulta. La adquisición programada y Awareness quedan inactivas de forma predeterminada en este candidato.
+El catálogo histórico incluye 68 direcciones RSS y 435 búsquedas generadas. La existencia de una dirección en el catálogo no acredita disponibilidad ni habilita su consulta. En un clon sin configurar, la adquisición programada y Awareness quedan inactivas.
 
 El registro de [operaciones compartidas](backend/contracts/ogidOperations.js) define las rutas, filtros y permisos. El [inventario ejecutable](integrations/ogid-mcp/API-MCP.contract.json) distingue lecturas y acciones de operador. El contrato 3 retira el filtro `sectors` de `news.search`. Usa países, temas, texto, fuentes y fechas. Las rutas retiradas devuelven 404. La comprobación de salud conserva los nombres de las migraciones ya aplicadas.
 

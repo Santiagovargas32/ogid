@@ -1,9 +1,8 @@
-const LEVEL_COLORS = {
-  Critical: "#ff4d4f",
-  Elevated: "#ff8c42",
-  Monitoring: "#f4c542",
-  Stable: "#38c172"
-};
+import {countryNumbers,unwrapCountries} from "./radarCountries.js";
+const ISO = new Map(Object.entries(countryNumbers).map(([code,id])=>[id,code]));
+
+const regionNames = new Intl.DisplayNames(["es"], {type:"region"});
+const LAND = {color:"#42494e", weight:0.75, fillColor:"#202529", fillOpacity:1};
 
 const EVENT_COLOR = "#d9dddf";
 function escapeHtml(value = "") {
@@ -15,12 +14,12 @@ function escapeHtml(value = "") {
     .replaceAll("'", "&#39;");
 }
 
-export function getLevelColor(level = "Stable") {
-  return LEVEL_COLORS[level] || LEVEL_COLORS.Stable;
-}
-
 export class HotspotMap {
-  constructor(elementId, select, baseStatus) {
+  constructor(elementId, select, baseStatus, {demo,selectCountry}) {
+    this.demo = demo;
+    this.selectCountry = selectCountry;
+    this.mentions = new Map();
+    this.selectedCountries = new Set();
     this.elementId = elementId;
     this.select = select;
     this.baseStatus = baseStatus;
@@ -30,10 +29,7 @@ export class HotspotMap {
     this.legendElement = null;
     this.controlsElement = null;
     this.resizeObserver = null;
-    this.visibility = {
-      hotspots: true,
-      newsSignals: true,
-    };
+    this.visibility = demo ? {hotspots:true, newsSignals:true} : {mentions:true, points:true};
     this.handleResize = () => {
       this.map?.invalidateSize?.(false);
     };
@@ -50,6 +46,7 @@ export class HotspotMap {
 
       this.visibility[key] = !this.visibility[key];
       this.renderControls();
+      this.paintMentions();
       this.updateArea();
       this.controlsElement.querySelector('[data-map-toggle="' + key + '"]').focus({preventScroll:true});
     };
@@ -64,11 +61,12 @@ export class HotspotMap {
     this.map = L.map(this.elementId, {
       zoomControl: true,
       zoomAnimation: !matchMedia("(prefers-reduced-motion: reduce)").matches,
-      minZoom: 2,
+      minZoom: 0,
       maxZoom: 9,
       worldCopyJump: true,
       zoomSnap: 0.5
     }).setView([20, 5], 2);
+    if (!this.demo) this.map.fitBounds([[-58,-175],[78,178]], {animate:false});
 
 
     this.markers = new Map();
@@ -155,8 +153,8 @@ export class HotspotMap {
     this.controlsElement.innerHTML = `
       <div class="map-overlay-heading">Overlays</div>
       <div class="map-overlay-chip-row">
-        ${toggleButton("hotspots", "Hotspots")}
-        ${toggleButton("newsSignals", "News Signals")}
+        ${this.demo ? toggleButton("hotspots","Hotspots") + toggleButton("newsSignals","News Signals")
+          : toggleButton("mentions","Menciones") + toggleButton("points","Puntos verificados")}
       </div>
     `;
   }
@@ -166,6 +164,16 @@ export class HotspotMap {
       return;
     }
 
+    if (!this.demo) {
+      this.legendElement.innerHTML = `
+        <div class="map-legend-heading">Pulsa un país para filtrar</div>
+        <div class="map-legend-items">
+          <span class="map-legend-pill"><span class="map-legend-swatch mentions"></span>Mención</span>
+          <span class="map-legend-pill"><span class="map-legend-swatch selected"></span>Filtro activo</span>
+          <span class="map-legend-pill"><span class="map-legend-swatch signal"></span>Ubicación verificada</span>
+        </div>`;
+      return;
+    }
     this.legendElement.innerHTML = `
       <div class="map-legend-heading">Operational Layers</div>
       <div class="map-legend-items">
@@ -179,24 +187,77 @@ export class HotspotMap {
       const response = await fetch("/vendor/countries-110m.json", {redirect: "error", credentials: "omit"});
       if (!response.ok) throw Error("Map unavailable");
       const topology = await response.json();
-      const countries = topojson.feature(topology, topology.objects.countries);
+      const countries = unwrapCountries(topojson.feature(topology, topology.objects.countries));
       if (!this.map) return;
-      this.baseLayer = L.geoJSON(countries, {
-        interactive: false, pane: "tilePane", style: {
-          color: "#42494e", weight: 0.75, fillColor: "#202529", fillOpacity: 1
-        }
-      }).addTo(this.map);
+      this.baseLayer = L.geoJSON(countries, {interactive:!this.demo,style:LAND,smoothFactor:0.3}).addTo(this.map);
+      if (!this.demo) this.baseLayer.eachLayer(layer=>{
+        const code = ISO.get(Number(layer.feature.id));
+        const el = layer.getElement();
+        el.classList.remove("leaflet-interactive");
+        if (!code) return;
+        const choose = () => {
+          if (this.visibility.mentions && this.mentions.has(code)) this.selectCountry(code);
+        };
+        layer.on("click", choose);
+        el.addEventListener("keydown", event=>{
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) choose();
+        });
+      });
+      this.paintMentions();
       this.baseStatus(true);
     } catch {
       this.baseStatus(false);
     }
   }
 
+  setMentions(articles, countries) {
+    if (this.demo) return;
+    this.selectedCountries = countries;
+    this.mentions.clear();
+    for (const article of articles) {
+      for (const iso of new Set(article.countryMentions)) {
+        this.mentions.set(iso, (this.mentions.get(iso) || 0) + 1);
+      }
+    }
+    this.paintMentions();
+  }
+
+  paintMentions() {
+    if (this.demo) return;
+    this.baseLayer?.eachLayer(layer=>{
+      const code = ISO.get(Number(layer.feature.id));
+      if (!code) return;
+      const count = this.visibility.mentions && this.mentions.get(code);
+      const el = layer.getElement();
+      el.classList.toggle("leaflet-interactive", Boolean(count));
+      if (!count) {
+        if (!el.dataset.mention) return;
+        layer.unbindTooltip();
+        layer.setStyle(LAND);
+        for (const key of ["data-mention","tabindex","role","aria-pressed","aria-label"]) el.removeAttribute(key);
+        return;
+      }
+      const selected = this.selectedCountries.has(code);
+      const label = regionNames.of(code) + " · " + count + (count===1 ? " noticia" : " noticias");
+      layer.setStyle({...LAND, fillColor:selected ? "#8ef3bb" : "#537f94", color:"#101517"});
+      el.dataset.mention = code;
+      el.setAttribute("role","button");
+      el.setAttribute("tabindex","0");
+      el.setAttribute("aria-label",label);
+      el.setAttribute("aria-pressed",String(selected));
+      if (layer.getTooltip()) layer.setTooltipContent(escapeHtml(label));
+      else layer.bindTooltip(escapeHtml(label));
+    });
+  }
+
   render(articles, selected) {
     if (!this.map) return;
     this.groups = new Map();
     for (const {place} of articles) {
-      if (place?.precision !== "exercise-point" || !place.evidence ||
+      if (!place?.id || place.precision !== (this.demo ? "exercise-point" : "verified-point") || !place.evidence ||
           !Number.isFinite(place.lat) || !Number.isFinite(place.lng) ||
           Math.abs(place.lat)>90 || Math.abs(place.lng)>180) continue;
       const group = this.groups.get(place.id) || {place, count: 0};
@@ -227,7 +288,7 @@ export class HotspotMap {
       const cluster = count > 1;
       if (!bounds.contains(location)) continue;
       let marker = this.markers.get(id);
-      if (!(cluster ? this.visibility.hotspots : this.visibility.newsSignals)) {
+      if (!(this.demo ? (cluster ? this.visibility.hotspots : this.visibility.newsSignals) : this.visibility.points)) {
         if (marker) this.hotspotLayer.removeLayer(marker);
         this.markers.delete(id);
         continue;
@@ -256,7 +317,7 @@ export class HotspotMap {
       marker.setRadius(this.selected === id ? 13 : cluster ? 10 : 7);
       marker.setStyle({
         color: this.selected === id ? "#fff" : "#101214", weight: this.selected === id ? 3 : 1,
-        fillColor: cluster ? LEVEL_COLORS.Critical : EVENT_COLOR, fillOpacity: 0.92
+        fillColor: cluster && this.demo ? "#ff4d4f" : EVENT_COLOR, fillOpacity: 0.92
       });
     }
   }

@@ -1,12 +1,7 @@
 import { api, demo } from "./api.js";
 import { RealtimeSocket } from "./websocket.js";
-import { renderWorldBrief } from "./intelligence/worldBrief.js";
-import { renderThreatClassifier } from "./intelligence/threatClassifier.js";
-import { renderRiskEngine } from "./intelligence/riskEngine.js";
-import { renderTrendDetector } from "./intelligence/trendDetector.js";
-import { renderEscalationHotspots } from "./intelligence/escalationHotspots.js";
-import { renderSignalAnomalies } from "./intelligence/signalAnomalies.js";
-import { HotspotMap, getLevelColor } from "./map.js";
+import { mountAwarenessCenter } from "./awareness.js";
+import { HotspotMap } from "./map.js";
 
 const elements = {};
 let newsDrawerInstance;
@@ -24,11 +19,6 @@ function cacheElements() {
   elements.sourceModeBadge = byId("source-mode-badge");
   elements.wsStatusBadge = byId("ws-status-badge");
   elements.lastUpdateText = byId("last-update-text");
-  elements.riskChart = byId("risk-chart");
-  elements.distCritical = byId("dist-critical");
-  elements.distElevated = byId("dist-elevated");
-  elements.distMonitoring = byId("dist-monitoring");
-  elements.distStable = byId("dist-stable");
   elements.newsCount = byId("news-count");
   elements.newsFeed = byId("news-feed");
   elements.countryFilterBar = byId("country-filter-bar");
@@ -163,6 +153,7 @@ function wsBadgeClass(status) {
 }
 
 function qualityBadgeClass(mode) {
+  if (mode === "mentions") return "text-bg-secondary";
   if (mode === "disabled") {
     return "badge-data-disabled";
   }
@@ -318,20 +309,20 @@ function handleCountryPickerChange(event) {
   renderCountryFilters();
   requestFilteredSnapshot();
 }
-function renderNews(news = [], countries = {}) {
+function renderNews(news = []) {
   const ordered = [...news].sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
   elements.newsCount.textContent = `${ordered.length} items`;
   currentNewsById = new Map(ordered.map((article) => [String(article.id), article]));
 
   if (!ordered.length) {
-    elements.newsFeed.innerHTML = '<div class="p-3 small text-light-emphasis">No intelligence items available.</div>';
+    elements.newsFeed.innerHTML = '<div class="p-3 small text-light-emphasis">No news available.</div>';
     return;
   }
 
   elements.newsFeed.innerHTML = ordered
     .slice(0, pageLimit)
     .map((article) => {
-      const level = deriveArticleLevel(article, countries);
+      const level = deriveArticleLevel(article);
       const mentions = placeLabel(article);
       const title = String(article.title || "").trim() || "Untitled headline";
       const description = article.usagePolicy==='headline-only-link-out' ? '' : resolveNewsExcerpt(article);
@@ -380,99 +371,7 @@ function placeLabel(article) {
   return article.synthetic ? "Sin ubicación" : article.countryMentions?.join(", ") || "Global";
 }
 
-let metrics, riskChart, pageLimit = 40;
-function distributionFromCountries(countries) {
-  const totals = {
-    Critical: 0,
-    Elevated: 0,
-    Monitoring: 0,
-    Stable: 0
-  };
-
-  for (const country of Object.values(countries || {})) {
-    totals[country.level] += 1;
-  }
-  return totals;
-}
-
-function renderDistribution(countries) {
-  const totals = distributionFromCountries(countries);
-  elements.distCritical.textContent = `Critical: ${totals.Critical}`;
-  elements.distElevated.textContent = `Elevated: ${totals.Elevated}`;
-  elements.distMonitoring.textContent = `Monitoring: ${totals.Monitoring}`;
-  elements.distStable.textContent = `Stable: ${totals.Stable}`;
-}
-
-function chartAxesOptions() {
-  return {
-    x: {
-      ticks: { color: "#e1eefc", maxTicksLimit: 8 },
-      grid: { color: "rgba(151, 169, 190, 0.2)" },
-      border: { color: "rgba(151, 169, 190, 0.26)" }
-    },
-    y: {
-      beginAtZero: true,
-      ticks: { color: "#e1eefc" },
-      grid: { color: "rgba(151, 169, 190, 0.22)" },
-      border: { color: "rgba(151, 169, 190, 0.26)" }
-    }
-  };
-}
-
-function initRiskChart() {
-  riskChart = new Chart(elements.riskChart.getContext("2d"), {
-    type: "bar",
-    data: {
-      labels: [],
-      datasets: [
-        {
-          label: "Risk Score",
-          data: [],
-          backgroundColor: [],
-          borderRadius: 6,
-          borderSkipped: false
-        }
-      ]
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      animation: false,
-      plugins: { legend: { display: false } },
-      scales: chartAxesOptions()
-    }
-  });
-}
-function renderRiskChart(countries) {
-  const topCountries = Object.values(countries || {})
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 10);
-
-  riskChart.data.labels = topCountries.map((country) => `${country.iso2} ${country.country}`);
-  riskChart.data.datasets[0].data = topCountries.map((country) => country.score);
-  riskChart.data.datasets[0].backgroundColor = topCountries.map((country) => getLevelColor(country.level));
-  riskChart.update();
-}
-
-function renderEditorial(items) {
-  const news={items}, hotspots={hotspots:[]}, anomalies=metrics?.anomalies||{items:[]};
-  const empty=renderEmptyStateCard("No data available.");
-  for (const el of document.querySelectorAll(".intel-card > div")) el.innerHTML=empty;
-  if (items.length) {
-    renderWorldBrief({data:{news,hotspots}});
-    renderTrendDetector({data:{news,anomalies}});
-    if(items.some(item=>item.threatLevel)) renderThreatClassifier({data:news});
-  }
-  if(metrics?.ranking?.length) renderRiskEngine({data:metrics});
-  if(anomalies.items?.length) renderSignalAnomalies({data:anomalies});
-  if(hotspots.hotspots.length) renderEscalationHotspots({data:hotspots});
-  if (!demo && window.Chart && metrics?.countries) {
-    if (!riskChart) initRiskChart();
-    renderDistribution(metrics.countries);
-    renderRiskChart(metrics.countries);
-  }
-}
-
+let pageLimit = 40;
 let articles = [], focusId = null, selectedId = null, drawerId = null;
 let sourceMode = "stored";
 let connected = false, pending, lastCut, mapAvailable = true;
@@ -481,13 +380,19 @@ const articleButton = id => [...elements.newsFeed.querySelectorAll("[data-news-i
 const hotspotMap = new HotspotMap("hotspot-map", selectPlace, ok => {
   mapAvailable = ok;
   showQuality();
-});
+}, {demo, selectCountry(iso) {
+  const clear = selectedCountries.size === 1 && selectedCountries.has(iso);
+  selectedCountries = new Set([clear ? "ALL" : iso]);
+  focusId = null;
+  renderCountryFilters();
+  requestFilteredSnapshot();
+}});
 
 function showQuality() {
   const mode = demo ? "simulated" : sourceMode;
   setQualityBadge(byId("quality-news-badge"), "Data", {mode});
-  const places=demo || articles.some(row=>row.place?.id);
-  setQualityBadge(byId("quality-hotspots-badge"), "Data", {mode:!mapAvailable ? "base unavailable" : places ? mode : "no verified locations"});
+  const mapMode = demo ? mode : currentWatchlist.length ? "mentions" : "no mentions";
+  setQualityBadge(byId("quality-hotspots-badge"), "Data", {mode:mapAvailable ? mapMode : "base unavailable"});
 }
 
 function selectPlace(id) {
@@ -521,7 +426,7 @@ function renderCut() {
   }
   const visible = place ? scoped.filter(row=>row.place?.id===focusId) : scoped;
   renderNews(visible);
-  renderEditorial(visible);
+  hotspotMap.setMentions(articles, countries);
   const restored = articleButton(anchorId)?.closest(".news-item");
   if (restored) newsFeed.scrollTop += restored.getBoundingClientRect().top - top;
   if (previous) articleButton(previous)?.focus({preventScroll:true});
@@ -536,6 +441,8 @@ function renderCut() {
 
 function requestFilteredSnapshot() {
   anchors.clear();
+  pageLimit = 40;
+  elements.newsFeed.scrollTop = 0;
   renderCut();
 }
 
@@ -567,13 +474,17 @@ async function refresh() {
     if (controller.signal.aborted) return;
     const rows = Array.isArray(result) ? result : result.news;
     if (!Array.isArray(rows) || rows.length>100) throw Error("Invalid cut");
-    metrics=result.metrics;
     sourceMode=result.meta?.newsRead?.freshness?.sourceMode || 'stored';
     articles = rows.filter(row=>row.publicationStatus!=='withdrawn').map(row=>({
       ...row, sourceName: String(row.sourceName || row.source || "Unknown Source").replaceAll("&#8211;", "–"),
       url: /^https?:\/\//i.test(row.url) ? row.url : null
     }));
     currentWatchlist = [...new Set(articles.flatMap(row=>row.countryMentions || []))].sort();
+    if (!selectedIncludesAll()) {
+      selectedCountries = new Set(activeCountryList().filter(iso=>currentWatchlist.includes(iso)));
+      if (!selectedCountries.size) selectedCountries.add("ALL");
+    }
+    awareness.setNews(articles);
     renderCountryFilters();
     renderCut();
     showQuality();
@@ -593,14 +504,12 @@ async function refresh() {
 
 cacheElements();
 initNewsDrawer();
+const awareness = mountAwarenessCenter({api,demo});
 try {
   hotspotMap.init();
 } catch {
   mapAvailable = false;
   byId("hotspot-map").innerHTML = renderEmptyStateCard("Map unavailable.");
-}
-for (const el of document.querySelectorAll(demo ? "#situational-workspace-panel, .chart-wrap" : "#situational-workspace-panel")) {
-  el.innerHTML = renderEmptyStateCard("No data available.");
 }
 elements.countryFilterBar.addEventListener("click", handleFilterClick);
 elements.countryFilterBar.addEventListener("change", handleCountryPickerChange);
@@ -623,7 +532,7 @@ elements.newsFeed.addEventListener("click", event => {
   const target = event.target.closest(".news-item")?.querySelector("[data-news-id]");
   if (target) readArticle(target.dataset.newsId);
 });
-elements.refreshNewsBtn.addEventListener("click", refresh);
+elements.refreshNewsBtn.addEventListener("click", refreshAll);
 elements.newsDrawer.addEventListener("hidden.bs.offcanvas", () => {
   const id = drawerId;
   drawerId = null;
@@ -638,23 +547,36 @@ function invalidateNews() {
   pending?.abort();
   articles=[];
   elements.refreshNewsStatus.textContent='';
-  metrics=null;
+  currentWatchlist=[];
+  renderCountryFilters();
+  awareness.clear();
   lastCut=null;
   clearDrawer();
   renderCut();
 }
 
+function refreshAll() {
+  void refresh();
+  void awareness.refresh();
+}
+let versions = {};
 const socket = new RealtimeSocket({
   onStatusChange: setWsStatus,
   onMessage: ({type,data})=>{
     if (data?.reason==='news-restricted') invalidateNews();
-    if (type === "ws:ready:v2") {
-      if (connected) { if (!demo) invalidateNews(); refresh(); }
+    if (type === "ws:ready:v2" || type === "resync:required:v2") {
+      if (connected && !demo) invalidateNews();
+      if (connected || type === "resync:required:v2") refreshAll();
       connected = true;
-    } else if (["state:revision:v2","resync:required:v2"].includes(type)) refresh();
+    } else if (type === "state:revision:v2" && !demo) {
+      // State updates carry a cumulative manifest, even after coalescing.
+      if (["news","meta"].some(key=>versions[key] !== data.resources?.[key])) void refresh();
+      if (versions.awareness !== data.resources?.awareness) void awareness.refresh();
+    } else return;
+    versions = data?.resources || {};
   }
 });
-void refresh();
+refreshAll();
 socket.connect();
 window.addEventListener("pagehide",()=>{ pending?.abort(); if(!demo)invalidateNews(); socket.close(); });
 window.addEventListener("pageshow",event=>{ if (event.persisted) socket.connect(); });

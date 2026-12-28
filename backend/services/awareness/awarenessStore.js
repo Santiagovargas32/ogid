@@ -271,6 +271,7 @@ export class AwarenessStore {
     this.appendPollAudit(sourceId, normalized);
     return this.updateSourceStatus(sourceId, {
       ...patch,
+      observationStartedAt: this.sourceStatuses.get(sourceId)?.observationStartedAt || normalized.completedAt,
       lastPoll: normalized,
       lastDiagnostic: normalized.diagnostic,
       window7d: summarizePollHistory(history, this.now())

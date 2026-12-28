@@ -62,9 +62,9 @@ export class PipelinePersistence {
   async hydrate({awarenessStore,quotaTracker}){
     const startupTimeoutMs=this.manager.options?.startupTimeoutMs ?? RUNTIME_POLICY.storage.startupTimeoutMs;
     const load=kind=>this.manager.request("runtime.load",{kind},{timeoutMs:startupTimeoutMs,queueTimeoutMs:startupTimeoutMs});
-    const [awareness,quotas]=await Promise.all([load("awareness"),load("provider-quota")]);
-    restoreEditorialQuotas(quotaTracker,quotas);
-    quotaTracker.persist=()=>this.save("provider-quota",{version:1,providers:Object.fromEntries(Object.entries(quotaTracker.providers).map(([provider,s])=>[provider,Object.fromEntries(["events","headerLimit","headerRemaining","apiCreditsUsed","apiCreditsLeft","lastCallAt","lastStatus"].map(k=>[k,s[k]]))]))});
+    const [awareness,quotas]=await Promise.all([load("awareness"),quotaTracker && load("provider-quota")]);
+    if(quotaTracker) restoreEditorialQuotas(quotaTracker,quotas);
+    if(quotaTracker) quotaTracker.persist=()=>this.save("provider-quota",{version:1,providers:Object.fromEntries(Object.entries(quotaTracker.providers).map(([provider,s])=>[provider,Object.fromEntries(["events","headerLimit","headerRemaining","apiCreditsUsed","apiCreditsLeft","lastCallAt","lastStatus"].map(k=>[k,s[k]]))]))});
     if(awareness){awarenessStore.events=new Map((awareness.events || []).map(e=>[e.eventId,e]));for(const s of awareness.sourceStatus || [])awarenessStore.sourceStatuses.set(s.sourceId,s);awarenessStore.revision=awareness.revision || 0;for(const {sourceId,poll}of awareness.polls || []){if(!awarenessStore.pollHistories.has(sourceId))awarenessStore.pollHistories.set(sourceId,[]);awarenessStore.pollHistories.get(sourceId).push(poll);}}
     // Only the active Awareness projection stays in memory; audit/poll rows live in SQL.
     // Publish only changed source rows. An unrelated concurrent poll must not

@@ -15,7 +15,7 @@ import {SignalCorrelatorService} from '../services/intel/signalCorrelator.js';
 import {latestRadarCut,RadarMaintenance} from '../storage/radarMaintenance.js';
 import {generationCards} from '../../frontend/js/resourceView.js';
 
-test('local radar opts in to seven direct RSS channels and a dedicated database only',()=>{
+test('local radar opts in to reviewed direct RSS channels and a dedicated database only',()=>{
   assert.deepEqual(localRadar({}),{});
   assert.deepEqual(localRadar({NODE_ENV:'test',OGID_RADAR_RSS:'1'}),{});
   assert.throws(()=>localRadar({OGID_RADAR_RSS:'1',STORAGE_DB_PATH:'old.sqlite'}));
@@ -23,9 +23,31 @@ test('local radar opts in to seven direct RSS channels and a dedicated database 
   assert.equal(backupRadar,false);
   assert.equal(storage.databasePath,radarDatabase);
   assert.deepEqual(news.providers,['rss']);
-  assert.equal(news.rssFeeds.length,7);
+  assert.equal(news.rssFeeds.length,45);
+  assert.equal(new Set(news.rssFeeds.map(f=>f.url)).size,45);
+  const ids=new Set(news.rssFeeds.map(f=>f.sourceId));
+  for(const id of ['rss-us-defense-releases','rss-coindesk','rss-cftc-press-releases','rss-federal-reserve-press-releases','rss-sec-press-releases'])assert.ok(!ids.has(id));
+  for(const id of ['rss-eu-council-press-releases','rss-uk-ministry-of-defence','rss-cisa-advisories','rss-bellingcat'])assert.ok(ids.has(id));
+  assert.ok(news.rssFeeds.every(f=>!f.url.includes('news.google.com')&&!f.queryProvider&&f.role!=='discovery'));
+  assert.equal(news.rssFeedsPerCycle,5);
+  assert.equal(news.rssGlobalConcurrency,2);
+  assert.equal(news.rollingFeedHours,24);
+  assert.equal(localRadar({OGID_RADAR_RSS:'1'}).awareness.mode,'off');
+  assert.equal(localRadar({OGID_RADAR_RSS:'1',OGID_RADAR_AWARENESS:'1'}).awareness.mode,'shadow');
   assert.ok(news.rssFeeds.every(f=>!f.generated && !f.disabled && f.url.startsWith('https://')));
   assert.equal(news.rssAggregateIntervalMs,0);
+});
+
+test('direct publisher links and update-only feeds preserve the source date semantics',async()=>{
+  const {parseFeedArticles}=await import('../services/news/providers/rssProvider.js');
+  const entry=(id,link)=>parseFeedArticles('<rss><channel><item><title>Press</title><link>'+link+
+    '</link><a10:updated>2026-01-02T03:04:05Z</a10:updated></item></channel></rss>','Press',{sourceId:id})[0];
+  const path='/pressroom/releases/press595.php';
+  assert.equal(entry('rss-eia-press-releases',path).url,'https://www.eia.gov'+path);
+  assert.equal(entry('rss-cisa-news',path).url,path);
+  const update=entry('rss-eu-council-press-releases','https://www.consilium.europa.eu/en/press/');
+  assert.equal(update.publishedAt,null);
+  assert.equal(update.updatedAt,'2026-01-02T03:04:05.000Z');
 });
 
 test('RSS outage returns no fake headlines and a cold baseline emits no anomaly',async()=>{
@@ -53,10 +75,11 @@ test('priority flag only on a fresh first publication observed since launch',()=
 });
 
 test('isolated full RSS pipeline persists, restores eligibility and reopens without replay',async t=>{
-  let hits=0;
+  let hits=0,accept;
   const stamp=new Date(Date.now()-10000).toUTCString();
   const upstream=createServer((req,res)=>{
     hits++;
+    accept=req.headers.accept;
     res.end('<rss version="2.0"><channel><title>Office</title><item><title>Ukraine and Russia peace talks</title>'+
       '<guid>test-42</guid><link>https://example.org/talks</link><description>unlicensed</description>'+
       '<pubDate>'+new Date(Date.now()-3600000).toUTCString()+'</pubDate></item>'+
@@ -87,6 +110,7 @@ test('isolated full RSS pipeline persists, restores eligibility and reopens with
       assert.equal(news[0].provider,'rss');
       assert.ok(!JSON.stringify(news).includes('unlicensed'));
       assert.equal(hits,1);
+      assert.match(accept,/text\/xml/);
       assert.equal((await runtime.storageManager.request('storage.reclaimRadar',{})).skipped,true);
     }finally{await runtime.stop();}
   }
@@ -124,4 +148,40 @@ test('stored cut and health expire together without another provider response',(
   assert.equal(next.sourceMeta.corpus,next.corpus);
   assert.equal(meta.sourceMode,'live');
   assert.equal(projectNewsMeta({sourceMeta:{corpus}},now).sourceMode,'live');
+});
+
+test('priority survives the publisher cap and the inbox does not replay old or invalid news',async()=>{
+  const {radarSelection}=await import('../storage/sqlNewsCorpus.js');
+  const {rssAlerts}=await import('../../frontend/js/awareness.js');
+  const now=Date.now();
+  const urgent={id:'urgent',provider:'rss',dataMode:'observed',publishedAtQuality:'source',contentRevision:1,
+    publishedAt:new Date(now-300000).toISOString(),threatLevel:'critical',notice:'priority'};
+  const regular=Array.from({length:100},(_,id)=>({...urgent,id,threatLevel:'low',notice:null}));
+  const cut=radarSelection([...regular,urgent],regular,100);
+  assert.equal(cut.length,100);
+  assert.equal(cut[0],urgent);
+  assert.equal(rssAlerts(cut,now).length,1);
+  assert.equal(rssAlerts(cut,now)[0].notify,true);
+  assert.equal(rssAlerts([{...urgent,notice:null}],now)[0].notify,false);
+  for(const patch of [{synthetic:true},{publicationStatus:'withdrawn'},{publishedAtQuality:'fallback'},
+    {publishedAt:new Date(now-86400001).toISOString()},{publishedAt:new Date(now+1).toISOString()}])
+    assert.deepEqual(rssAlerts([{...urgent,...patch}],now),[]);
+});
+
+test('radar maps international mentions without an invented point or an antimeridian stripe',async()=>{
+  const {radarMentions}=await import('../services/news/newsClassification.js');
+  const {countryNumbers,unwrapCountries}=await import('../utils/radarCountries.js');
+  assert.deepEqual(radarMentions('France and Cuba meet in México',['ES']),['ES','FR','CU','MX']);
+  assert.deepEqual(radarMentions('Papua New Guinea asks us about Jordan'),['PG']);
+  assert.deepEqual(radarMentions('US and UK meet in Cuba'),['US','GB','CU']);
+  assert.deepEqual(radarMentions('New agreement with Cuba and Cuba'),['CU']);
+  const {feature}=await import('topojson-client');
+  const {default:world}=await import('world-atlas/countries-110m.json',{with:{type:'json'}});
+  for(const {id,geometry} of unwrapCountries(feature(world,world.objects.countries)).features){
+    if (!id || Number(id)===countryNumbers.AQ) continue;
+    assert.ok(Object.values(countryNumbers).includes(Number(id)),id);
+    const polygons=geometry.type==='Polygon'?[geometry.coordinates]:geometry.coordinates;
+    for(const polygon of polygons) for(const ring of polygon) for(let i=1;i<ring.length;i++)
+      assert.ok(Math.abs(ring[i-1][0]-ring[i][0])<=180,id);
+  }
 });
