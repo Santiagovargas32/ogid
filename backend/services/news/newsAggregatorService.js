@@ -1,6 +1,7 @@
+import {transportCause} from '../shared/transportCause.js';
 import apiQuotaTracker from "../admin/apiQuotaTrackerService.js";
 import { createLogger } from "../../utils/logger.js";
-import { buildFinancialNewsQueryPacks, buildFinancialNewsQueryPlan, normalizeNewsQueryPacks } from "./newsQueryPackService.js";
+import { normalizeNewsQueryPacks } from "./newsQueryPackService.js";
 import { fetchGdelt } from "./providers/gdeltProvider.js";
 import { fetchGnews } from "./providers/gnewsProvider.js";
 import { fetchMediastack } from "./providers/mediastackProvider.js";
@@ -361,9 +362,8 @@ function composeNewsQueryWithinLimit({ query, queryPacks = {}, maxLength }) {
   };
 }
 
-function resolveNormalizedQueryPacks(queryPacks = {}, marketTickers = []) {
+function resolveNormalizedQueryPacks(queryPacks = {}) {
   return normalizeNewsQueryPacks(queryPacks, {
-    marketTickers,
     defaultEditorialPacks: {}
   }).flattened;
 }
@@ -379,9 +379,9 @@ function trimQueryToLimit(query = "", maxLength = GNEWS_MAX_QUERY_LENGTH) {
   return (lastBoundary > 0 ? sliced.slice(0, lastBoundary) : sliced).trim();
 }
 
-function resolveProviderQuery(providerName, { baseQuery, composedQuery, queryPacks, queryLane = "legacy", financialQuery = "" }) {
-  const selectedBaseQuery = queryLane === "financial" ? financialQuery : baseQuery;
-  const selectedPacks = queryLane === "financial" ? {} : queryPacks;
+function resolveProviderQuery(providerName, { baseQuery, composedQuery, queryPacks, queryLane = "legacy" }) {
+  const selectedBaseQuery = baseQuery;
+  const selectedPacks = queryPacks;
   if (providerName === "newsapi") {
     const boundedQuery = composeNewsQueryWithinLimit({
       query: selectedBaseQuery,
@@ -418,7 +418,7 @@ function resolveProviderQuery(providerName, { baseQuery, composedQuery, queryPac
     };
   }
 
-  const providerQuery = queryLane === "financial" ? financialQuery : composedQuery || baseQuery;
+  const providerQuery = composedQuery || baseQuery;
   return {
     query: providerQuery,
     skipReason: null,
@@ -454,48 +454,28 @@ export async function fetchAggregatedNews({
   queryPacks = {},
   queryPackGroups = null,
   queryLane = "legacy",
-  financialQueryPackKey = "macro",
-  financialTickerOffset = 0,
-  marketTickers = [],
   language,
   pageSize,
   countries,
   sourceAllowlist = [],
   domainAllowlist = [],
   timeoutMs,
+  allowSyntheticFallback = true,
   allowExhaustedProviders = true
 }) {
   const normalizedProviders = normalizeProviders(providers);
-  const normalizedQueryPacks = resolveNormalizedQueryPacks(queryPacks, marketTickers);
-  const financialQueryPacks = buildFinancialNewsQueryPacks({ marketTickers, tickerOffset: financialTickerOffset });
-  const normalizedLane = ["geopolitical", "financial"].includes(queryLane) ? queryLane : "legacy";
+  const normalizedQueryPacks = resolveNormalizedQueryPacks(queryPacks );
+  const normalizedLane = queryLane === "geopolitical" ? queryLane : "legacy";
   const geopoliticalQueryPacks = normalizedLane === "geopolitical" && queryPackGroups?.editorial
-    ? resolveNormalizedQueryPacks(queryPackGroups.editorial, marketTickers)
+    ? resolveNormalizedQueryPacks(queryPackGroups.editorial )
     : normalizedQueryPacks;
   const providerResolution = resolveProviderOrder(normalizedProviders, allowExhaustedProviders);
   const attempts = [];
   const aggregatedArticles = [];
-  const keywordTokens = buildKeywordTokens(
-    query,
-    normalizedLane === "financial"
-      ? financialQueryPacks
-      : normalizedLane === "geopolitical"
-        ? geopoliticalQueryPacks
-        : normalizedQueryPacks
-  );
+  const keywordTokens = buildKeywordTokens(query, geopoliticalQueryPacks);
   const baseQuery = String(query || "").trim();
   const composedQuery = composeNewsQuery({ query, queryPacks: geopoliticalQueryPacks }) || baseQuery;
   const rateLimitsByProvider = {};
-  const financialQueryPlansByProvider = Object.fromEntries(
-    normalizedProviders.map((providerName) => [
-      providerName,
-      buildFinancialNewsQueryPlan({
-        marketTickers,
-        tickerOffset: financialTickerOffset,
-        maxQueryLength: providerName === "newsapi" ? NEWSAPI_MAX_QUERY_LENGTH : GNEWS_MAX_QUERY_LENGTH
-      })
-    ])
-  );
   const providerRequests = Object.fromEntries(
     normalizedProviders.map((providerName) => [
       providerName,
@@ -504,7 +484,6 @@ export async function fetchAggregatedNews({
         composedQuery,
         queryPacks: normalizedLane === "geopolitical" ? geopoliticalQueryPacks : normalizedQueryPacks,
         queryLane: normalizedLane,
-        financialQuery: (financialQueryPlansByProvider[providerName]?.packs?.[financialQueryPackKey] || financialQueryPacks.macro)
       })
     ])
   );
@@ -635,7 +614,7 @@ export async function fetchAggregatedNews({
       filteredCountByProvider[providerName] = filteredArticles.length;
       if (providerName === "rss" && Array.isArray(providerResult.sourceMeta?.feedStatus)) {
         rssFeedStatus.push(...providerResult.sourceMeta.feedStatus);
-        rssAcquisition=Object.fromEntries(["collectedCount","returnedCount","returnedCorpusBounded","catalogSize","queriedFeedCount","partial","acquisition"].filter(key=>providerResult.sourceMeta[key]!==undefined).map(key=>[key,providerResult.sourceMeta[key]]));
+        rssAcquisition=Object.fromEntries(["collectedCount","returnedCount","returnedCorpusBounded","catalogSize","queriedFeedCount","partial","acquisition","acquisitionOwner"].filter(key=>providerResult.sourceMeta[key]!==undefined).map(key=>[key,providerResult.sourceMeta[key]]));
       }
       attempts.push({
         provider: providerName,
@@ -695,7 +674,7 @@ export async function fetchAggregatedNews({
       });
       log.warn("news_provider_failed", {
         provider: providerName,
-        reason: error.message
+        reason: error.message,cause:transportCause(error)
       });
     }
   }
@@ -730,14 +709,14 @@ export async function fetchAggregatedNews({
         rssFeedStatus,
         rssAcquisition,
         queryLane: normalizedLane,
-        financialQueryPackKey: normalizedLane === "financial" ? financialQueryPackKey : null,
-        financialTickerCoverageByProvider: normalizedLane === "financial" && financialQueryPackKey === "corporate-watchlist"
-          ? Object.fromEntries(normalizedProviders.map((providerName) => [providerName, financialQueryPlansByProvider[providerName].corporateCoverage]))
-          : {}
       }
     };
   }
 
+  if (!allowSyntheticFallback) {
+    return {articles:[],rawArticles:upstreamRawArticles,sourceMode:'unavailable',
+      sourceMeta:{provider:null,attempts,rssFeedStatus,rssAcquisition,totalResults:0}};
+  }
   const fallbackArticles = buildFallbackArticles();
   for (const attempt of attempts.filter((candidate) => candidate.status !== "skipped")) {
     apiQuotaTracker.markFallback(attempt.provider);
@@ -767,10 +746,6 @@ export async function fetchAggregatedNews({
       rssFeedStatus,
       rssAcquisition,
       queryLane: normalizedLane,
-      financialQueryPackKey: normalizedLane === "financial" ? financialQueryPackKey : null,
-      financialTickerCoverageByProvider: normalizedLane === "financial" && financialQueryPackKey === "corporate-watchlist"
-        ? Object.fromEntries(normalizedProviders.map((providerName) => [providerName, financialQueryPlansByProvider[providerName].corporateCoverage]))
-        : {}
     }
   };
 }

@@ -1,11 +1,13 @@
+import {permitsExcerpt,minimumPolicy} from './news/publicationRights.js';
+import {resolveEditorialIdentity} from './news/publisherIdentity.js';
+import {extractNewsCountries} from './news/newsClassification.js';
 import { articleIdentity, publicationDate } from "./news/articleIdentity.js";
 import { classifyRssArticle } from "./news/rssClassifier.js";
-import { createHash } from "node:crypto";
-import { detectCountryMentions } from "../utils/countryCatalog.js";
 import { analyzeSentiment } from "../utils/sentimentRules.js";
 import { extractConflictSignal } from "../utils/conflictTags.js";
 import { sanitizeArticleContent } from "./news/newsContentSanitizer.js";
 import { DATA_MODES, normalizeDataMode } from "../utils/dataMode.js";
+const editorialKeys=['transportProvider','discoverySourceId','publisherId','publisher','publisherResolution','originChainId','sourcePriority'];
 
 function toIsoDate(value, fallback) {
   const date = value ? new Date(value) : new Date(fallback);
@@ -13,10 +15,6 @@ function toIsoDate(value, fallback) {
     return new Date(fallback).toISOString();
   }
   return date.toISOString();
-}
-
-function hashId(value) {
-  return createHash("sha256").update(value).digest("hex").slice(0, 16);
 }
 
 function normalizeMetadataList(value) {
@@ -37,7 +35,6 @@ function normalizeSourceMetadata(rawArticle = {}) {
     sourceRole,
     publisher: rawArticle?.publisher || rawArticle?.source?.publisher || null,
     topics: normalizeMetadataList(rawArticle?.topics || rawArticle?.source?.topics),
-    instrumentIds: normalizeMetadataList(rawArticle?.instrumentIds || rawArticle?.source?.instrumentIds),
     provenance: rawArticle?.provenance ? structuredClone(rawArticle.provenance) : null
   };
 }
@@ -52,22 +49,32 @@ function normalizeArticle(rawArticle, index, provider) {
     return null;
   }
 
-  const date = publicationDate(rawArticle?.publishedAt);
+  const date = rawArticle.provenance?.sourceDate
+    ? {publishedAt:rawArticle.publishedAt,publishedAtQuality:rawArticle.provenance.publishedAtQuality}
+    : publicationDate(rawArticle?.publishedAt);
+  const identity=articleIdentity(rawArticle);
   const publishedAt = date.publishedAt;
   const receivedAt = toIsoDate(rawArticle?.receivedAt || rawArticle?.fetchedAt, Date.now());
   const textBlob = `${title}. ${description}. ${content}`;
-  const countryMentions = detectCountryMentions(textBlob);
+  const countryMentions = extractNewsCountries(textBlob);
+  const classified = classifyRssArticle({...rawArticle,title,description,content});
   const sentiment = analyzeSentiment(textBlob);
   const conflict = extractConflictSignal(textBlob);
 
   return {
-    id: rawArticle.id || articleIdentity({...rawArticle, publishedAt}),
-    identity: articleIdentity({...rawArticle, publishedAt}),
-    aliases: [...new Set([...(rawArticle.aliases || []), hashId(`${rawArticle?.url || title}-${rawArticle?.publishedAt || publishedAt}-${index}`)])],
+    id: rawArticle.id || identity,
+    identity: rawArticle.publicationKey || !rawArticle.url && (rawArticle.identity || rawArticle.id) || identity,
+    aliases: [...new Set([...(rawArticle.aliases || []), identity])],
     publishedAtQuality: rawArticle?.provenance?.publishedAtQuality || date.publishedAtQuality,
     provider: rawArticle?.provider || provider,
     sourceName: rawArticle?.source?.name || rawArticle?.sourceName || "Unknown Source",
     ...normalizeSourceMetadata(rawArticle),
+    // classifyRssArticle already resolved exactly these identity inputs;
+    // title/description/content do not affect editorial identity.
+    ...Object.fromEntries(editorialKeys.map(key=>[key,classified[key]])),
+    // Preserve the legacy publisher label as an attributed candidate. Only
+    // publisherId + resolution establish a resolved editorial identity.
+    publisher: classified.publisher || rawArticle.publisher || rawArticle.source?.publisher || null,
     title,
     description,
     content,
@@ -80,16 +87,17 @@ function normalizeArticle(rawArticle, index, provider) {
     receivedAt,
     firstSeenAt: rawArticle.firstSeenAt || receivedAt,
     updatedAt: rawArticle.updatedAt || null,
-    threatLevel: rawArticle.threatLevel || classifyRssArticle({title, description, content}).threatLevel,
+    threatLevel: classified.classification.status==='unsupported-language' ? 'unknown' : rawArticle.threatLevel || classified.threatLevel,
+    classification: classified.classification,
     severityOrigin: rawArticle.severityOrigin || "rss-classifier-rules",
-    topicTags: rawArticle.topicTags || classifyRssArticle({title, description, content}).topicTags,
+    topicTags: rawArticle.topicTags || classified.topicTags,
     countryMentions,
     synthetic: Boolean(rawArticle?.synthetic),
     dataMode: normalizeDataMode(
       rawArticle?.dataMode,
       String(rawArticle?.provider || provider) === "fallback" ? DATA_MODES.SYNTHETIC : DATA_MODES.OBSERVED
     ),
-    usagePolicy: rawArticle?.usagePolicy || "standard-link-out",
+    usagePolicy: permitsExcerpt(rawArticle) ? rawArticle.usagePolicy || rawArticle.provenance.contentPolicy : minimumPolicy,
     sentiment,
     conflict
   };

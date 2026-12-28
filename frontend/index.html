@@ -5,9 +5,10 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OGID - OSINT Geopolitical Intelligence Dashboard</title>
-  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"
+  <link href="/vendor/bootstrap.min.css" rel="stylesheet"
     integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous" />
-
+  <link rel="stylesheet" href="/vendor/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
   <link rel="stylesheet" href="/css/styles.css" />
   <link rel="icon" type="image/svg+xml" href="/assets/ogid-logo.svg" />
 </head>
@@ -26,14 +27,13 @@
         </nav>
       </div>
       <div class="status-strip d-flex align-items-center gap-2">
+        <span id="source-mode-badge" class="badge text-bg-secondary">Source: initializing</span>
         <button id="awareness-inbox-button" class="btn btn-sm btn-outline-light awareness-inbox-button" type="button"
           aria-controls="panel-awareness">
           Awareness
           <span id="awareness-unread-badge" class="badge text-bg-light d-none">0</span>
         </button>
-        <span id="source-mode-badge" class="badge text-bg-secondary">Source: initializing</span>
-        <span id="market-mode-badge" class="badge text-bg-secondary">Market: initializing</span>
-        <span id="pipeline-status-badge" class="badge text-bg-warning">Pipeline: awaiting data</span>
+        <!--lab-->
         <span id="ws-status-badge" class="badge text-bg-warning">WS: connecting</span>
         <span id="last-update-text" class="small text-light-emphasis">Last update: --</span>
       </div>
@@ -43,30 +43,34 @@
   <main class="container-fluid py-3">
 
     <div class="row g-3 dashboard-row dashboard-primary-row">
-      <div class="col-12">
+      <div class="col-12 col-xl-8">
+        <section id="panel-hotspots" class="panel panel-vertical panel-map-shell h-100">
+          <header class="panel-header d-flex justify-content-between align-items-center">
+            <h2 class="panel-title mb-0">Geopolitical Map</h2>
+            <div class="d-flex align-items-center gap-2">
+              <span id="quality-hotspots-badge" class="badge text-bg-secondary">Data: initializing</span>
+              <span class="small text-light-emphasis">Live WebSocket updates</span>
+            </div>
+          </header>
+          <div id="hotspot-map" class="map-surface"></div>
+        </section>
+      </div>
+
+      <div class="col-12 col-xl-4">
         <section id="panel-news" class="panel panel-news panel-vertical h-100">
           <header class="panel-header">
             <div class="news-header-row d-flex justify-content-between align-items-center mb-2">
               <h2 class="panel-title mb-0">Live News Feed</h2>
               <div class="d-flex align-items-center gap-2">
                 <button id="refresh-news-btn" class="btn btn-sm btn-outline-info" type="button">Update</button>
-                <span id="refresh-news-status" class="small text-light-emphasis">Refresh: idle</span>
+                <span id="refresh-news-status" role="status" class="small text-light-emphasis">Refresh: idle</span>
                 <span id="quality-news-badge" class="badge text-bg-secondary">Data: initializing</span>
                 <span id="news-count" class="small text-light-emphasis">0 items</span>
               </div>
             </div>
-            <div class="news-toolbar">
-              <label>Buscar<input id="news-search" type="search" placeholder="Titular, fuente o tema" maxlength="200" /></label>
-              <label>Orden<select id="news-order"><option value="critical">Criticidad</option><option value="recent">Más recientes</option></select></label>
-              <label>Nivel<select id="news-severity"><option value="">Todos</option><option value="critical">Critical</option><option value="elevated">Elevated</option><option value="monitoring">Monitoring</option><option value="low">Low</option><option value="unknown">Unknown</option></select></label>
-              <label>Ventana<select id="news-window"><option value="36">Últimas 36 h</option><option value="0">Archivo recolectado (30 d)</option></select></label>
-              <button id="news-new-button" class="btn btn-sm btn-info" type="button" hidden>0 noticias nuevas</button>
-            </div>
-            <div class="news-header-status"><span id="news-ingestion-status">Ingestión: comprobando…</span><span id="news-announcement" class="visually-hidden" aria-live="polite" aria-atomic="true"></span></div>
             <div id="country-filter-bar" class="filter-bar"></div>
           </header>
-          <div id="news-feed" class="news-feed" aria-label="Noticias seleccionadas"></div>
-          <footer class="news-pagination"><button id="news-prev" class="btn btn-sm btn-outline-light" type="button">Anterior</button><span id="news-page">Página 1</span><button id="news-next" class="btn btn-sm btn-outline-light" type="button">Siguiente</button></footer>
+          <div id="news-feed" class="news-feed"></div>
         </section>
       </div>
     </div>
@@ -81,246 +85,34 @@
                 <span id="awareness-inbox-badge" class="badge text-bg-secondary" aria-live="polite">0 sin leer</span>
               </div>
               <div id="awareness-meta" class="small text-light-emphasis mt-1" aria-live="polite">
-                Cargando agenda financiera y geopolítica...
+                Cargando alertas geopolíticas…
               </div>
             </div>
             <button id="awareness-mark-all-read" class="btn btn-sm btn-outline-light" type="button" disabled>
               Marcar todo leído
             </button>
           </header>
-          <div class="awareness-toolbar">
-            <div id="awareness-tabs" class="awareness-tabs" role="tablist" aria-label="Rama de awareness">
-              <button type="button" role="tab" aria-selected="false" tabindex="-1"
-                data-awareness-tab="geopolitical">Geopolítica</button>
-              <button type="button" role="tab" aria-selected="false" tabindex="-1"
-                data-awareness-tab="markets">Mercados</button>
-              <button class="active" type="button" role="tab" aria-selected="true"
-                data-awareness-tab="all">Todos</button>
-            </div>
-          </div>
           <div class="awareness-agenda">
-            <section class="awareness-agenda-column" aria-labelledby="awareness-upcoming-title">
+            <section class="awareness-agenda-column" aria-labelledby="awareness-rss-title">
               <header>
-                <h3 id="awareness-upcoming-title">Próximos</h3>
-                <span>Agenda programada</span>
+                <h3 id="awareness-rss-title">Alertas RSS</h3>
+                <span>Prioridad alta · 24 h</span>
               </header>
-              <div id="awareness-upcoming-list" class="awareness-event-list"></div>
+              <div id="awareness-rss-list" class="awareness-event-list"></div>
             </section>
-            <section class="awareness-agenda-column" aria-labelledby="awareness-recent-title">
+            <section class="awareness-agenda-column" aria-labelledby="awareness-official-title">
               <header>
-                <h3 id="awareness-recent-title">Recientes</h3>
-                <span>Publicaciones y actualizaciones</span>
+                <h3 id="awareness-official-title">Comunicados oficiales</h3>
+                <span>Seguridad · 7 días</span>
               </header>
-              <div id="awareness-recent-list" class="awareness-event-list"></div>
+              <div id="awareness-official-list" class="awareness-event-list"></div>
             </section>
           </div>
         </section>
       </div>
     </div>
-
-    <div class="row g-3 mt-1 dashboard-row dashboard-intel-row">
-      <div class="col-12 col-xl-9">
-        <section id="panel-advanced-intel" class="panel panel-vertical h-100">
-          <header class="panel-header">
-            <h2 class="panel-title mb-0">Advanced Intelligence Panels</h2>
-            <div id="advanced-intel-meta" class="intel-panel-meta" aria-live="polite">Loading advanced intelligence snapshot...</div>
-          </header>
-          <div class="intel-grid intel-grid-advanced">
-            <article class="intel-card">
-              <h3>World Brief</h3>
-              <div id="world-brief-body"></div>
-            </article>
-            <article class="intel-card">
-              <h3>Country Instability Index</h3>
-              <div id="strategic-risk-body"></div>
-            </article>
-            <article class="intel-card">
-              <h3>Rule-based News Severity</h3>
-              <div id="threat-classifier-body"></div>
-            </article>
-            <article class="intel-card">
-              <h3>Frequent Headline Terms</h3>
-              <div id="trend-detector-body"></div>
-            </article>
-
-            <article class="intel-card">
-              <h3>Signal Anomalies</h3>
-              <div id="signal-anomalies-body"></div>
-            </article>
-          </div>
-        </section>
-      </div>
-      <div class="col-12 col-xl-3">
-        <section id="panel-situational" class="panel panel-vertical h-100">
-          <header class="panel-header d-flex justify-content-between align-items-center gap-2">
-            <h2 class="panel-title mb-0">Live Situational Awareness</h2>
-            <div id="situational-view-toggle-shell"></div>
-          </header>
-          <div id="situational-workspace-panel" class="situational-panel-body"></div>
-        </section>
-      </div>
-    </div>
-
-    <div class="row g-3 mt-1 dashboard-row dashboard-market-row">
-      <div class="col-12 order-1">
-        <section id="panel-risk" class="panel panel-vertical metrics-panel h-100">
-          <header class="panel-header">
-            <h2 class="panel-title mb-2">Country Risk Metrics</h2>
-            <div class="severity-strip d-flex flex-wrap gap-2">
-              <span id="dist-critical" class="severity-pill severity-critical">Critical: 0</span>
-              <span id="dist-elevated" class="severity-pill severity-elevated">Elevated: 0</span>
-              <span id="dist-monitoring" class="severity-pill severity-monitoring">Monitoring: 0</span>
-              <span id="dist-stable" class="severity-pill severity-stable">Stable: 0</span>
-            </div>
-          </header>
-          <div class="chart-wrap">
-            <canvas id="risk-chart"></canvas>
-          </div>
-        </section>
-      </div>
-
-      <div class="col-12 order-2">
-        <section id="panel-market" class="panel panel-vertical market-workspace h-100">
-          <header class="panel-header d-flex justify-content-between align-items-center">
-            <div class="d-flex align-items-center gap-2">
-              <h2 class="panel-title mb-0">Market Quotes</h2>
-              <button id="market-watchlist-btn" class="btn btn-sm btn-outline-info" type="button" data-bs-toggle="modal"
-                data-bs-target="#market-watchlist-modal">Choose instruments</button>
-            </div>
-            <div class="d-flex align-items-center gap-2">
-              <span id="quality-market-badge" class="badge text-bg-secondary">Data: initializing</span>
-              <span id="market-updated-text" class="small text-light-emphasis">--</span>
-            </div>
-          </header>
-          <div id="market-coverage-text" class="panel-meta-strip small text-light-emphasis px-3 py-2">Coverage: --</div>
-          <div id="market-provider-status-text" class="panel-meta-strip small text-light-emphasis px-3 py-2">Yahoo transport: checking…</div>
-          <div class="table-responsive market-table-shell px-2 py-2">
-            <table class="table table-sm table-dark align-middle mb-0 market-table">
-              <thead>
-                <tr>
-                  <th>Ticker</th>
-                  <th>Price</th>
-                  <th>Change %</th>
-                </tr>
-              </thead>
-              <tbody id="market-quotes-body"></tbody>
-            </table>
-          </div>
-          <div class="panel-subheader px-3 py-2 market-ohlcv-header">
-            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
-              <h3 class="panel-subtitle mb-0">Selected Instrument OHLCV</h3>
-              <div class="d-flex align-items-center gap-2 market-ohlcv-controls">
-                <label class="visually-hidden" for="market-ohlcv-instrument">Instrument</label>
-                <select id="market-ohlcv-instrument" class="form-select form-select-sm" aria-label="OHLCV instrument"
-                  disabled></select>
-                <label class="visually-hidden" for="market-ohlcv-interval">Interval</label>
-                <select id="market-ohlcv-interval" class="form-select form-select-sm" aria-label="OHLCV interval">
-                  <option value="1day">1 day</option>
-                  <option value="1h">1 hour</option>
-                  <option value="30min">30 min</option>
-                  <option value="15min">15 min</option>
-                  <option value="5min">5 min</option>
-                </select>
-              </div>
-            </div>
-            <div id="market-ohlcv-status" class="small text-light-emphasis mt-1" aria-live="polite">Select an instrument.</div>
-          </div>
-          <div class="market-ohlcv-chart-wrap px-2 py-2">
-            <canvas id="market-ohlcv-chart" aria-label="Selected instrument OHLCV chart" role="img"></canvas>
-          </div>
-          <div id="market-ohlcv-summary" class="market-ohlcv-summary" aria-live="polite">
-            <div><span>Open</span><strong id="market-ohlcv-open">--</strong></div>
-            <div><span>Close</span><strong id="market-ohlcv-close">--</strong></div>
-            <div><span>Range</span><strong id="market-ohlcv-range">--</strong></div>
-            <div><span>Period</span><strong id="market-ohlcv-change">--</strong></div>
-          </div>
-          <div id="ai-market-shell" class="ai-enrichment-shell d-none">
-            <div class="panel-subheader px-3 py-2"><h3 class="panel-subtitle mb-0">AI Market Explanation</h3><span class="small text-light-emphasis">Last 3 analyses</span></div>
-            <div id="ai-market-list" class="ai-enrichment-list"></div>
-          </div>
-        </section>
-      </div>
-
-      <div class="col-12 order-3">
-        <section id="panel-market-conditions" class="panel panel-vertical market-conditions-panel h-100">
-          <header class="panel-header market-conditions-header">
-            <div>
-              <h2 class="panel-title mb-1">Deterministic Market Conditions</h2>
-              <p class="market-conditions-intro mb-0">Observed news, market reaction and technical context. Indices and pressure bands are not probabilities, price predictions or trade instructions.</p>
-            </div>
-            <div class="market-conditions-header-status">
-              <span id="market-conditions-input-badge" class="badge text-bg-secondary">Inputs: initializing</span>
-              <span id="market-conditions-updated" class="small text-light-emphasis">--</span>
-            </div>
-          </header>
-          <div class="market-conditions-toolbar">
-            <div id="market-conditions-window-selector" class="chart-selector market-conditions-window-selector"></div>
-            <div id="market-conditions-status" class="market-conditions-status small text-light-emphasis" aria-live="polite">Loading market conditions...</div>
-          </div>
-          <div class="market-conditions-grid">
-            <section class="market-conditions-column" aria-labelledby="market-conditions-general-title">
-              <header class="market-conditions-column-header">
-                <h3 id="market-conditions-general-title">General conditions</h3>
-                <span>Market stability</span>
-              </header>
-              <div id="market-conditions-general" class="market-conditions-general" tabindex="0" aria-label="General market condition details" aria-live="polite"></div>
-            </section>
-            <section class="market-conditions-column" aria-labelledby="market-conditions-symbols-title">
-              <header class="market-conditions-column-header">
-                <h3 id="market-conditions-symbols-title">Observed instruments</h3>
-                <span>Operability and direction</span>
-              </header>
-              <div id="market-conditions-symbols" class="market-conditions-symbols" role="list" tabindex="0" aria-label="Observed instrument conditions" aria-live="polite"></div>
-            </section>
-            <section class="market-conditions-column" aria-labelledby="market-conditions-countries-title">
-              <header class="market-conditions-column-header">
-                <h3 id="market-conditions-countries-title">Country Insights</h3>
-                <span>Geopolitical context only</span>
-              </header>
-              <div id="market-conditions-countries" class="market-conditions-countries" role="list" tabindex="0" aria-label="Country risk context" aria-live="polite"></div>
-            </section>
-          </div>
-          <div id="market-conditions-limitations" class="market-conditions-limitations small text-light-emphasis"></div>
-          <div id="ai-country-shell" class="ai-enrichment-shell d-none">
-            <div class="panel-subheader px-3 py-2"><h3 class="panel-subtitle mb-0">AI Country Context</h3></div>
-            <div id="ai-country-list" class="ai-enrichment-list"></div>
-          </div>
-        </section>
-      </div>
-    </div>
-
   </main>
-
-  <div class="modal fade" id="market-watchlist-modal" tabindex="-1" aria-labelledby="market-watchlist-title"
-    aria-hidden="true">
-    <div class="modal-dialog modal-dialog-scrollable">
-      <div class="modal-content bg-dark text-light">
-        <div class="modal-header">
-          <h2 class="modal-title fs-5" id="market-watchlist-title">Instruments to follow</h2><button type="button"
-            class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
-        </div>
-        <div class="modal-body">
-          <p class="small text-light-emphasis">Search Yahoo market symbols and choose verified instruments.
-            Only saved instruments feed quotes, OHLCV and news-impact analysis.</p>
-          <form id="market-watchlist-search-form" class="input-group input-group-sm" role="search">
-            <label class="visually-hidden" for="market-watchlist-search">Search market symbols</label>
-            <input id="market-watchlist-search" class="form-control" type="search" minlength="2" maxlength="80"
-              autocomplete="off" placeholder="Search symbol or company" disabled />
-            <button class="btn btn-outline-info" type="submit">Search</button>
-          </form>
-          <div id="market-watchlist-search-status" class="small text-light-emphasis mt-2" aria-live="polite">Load the
-            current watchlist to search.</div>
-          <div id="market-watchlist-search-results" class="market-watchlist-results mt-2"></div>
-          <h3 class="h6 mt-3 mb-2">Selected instruments</h3>
-          <div id="market-watchlist-selected" class="market-watchlist-selected"></div>
-          <div id="market-watchlist-status" class="small mt-2" aria-live="polite"></div>
-        </div>
-        <div class="modal-footer"><button type="button" class="btn btn-secondary"
-            data-bs-dismiss="modal">Cancel</button><button id="market-watchlist-save" type="button"
-            class="btn btn-info">Save selection</button></div>
-      </div>
-    </div>
-  </div>
+  <div id="awareness-toast-region" class="awareness-toast-region" aria-live="polite"></div>
 
   <div class="offcanvas offcanvas-end news-drawer" tabindex="-1" id="news-detail-drawer"
     aria-labelledby="news-detail-title">
@@ -335,7 +127,6 @@
       <div id="news-drawer-meta" class="news-drawer-meta"></div>
       <div id="news-drawer-image" class="news-drawer-image d-none"></div>
       <div id="news-drawer-body" class="news-drawer-body"></div>
-      <div id="news-drawer-ai" class="ai-enrichment-detail d-none"></div>
       <a id="news-drawer-link" class="btn btn-sm btn-outline-info mt-3" href="#" target="_blank"
         rel="noopener noreferrer">
         Open source
@@ -343,14 +134,12 @@
     </div>
   </div>
 
-  <div id="awareness-toast-region" class="awareness-toast-region" aria-live="assertive" aria-atomic="false"></div>
-
-  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"
+  <script src="/vendor/bootstrap.bundle.min.js"
     integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz"
     crossorigin="anonymous"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"
-    integrity="sha384-JUh163oCRItcbPme8pYnROHQMC6fNKTBWtRG3I3I0erJkzNgL7uxKlNwcrcFKeqF"
-    crossorigin="anonymous"></script>
+  <script src="/vendor/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script src="/vendor/topojson-client.min.js"></script>
   <script type="module" src="/js/dashboard.js"></script>
 </body>
 

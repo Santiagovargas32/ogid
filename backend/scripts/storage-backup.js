@@ -1,8 +1,13 @@
-import path from "node:path";
-import { execFileSync } from "node:child_process";
-import { createStorageBackup } from "../storage/backup.js";
-
-const args = process.argv.slice(2);
-if (args.length !== 2) throw new Error("Uso: storage:backup /ruta/origen.sqlite /ruta/backup.sqlite");
-for (const filename of args) if (path.resolve(filename).startsWith("/srv/bitcoin/")) execFileSync("mountpoint", ["-q", "/srv/bitcoin"]);
-console.log(JSON.stringify(await createStorageBackup(...args), null, 2));
+import {admittedMaintenance} from '../storage/maintenanceAdmission.js';
+const args=process.argv.slice(2);
+let result;
+if(args.length===3&&args[0]==='--capture'){
+  result=await admittedMaintenance('file.copy',args[1],{destination:args[2],capture:true});
+}else if(args.length===3&&args[0]==='--check'){
+  result=await admittedMaintenance('file.check',args[2],{unit:args[1]});
+}else if(args.length===2&&!args[0].startsWith('--')){
+  result=await admittedMaintenance('file.copy',args[0],{destination:args[1]});
+}else{
+  throw Error('Uso: storage:backup [--capture] origen.sqlite destino.sqlite | --check integrity|foreign-keys candidato.sqlite');
+}
+console.log(JSON.stringify(result,null,2));

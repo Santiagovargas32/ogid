@@ -27,7 +27,8 @@ test("MCP stdio real: catálogo ampliado, cuatro herramientas compatibles e inpu
     await client.connect(transport);
     assert.equal(client.getServerVersion().name, 'ogid-readonly');
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 10);
+    assert.equal(tools.length, 8);
+    assert.ok(tools.every(t=>!/agent|instrument|portfolio|market/.test(t.name)));
     assert.ok(!tools.some(t => t.name === 'ogid_operator'));
     const legacy = ['ogid_get_awareness', 'ogid_get_awareness_sources', 'ogid_get_news', 'ogid_health'];
     assert.ok(legacy.every(name => tools.some(t => t.name === name)));

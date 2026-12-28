@@ -1,0 +1,52 @@
+import http from 'node:http';
+import {isIPv4} from 'node:net';
+import {isDashboardAsset} from './classicAssets.js';
+
+function privateAddress(ip) {
+  return isIPv4(ip) && /^(?:10\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.)/.test(ip);
+}
+
+export function dashboardLanOptions(env) {
+  const {OGID_RADAR_LAN_HOST:host,OGID_RADAR_LAN_CLIENT:client}=env;
+  if (!host && !client) return;
+  if (!privateAddress(host) || !privateAddress(client) || host===client)
+    throw Error('OGID_RADAR_LAN_HOST and OGID_RADAR_LAN_CLIENT require two distinct private IPv4 addresses');
+  return {host,client,admin:env.OGID_RADAR_LAN_ADMIN==='1'};
+}
+
+// Match the exact read requests made by the dashboard, including query strings.
+const reads=new Set(['/','/api/intel/news','/api/intel/awareness-snapshot?domain=geopolitical,security&limit=100']);
+const adminReads=new Set(['/admin','/js/admin.js','/js/resourceView.js','/api/health','/api/admin/api-limits']);
+const rawPage=/^\/api\/admin\/news-raw\?dataset=(?:intel|rss-aggregate)&page=(?:[1-9]\d{0,3}|10000)&pageSize=100$/;
+
+export function createDashboardLan({host,client,admin=false},app,handleUpgrade) {
+  const allowedSocket=socket=>socket.localAddress===host && socket.remoteAddress===client;
+  function permitted(req,upgrade=false) {
+    const authority=host+':'+req.socket.localPort;
+    const {headers}=req;
+    return allowedSocket(req.socket) && headers.host===authority &&
+      ((!upgrade && !('origin' in headers)) || headers.origin==='http://'+authority) &&
+      headers['sec-fetch-site']!=='cross-site' &&
+      !Object.keys(headers).some(key=>/^(?:forwarded$|x-forwarded-|x-real-ip$|authorization$|x-admin-token$|x-ogid-)/.test(key));
+  }
+  const lan=http.createServer((req,res)=>{
+    const adminRead=admin && (adminReads.has(req.url) || rawPage.test(req.url));
+    if (!permitted(req) || !['GET','HEAD'].includes(req.method) ||
+        !(reads.has(req.url) || isDashboardAsset(req.url) || adminRead)) {
+      res.writeHead(403,{'Connection':'close'}).end();
+      return;
+    }
+    req.lanAdminRead=adminRead;
+    req.dashboardOnly=!admin;
+    app(req,res);
+  });
+  lan.on('connection',socket=>{
+    if (!allowedSocket(socket)) socket.destroy();
+  });
+  lan.on('upgrade',(req,socket,head)=>{
+    if (req.method!=='GET' || req.url!=='/ws' || !permitted(req,true)) return socket.destroy();
+    req.lanView=admin ? 'admin' : 'dashboard';
+    handleUpgrade(req,socket,head);
+  });
+  return lan;
+}

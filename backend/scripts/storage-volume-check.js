@@ -6,6 +6,7 @@ import { once } from "node:events";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
+import {assertStorageVolume} from "../storage/volumeGuard.js";
 const mode=process.argv[2];
 if (mode==="lock-child" || mode==="crash-child") {
   const db=new Database(process.argv[3]);db.pragma("journal_mode=WAL");db.pragma("synchronous=FULL");db.pragma("wal_autocheckpoint=0");
@@ -18,7 +19,9 @@ if (mode==="lock-child" || mode==="crash-child") {
     db.exec("INSERT INTO probe VALUES(2,'committed'); BEGIN IMMEDIATE; INSERT INTO probe VALUES(3,'uncommitted');");process.send({ready:true});
   }
 } else {
-  const root=path.resolve(mode||"/srv/bitcoin/ogid");mkdirSync(root,{recursive:true,mode:0o700});
+  const root=path.resolve(mode||"/srv/bitcoin/ogid");
+  assertStorageVolume(path.join(root,'probe.sqlite'));
+  mkdirSync(root,{recursive:true,mode:0o700});
   const directory=mkdtempSync(path.join(root,".sqlite-volume-check-"));const file=path.join(directory,"probe.sqlite");let db,child;
   async function launch(kind) {
     child=fork(fileURLToPath(import.meta.url),[kind,file],{stdio:["ignore","inherit","inherit","ipc"],execArgv:[]});

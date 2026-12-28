@@ -11,53 +11,11 @@ import { createReadClient } from "../src/client.js";
 import { toolDefinitions, executeTool } from "../src/tools.js";
 import { zodSchema } from "../src/operations.js";
 const token = "fixture_" + "k".repeat(48);
-test("las velas de investigación no pueden activar Yahoo; el operador conserva su ruta autorizada", async () => {
-  let requests = 0;
-  const config = loadConfig({});
-  const read = createReadClient(config, async url => {
-    requests++;
-    assert.equal(url.searchParams.get("source"), "stored");
-    assert.equal(url.searchParams.has("force"), false);
-    return new Response(JSON.stringify({ ok: true, data: { candles: [] } }), { headers: { "content-type": "application/json" } });
-  });
-  await assert.rejects(read.operation("market.candles", { instrumentId: "fixture-id", source: "yahoo" }), { code: "INVALID_ARGUMENTS" });
-  assert.equal(requests, 0);
-  await read.operation("market.candles", { instrumentId: "fixture-id" });
-  await read.operation("market.candles", { instrumentId: "fixture-id", source: "stored" });
-  assert.equal(requests, 2);
-  const operator = OGID_OPERATIONS.find(operation => operation.id === "market.candles.fetch");
-  assert.equal(zodSchema(operator.parameters).parse({ instrumentId: "fixture-id", source: "yahoo" }).source, "yahoo");
-  assert.equal(operator.profile, "operator");
-  assert.equal(config.timeoutMs, 30000);
-});
-test("el contexto semanal compacto cabe en MCP y declara el muestreo sin modificar la historia completa", async () => {
-  const config = loadConfig({});
-  const history = Array.from({ length: 77 }, (_, index) => ({
-    bucket: new Date(Date.UTC(2026, 9, 6) + index * 3600000).toISOString().slice(0, 13),
-    observedAt: new Date(Date.UTC(2026, 9, 6) + index * 3600000).toISOString(),
-    impacts: Array.from({ length: 18 }, (_, instrument) => ({ ticker: `symbol-${instrument}`, linkedArticles: Array.from({ length: 12 }, (_, article) => ({ id: `article-${article}`, title: "title ".repeat(10) })) }))
-  }));
-  const raw = { mode: "weekly", history, news: { articles: [], hasMore: false }, warnings: [] };
-  const tools = toolDefinitions(config, async () => raw);
-  const result = await executeTool(tools.find(tool => tool.name === "ogid_get_portfolio_context"), { mode: "weekly", limit: 3 }, config);
-  assert.equal(result.isError, undefined);
-  assert.equal(result.structuredContent.data.historyCoverage.storedObservations, 77);
-  assert.equal(result.structuredContent.data.historyCoverage.returnedObservations, 4);
-  assert.equal(result.structuredContent.data.historyCoverage.sampled, true);
-  assert.equal(result.structuredContent.data.history[0].observedAt, history[23].observedAt);
-  assert.equal(result.structuredContent.data.history.at(-1).observedAt, history.at(-1).observedAt);
-  assert.ok(Buffer.byteLength(JSON.stringify(result)) <= config.maxOutputBytes);
-  assert.equal(raw.history.length, 77);
-  raw.history = Array.from({ length: 30 }, (_, index) => ({ observedAt: new Date(Date.UTC(2026, 8, 1 + index)).toISOString(), impacts: [] }));
-  const extended = await executeTool(tools.find(tool => tool.name === "ogid_get_portfolio_context"), { mode: "weekly" }, config);
-  assert.equal(extended.structuredContent.data.history.length, 8);
-  assert.equal(extended.structuredContent.data.history[0].observedAt, raw.history[0].observedAt);
-  assert.equal(extended.structuredContent.data.history.at(-1).observedAt, raw.history.at(-1).observedAt);
-});
 function requiredSample(definition) {
+  const sample=def=>Array.isArray(def.type)?sample({...def,type:def.type[0]}):def.type==='null'?null:def.type==='object'?requiredSample(def):def.type==='array'?Array.from({length:def.minItems??0},()=>sample(def.items)):def.type==='boolean'?true:def.format==='date-time'?'2026-10-06T12:00:00Z':def.type==='integer'?def.minimum||1:def.enum?.[0]??(def.pattern?.includes('{64}')?'a'.repeat(64):'fixture-id');
   return Object.fromEntries((definition.required || []).map(key => {
     const def = definition.properties[key];
-    const value = def.type === "object" ? requiredSample(def) : def.type === "array" ? ["fixture-id"] : def.format === "date-time" ? "2026-10-06T12:00:00Z" : def.type === "integer" ? def.minimum || 1 : def.enum?.[0] || (key === "q" ? "NVDA" : key === "currency" ? "USD" : "fixture-id");
+    const value = key==='q'?'NVDA':key==='currency'?'USD':key==='requestId'?'fixture-request-0001':sample(def);
     return [key, value];
   }));
 }
@@ -83,9 +41,9 @@ test("cada operación operador usa método/ruta/esquema fijo, credencial de alca
       assert.throws(() => zodSchema(operation.parameters).parse({ ...params, url: "http://evil" }));
       assert.throws(() => zodSchema(operation.parameters).parse({ ...params, force: true }));
     }
-    const limited = { ...config, operatorCredential: { token, scopes: ["admin:read"] } };
+    const limited = { ...config, operatorCredential: { token, scopes: ["situations:write"] } };
     const tool = toolDefinitions(limited, createReadClient(limited)).find(item => item.name === "ogid_operator"); assert.ok(tool);
-    assert.equal((await executeTool(tool, { operationId: "market.watchlist.update", body: { instrumentIds: [] } }, limited)).isError, true);
+    assert.equal((await executeTool(tool, { operationId: "news.source-assessments.import", body: {} }, limited)).isError, true);
     const research = toolDefinitions(loadConfig({}), async () => ({})); assert.ok(!research.some(item => item.name === "ogid_operator"));
     const query = research.find(item => item.name === "ogid_query");
     for (const operation of operations) assert.throws(() => query.schema.parse({ operationId: operation.id, parameters: {} }));
@@ -93,7 +51,7 @@ test("cada operación operador usa método/ruta/esquema fijo, credencial de alca
 });
 test("credenciales operador privadas, perfil inválido y secretos nunca publicados en discovery", async () => {
   const root = mkdtempSync(join(tmpdir(), "ogid-credential-test-")); const file = join(root, "credential.json");
-  writeFileSync(file, JSON.stringify({ token, scopes: ["admin:read"] }), { mode: 0o600 });
+  writeFileSync(file, JSON.stringify({ token, scopes: ["situations:write"] }), { mode: 0o600 });
   const config = loadConfig({ OGID_PROFILE: "operator", OGID_OPERATOR_CREDENTIAL_FILE: file }); assert.equal(config.profile, "operator");
   assert.throws(() => loadConfig({ OGID_PROFILE: "operator" })); assert.throws(() => loadConfig({ OGID_PROFILE: "invalid" }));
   const tools = toolDefinitions(config, async () => ({ contractVersion: "1.0.0", newsCoverage: {} }));
@@ -107,7 +65,7 @@ test("el cliente acota concurrencia y no reintenta mutaciones ante 503", async (
     active++; peak = Math.max(peak, active); await new Promise(resolve => setTimeout(resolve, 10)); active--;
     return new Response(JSON.stringify({ ok: true, data: { status: "ok" } }), { headers: { "content-type": "application/json" } });
   };
-  const config = { ...loadConfig({}), maxConcurrent: 2, profile: "operator", operatorCredential: { token, scopes: ["intel:refresh"] } }; const read = createReadClient(config, mock);
+  const config = { ...loadConfig({}), maxConcurrent: 2, profile: "operator", operatorCredential: { token, scopes: ["news:assessments:write"] } }; const read = createReadClient(config, mock);
   await Promise.all(Array.from({ length: 8 }, () => read("/api/health"))); assert.equal(peak, 2);
-  await assert.rejects(read.operation("intel.refresh", {}, {})); assert.equal(writes, 1);
+  await assert.rejects(read.operation("news.source-assessments.import", {}, requiredSample(OGID_OPERATIONS.find(op=>op.id==="news.source-assessments.import").body))); assert.equal(writes, 1);
 });

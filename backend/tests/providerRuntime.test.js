@@ -7,6 +7,7 @@ import { ApiQuotaTrackerService } from "../services/admin/apiQuotaTrackerService
 import { ProviderErrorCode, parseRetryAfter } from "../services/providers/providerErrors.js";
 import { getProviderPolicy } from "../services/providers/providerPolicies.js";
 import { ProviderRuntime } from "../services/providers/providerRuntime.js";
+import { operationContext } from "../services/shared/operationContext.js";
 
 const ok = (status = 200, headers = {}) => new Response("{}", { status, headers });
 const unlimitedQuota = { getProviderSnapshot: () => ({ exhausted: false }) };
@@ -15,9 +16,9 @@ test("provider policies distinguish declared, internal and unknown limits", () =
   assert.equal(getProviderPolicy("newsapi").declaredLimit.day, 100);
   assert.equal(getProviderPolicy("gnews").constraints.maxPageSize, 10);
   assert.equal(getProviderPolicy("mediastack").quotaPeriod, "month");
-  assert.deepEqual(getProviderPolicy("twelve").declaredLimit, { minute: 8, day: 800 });
+  for(const id of ["twelve","yahoo"])assert.equal(getProviderPolicy(id),null);
   assert.equal(getProviderPolicy("youtube-search").internalBudget.hard.day, 60);
-  for (const provider of ["rss", "gdelt", "yahoo", "carto"]) assert.equal(getProviderPolicy(provider).declaredLimit, null);
+  for (const provider of ["rss", "gdelt", "carto"]) assert.equal(getProviderPolicy(provider).declaredLimit, null);
 });
 
 test("Retry-After supports seconds and HTTP dates with a simulated clock", () => {
@@ -93,4 +94,11 @@ test("one failed model attempt counts once toward the circuit threshold", async 
     assert.equal(runtime.getMetrics("llamacpp").errors, attempt);
     assert.equal(runtime.getCircuitSnapshot("llamacpp").state, attempt === 3 ? "open" : "closed");
   }
+});
+test("workflow cancellation aborts the provider without retrying or opening its circuit",async()=>{
+ let enter;const entered=new Promise(r=>{enter=r;}),controller=new AbortController();
+ const runtime=new ProviderRuntime({failureThreshold:1,fetchImpl:async(_url,{signal})=>new Promise((_resolve,reject)=>{enter();signal.addEventListener('abort',()=>reject(signal.reason),{once:true});})});
+ const pending=operationContext.run({signal:controller.signal},()=>runtime.fetch('workflow','https://fixture.invalid/feed',{quotaTracker:unlimitedQuota}));
+ const rejected=assert.rejects(pending,{code:'STORAGE_WORKFLOW_STALLED'});await entered;controller.abort(Object.assign(new Error('stalled'),{code:'STORAGE_WORKFLOW_STALLED'}));await rejected;
+ assert.equal(runtime.getCircuitSnapshot('workflow').state,'closed');assert.equal(runtime.getMetrics('workflow').retries,0);assert.equal(runtime.getMetrics('workflow').errors,0);
 });

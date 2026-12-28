@@ -1,7 +1,17 @@
 import { RUNTIME_POLICY } from "../config/runtimePolicy.js";
+import { storageOperationContract } from '../contracts/storageOperations.js';
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 const backendDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+export function storageWorkClass(operation,input={}){
+  return storageOperationContract(operation,input).workClass;
+}
+export function isAcquisitionWorkflow(operation,input={}) {
+  return storageOperationContract(operation,input).acquisition;
+}
+export function isPureRead(operation,input={}) {
+  return storageOperationContract(operation,input).pureRead;
+}
 function integer(value, fallback, minimum) {
   const number = value === undefined ? fallback : Number(value);
   if (!Number.isSafeInteger(number) || number < minimum) throw new Error("Invalid storage limit");
@@ -15,7 +25,9 @@ export function storageConfig(overrides = {}, env = process.env) {
   const businessEnabled=overrides.businessEnabled ?? (env.NODE_ENV !== "test" && policy.businessEnabled);
   return {
     enabled,
+    localRadar:overrides.localRadar===true,
     analysisWorker:overrides.analysisWorker === true,
+    readerRole:overrides.readerRole === "queries"?"queries":"analysis",
     isolateAnalysis:overrides.isolateAnalysis !== false,
     businessEnabled,
     maxInFlight:integer(overrides.maxInFlight,businessEnabled?policy.maxInFlight:1,1),
@@ -29,6 +41,9 @@ export function storageConfig(overrides = {}, env = process.env) {
     startupTimeoutMs:integer(overrides.startupTimeoutMs,policy.startupTimeoutMs,1),
     shutdownTimeoutMs:integer(overrides.shutdownTimeoutMs,policy.shutdownTimeoutMs,1),
     busyTimeoutMs:integer(overrides.busyTimeoutMs,policy.busyTimeoutMs,0),
+    checkpointSoftBytes:integer(overrides.checkpointSoftBytes,policy.checkpointSoftBytes,1),
+    checkpointHardBytes:integer(overrides.checkpointHardBytes,policy.checkpointHardBytes,1),
+    checkpointTimeoutMs:integer(overrides.checkpointTimeoutMs,policy.maintenanceTimeoutMs,1),
     // A tool's explicit default deadline takes precedence over application
     // profiles; an inherited worker map retains the owner's resolved profiles.
     commandTimeouts:{...(overrides.timeoutMs === undefined?policy.commandTimeouts:{}),...overrides.commandTimeouts},

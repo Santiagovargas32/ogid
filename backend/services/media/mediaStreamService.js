@@ -213,12 +213,11 @@ class MediaStreamService {
     }, this.refreshIntervalMs);
   }
 
-  async stop() {
+  stop() {
     if (this.timerHandle) {
       clearInterval(this.timerHandle);
       this.timerHandle = null;
     }
-    await Promise.allSettled([...this.requestInFlight.values()]);
   }
 
   selectStreams({ resolve = "critical", ids = [] } = {}) {
@@ -301,9 +300,7 @@ class MediaStreamService {
     });
   }
 
-  async getSnapshot({ force = false, stored = false, resolve = "critical", ids = [] } = {}) {
-    if (stored && force) throw new Error("stored-and-force-conflict");
-    if (stored) return clone(this.snapshot);
+  async getSnapshot({ force = false, resolve = "critical", ids = [] } = {}) {
     const mode = normalizeResolveMode(resolve);
     if (!this.snapshot.generatedAt || force || mode !== "none") {
       await this.refresh({
@@ -316,14 +313,13 @@ class MediaStreamService {
     return clone(this.snapshot);
   }
 
-  async getStreamById(id, { force = false, stored = false, resolve = "visible" } = {}) {
+  async getStreamById(id, { force = false, resolve = "visible" } = {}) {
     const streamId = String(id || "").trim();
     if (!streamId) {
       return null;
     }
     const snapshot = await this.getSnapshot({
       force,
-      stored,
       resolve,
       ids: [streamId]
     });

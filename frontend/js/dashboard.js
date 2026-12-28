@@ -1,140 +1,27 @@
-import { api } from "./api.js";
-import { applyUpdate, getState, setSnapshot, subscribe } from "./state.js";
-import { StateSynchronizer } from "./stateSync.js";
+import { api, demo } from "./api.js";
 import { RealtimeSocket } from "./websocket.js";
-import { SmartPollLoop } from "./smartPollLoop.js";
-import { resolveMarketQuotesPollDelayMs } from "./marketPolling.js";
-import { renderMarketExplanationHistory } from "./aiMarketHistory.js";
-import { getLevelColor } from "./levelColors.js";
-import { DEFAULT_LIVE_NEWS_LIMIT, resolveLiveNewsLimit, filterNews, newsIdentity, newsContentRevision, NewsSelectionTracker } from "./newsFeedModel.js";
-import { mountSituationalWorkspace } from "./media/situationalWorkspace.js";
-import { startAdvancedIntelligence } from "./intelligence/advancedIntelligence.js";
 import { mountAwarenessCenter } from "./awareness.js";
-import {
-  addMarketInstrument,
-  marketSelectionIds,
-  marketSelectionSymbols,
-  removeMarketInstrument,
-  resolveSelectedMarketInstruments,
-  validateMarketSelection
-} from "./marketWatchlistModel.js";
-import { buildOhlcvChartSeries, buildOhlcvSummary } from "./marketOhlcvModel.js";
-import {
-  DEFAULT_MARKET_CONDITIONS_WINDOW_MIN,
-  MARKET_CONDITIONS_WINDOWS,
-  availabilityReasonDetails,
-  inputStatusLabel,
-  normalizeInputStatus,
-  normalizeMarketConditions,
-  scoreAriaLabel,
-  scoreDisplay
-} from "./marketConditionsModel.js";
-
-const LEVEL_RANK = {
-  Stable: 1,
-  Monitoring: 2,
-  Elevated: 3,
-  Critical: 4
-};
-
-const NEWS_PLACEHOLDER_SRC = "/assets/news-placeholder.svg";
-const MARKET_CONDITIONS_WINDOW_MINUTES = new Set(MARKET_CONDITIONS_WINDOWS.map((option) => option.minutes));
-
-let riskChart;
-let socket;
-let stateSynchronizer;
-let marketQuotesMarkup = null;
-let selectedCountries = new Set();
-let currentWatchlist = [];
-let liveNewsView=null,liveNewsRequestKey=null,liveNewsRequestToken=0;
-let selectedMarketSymbols = [];
-let marketWatchlistLoaded = false;
-let marketWatchlistModel = { maxSelected: null, instruments: [] };
-let marketWatchlistDraft = [];
-let marketSearchTimer = null;
-let marketSearchToken = 0;
-let marketSearchRequestKey = null;
-let marketOhlcvChart = null;
-let marketOhlcvRequestToken = 0;
-let watchlistInitialized = false;
-let marketProviderPoller = null;
-let marketConditionsRefreshTimer = null;
-let latestMarketConditions = null;
-let latestMarketConditionsContext = "";
-let latestMarketConditionsError = "";
-let marketConditionsRequestToken = 0;
-let selectedMarketConditionsWindowMin = DEFAULT_MARKET_CONDITIONS_WINDOW_MIN;
-let marketQuotesPoller = null;
-let marketQuotesPollerStarted = false;
-let manualRefreshPendingId = null;
-let manualRefreshState = "idle";
-let manualRefreshMessage = "Refresh: idle";
-let manualRefreshCooldownEndsAtMs = 0;
-let manualRefreshCooldownTimer = null;
-let newsDrawerInstance = null;
-let currentNewsById = new Map();
-let advancedIntelligenceController = null;
-let awarenessController = null;
-const teardownHandlers = [];
+import { HotspotMap } from "./map.js";
 
 const elements = {};
-
+let newsDrawerInstance;
+let currentNewsById = new Map();
+let selectedCountries = new Set(["ALL"]);
+let currentWatchlist = [];
+const deriveArticleLevel = article => article.threatLevel
+  ? article.threatLevel[0].toUpperCase()+article.threatLevel.slice(1) : "Unrated";
+const NEWS_PLACEHOLDER_SRC = "/assets/news-placeholder.svg";
 function byId(id) {
   return document.getElementById(id);
 }
 
 function cacheElements() {
   elements.sourceModeBadge = byId("source-mode-badge");
-  elements.marketModeBadge = byId("market-mode-badge");
   elements.wsStatusBadge = byId("ws-status-badge");
   elements.lastUpdateText = byId("last-update-text");
-  elements.marketUpdatedText = byId("market-updated-text");
-  elements.marketCoverageText = byId("market-coverage-text");
-  elements.marketProviderStatusText = byId("market-provider-status-text");
   elements.newsCount = byId("news-count");
   elements.newsFeed = byId("news-feed");
-  elements.riskChart = byId("risk-chart");
-  elements.distCritical = byId("dist-critical");
-  elements.distElevated = byId("dist-elevated");
-  elements.distMonitoring = byId("dist-monitoring");
-  elements.distStable = byId("dist-stable");
   elements.countryFilterBar = byId("country-filter-bar");
-  elements.marketQuotesBody = byId("market-quotes-body");
-  elements.marketWatchlistSearchForm = byId("market-watchlist-search-form");
-  elements.marketWatchlistSearch = byId("market-watchlist-search");
-  elements.marketWatchlistSearchStatus = byId("market-watchlist-search-status");
-  elements.marketWatchlistSearchResults = byId("market-watchlist-search-results");
-  elements.marketWatchlistSelected = byId("market-watchlist-selected");
-  elements.marketWatchlistSave = byId("market-watchlist-save");
-  elements.marketWatchlistStatus = byId("market-watchlist-status");
-  elements.marketOhlcvInstrument = byId("market-ohlcv-instrument");
-  elements.marketOhlcvInterval = byId("market-ohlcv-interval");
-  elements.marketOhlcvStatus = byId("market-ohlcv-status");
-  elements.marketOhlcvCanvas = byId("market-ohlcv-chart");
-  elements.marketOhlcvOpen = byId("market-ohlcv-open");
-  elements.marketOhlcvClose = byId("market-ohlcv-close");
-  elements.marketOhlcvRange = byId("market-ohlcv-range");
-  elements.marketOhlcvChange = byId("market-ohlcv-change");
-  elements.aiMarketShell = byId("ai-market-shell");
-  elements.aiMarketList = byId("ai-market-list");
-  elements.aiCountryShell = byId("ai-country-shell");
-  elements.aiCountryList = byId("ai-country-list");
-  elements.marketConditionsInputBadge = byId("market-conditions-input-badge");
-  elements.marketConditionsUpdated = byId("market-conditions-updated");
-  elements.marketConditionsStatus = byId("market-conditions-status");
-  elements.marketConditionsWindowSelector = byId("market-conditions-window-selector");
-  elements.marketConditionsGeneral = byId("market-conditions-general");
-  elements.marketConditionsSymbols = byId("market-conditions-symbols");
-  elements.marketConditionsCountries = byId("market-conditions-countries");
-  elements.marketConditionsLimitations = byId("market-conditions-limitations");
-  elements.qualityNewsBadge = byId("quality-news-badge");
-  elements.qualityMarketBadge = byId("quality-market-badge");
-  elements.panelNews = byId("panel-news");
-  elements.panelRisk = byId("panel-risk");
-  elements.panelMarket = byId("panel-market");
-  elements.panelMarketConditions = byId("panel-market-conditions");
-  elements.panelAdvancedIntel = byId("panel-advanced-intel");
-  elements.panelSituational = byId("panel-situational");
   elements.refreshNewsBtn = byId("refresh-news-btn");
   elements.refreshNewsStatus = byId("refresh-news-status");
   elements.newsDrawer = byId("news-detail-drawer");
@@ -142,7 +29,6 @@ function cacheElements() {
   elements.newsDrawerMeta = byId("news-drawer-meta");
   elements.newsDrawerImage = byId("news-drawer-image");
   elements.newsDrawerBody = byId("news-drawer-body");
-  elements.newsDrawerAi = byId("news-drawer-ai");
   elements.newsDrawerLink = byId("news-drawer-link");
 }
 
@@ -182,6 +68,7 @@ function resolveNewsExcerpt(article = {}) {
 }
 
 function buildNewsParagraphs(article = {}) {
+  if (!demo && article.usagePolicy==='headline-only-link-out') return ['Headline only. Read the article at the source.'];
   const fullText = resolveNewsText(article);
   const paragraphs = fullText
     .split(/\n{2,}|\r\n\r\n/)
@@ -196,69 +83,15 @@ function buildNewsParagraphs(article = {}) {
   return excerpt ? [excerpt] : [];
 }
 
-function isAiVisible(ai = {}) {
-  const provider = String(ai.provider || ai.activeProvider || "none").trim().toLowerCase();
-  return ai.enabled === true && ai.mode === "visible" && !["none", "off", "disabled"].includes(provider);
-}
-
-function articleAiEntry(articleId, ai = getState().ai || {}) {
-  if (!isAiVisible(ai)) {
-    return null;
-  }
-  return ai?.articleSummaries?.[String(articleId || "")] || null;
-}
-
-function aiStatusLabel(entry = {}) {
-  if (entry.status === "ready") return "AI READY";
-  if (entry.status === "stale") return "AI STALE";
-  if (["pending", "running"].includes(entry.status)) return "AI PENDING";
-  return "AI UNAVAILABLE";
-}
-
-function renderAiEvidence(entry = {}) {
-  const evidence = (entry.provenance?.evidence || []).slice(0, 8);
-  if (!evidence.length) return "";
-  const sources = evidence.map((item) => {
-    const label = item.publisher || item.sourceName || item.articleId || "source";
-    if (item.canonicalUrl) {
-      return `<a href="${escapeHtml(item.canonicalUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`;
-    }
-    return `<span>${escapeHtml(label)}</span>`;
-  }).join(" · ");
-  return `<div class="ai-evidence-list"><strong>Evidence:</strong> ${sources}</div>`;
-}
-
-function renderArticleAiDetail(entry = null) {
-  if (!elements.newsDrawerAi) return;
-  elements.newsDrawerAi.classList.add("d-none");
-  elements.newsDrawerAi.innerHTML = "";
-  if (!entry) return;
-  elements.newsDrawerAi.classList.remove("d-none");
-  const output = entry.output;
-  if (!output) {
-    elements.newsDrawerAi.innerHTML = `<div class="ai-enrichment-label">AI analysis</div><p>${escapeHtml(aiStatusLabel(entry))}. Deterministic article data remains available above.</p>`;
-    return;
-  }
-  const developments = (output.keyDevelopments || []).map((item) => `<li>${escapeHtml(item.text)}</li>`).join("");
-  elements.newsDrawerAi.innerHTML = `
-    <div class="ai-enrichment-label">AI analysis · ${escapeHtml(entry.status)}</div>
-    <p>${escapeHtml(output.summary || "")}</p>
-    ${developments ? `<ul>${developments}</ul>` : ""}
-    ${renderAiEvidence(entry)}
-    <div class="small text-light-emphasis">Model: ${escapeHtml(entry.model || "--")} · Generated: ${escapeHtml(formatDate(entry.generatedAt))} · Uncertainty: ${escapeHtml(output.uncertainty?.level || "unknown")}</div>
-  `;
-}
-
 function openNewsDrawer(articleId = "") {
   const article = currentNewsById.get(articleId);
   if (!article || !elements.newsDrawerTitle || !elements.newsDrawerMeta || !elements.newsDrawerBody || !elements.newsDrawerLink) {
     return;
   }
 
-  const level = deriveArticleLevel(article, getState().countries || {});
-  const mentions = article.countryMentions?.length ? article.countryMentions.join(", ") : "Global";
-  const metaItems = [article.sourceName || "Unknown Source", formatDate(article.publishedAt), level, mentions, String(article.provider || "").toUpperCase()].filter(Boolean);
-  const leadImageUrl = String(article.leadImageUrl || article.imageUrl || "").trim();
+  const level = deriveArticleLevel(article);
+  const mentions = placeLabel(article);
+  const metaItems = [article.notice==='priority' && "RSS priority · headline rules", article.synthetic && "SIMULATED", article.sourceName || "Unknown Source", formatDate(article.publishedAt), level, mentions, String(article.provider || "").toUpperCase()].filter(Boolean);
 
   elements.newsDrawerTitle.textContent = String(article.title || "Headline").trim() || "Headline";
   elements.newsDrawerMeta.innerHTML = metaItems
@@ -267,261 +100,43 @@ function openNewsDrawer(articleId = "") {
   elements.newsDrawerBody.innerHTML = buildNewsParagraphs(article)
     .map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`)
     .join("");
-  renderArticleAiDetail(articleAiEntry(article.id));
 
-  if (leadImageUrl) {
-    elements.newsDrawerImage.classList.remove("d-none");
-    elements.newsDrawerImage.innerHTML = `<img src="${escapeHtml(leadImageUrl)}" alt="news lead" loading="lazy" referrerpolicy="no-referrer" />`;
-  } else {
-    elements.newsDrawerImage.classList.add("d-none");
-    elements.newsDrawerImage.innerHTML = "";
+  if (demo && article.versions?.length) {
+    const body=elements.newsDrawerBody;
+    const clock=stamp=>stamp?.slice(11,19)+' UTC';
+    const add=(parent,tag,text)=>{
+      const element=document.createElement(tag);
+      element.textContent=text;
+      parent.append(element);
+      return element;
+    };
+    body.replaceChildren();
+    add(body,'p','Editor del ejercicio · '+(article.publisherName||'desconocido')+
+      ' · Descubrimiento RSS · '+article.discovery+' · Origen citado · '+(article.citedOrigin||'desconocido'));
+    if(article.replica) add(body,'p','Réplica de la Agencia A declarada en el ejercicio. Sin corroboración independiente.');
+    for (const version of article.versions) {
+      const correction=version.reason==='correction';
+      const details=document.createElement('details');
+      details.open=true;
+      body.append(details);
+      add(details,'summary','V'+version.number+' · '+(correction?'Rectificación del ejercicio':'Publicación inicial')+
+        (version.editorialAt?' · '+clock(version.editorialAt):''));
+      add(details,'p',version.title);
+      add(details,'p','Registro en archivo · '+clock(version.observedAt)).className='text-secondary small';
+    }
+    if (article.versions.length===2) add(body,'p','Cambio de titular · La agencia rectifica el cierre del puerto e indica que sigue abierto con retrasos.');
   }
-
   elements.newsDrawerLink.href = String(article.url || "#");
   elements.newsDrawerLink.classList.toggle("disabled", !article.url);
   elements.newsDrawerLink.setAttribute("aria-disabled", article.url ? "false" : "true");
 
-  elements.newsDrawer.dataset.identity = newsIdentity(article);
-  elements.newsDrawer.dataset.articleId = String(article.id);
   newsDrawerInstance?.show();
 }
-
-function renderMarketConditionsStatus(message = "", { error = false } = {}) {
-  if (!elements.marketConditionsStatus) {
-    return;
-  }
-  elements.marketConditionsStatus.textContent = message;
-  elements.marketConditionsStatus.classList.toggle("is-error", error);
-}
-
-function renderMarketConditionsWindowSelector() {
-  if (!elements.marketConditionsWindowSelector) {
-    return;
-  }
-
-  elements.marketConditionsWindowSelector.innerHTML = `
-    <div class="chart-selector-help small text-light-emphasis">Analysis window</div>
-    <div class="chart-selector-chips" role="group" aria-label="Market conditions analysis window">
-      ${MARKET_CONDITIONS_WINDOWS.map((option) => {
-    const activeClass = option.minutes === selectedMarketConditionsWindowMin ? "active" : "";
-    const pressed = option.minutes === selectedMarketConditionsWindowMin ? "true" : "false";
-    return `<button class="chart-selector-chip ${activeClass}" type="button" data-action="set-market-conditions-window" data-window-min="${option.minutes}" aria-pressed="${pressed}">${option.label}</button>`;
-  }).join("")}
-    </div>
-  `;
-}
-
 function formatDate(value) {
   if (!value) {
     return "--";
   }
   return new Date(value).toLocaleString();
-}
-
-function formatShortTime(value) {
-  if (!value) {
-    return "--";
-  }
-  return new Date(value).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
-
-function formatMarketPrice(value) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) {
-    return "--";
-  }
-  return number.toLocaleString([], {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: Math.abs(number) < 1 ? 6 : 2
-  });
-}
-
-function formatDurationMs(value) {
-  const totalSeconds = Math.max(0, Math.round(Number(value || 0) / 1_000));
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  if (minutes <= 0) {
-    return `${seconds}s`;
-  }
-  return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
-}
-
-function formatWindowLabel(minutes) {
-  const normalized = Number(minutes || 0);
-  if (normalized >= 1440) {
-    return "24h";
-  }
-  if (normalized >= 60) {
-    return `${Math.round(normalized / 60)}h`;
-  }
-  return `${normalized}m`;
-}
-
-function normalizeMarketDataMode(mode = "synthetic") {
-  const normalized = String(mode || "").toLowerCase();
-  if (normalized === "fallback") {
-    return "synthetic";
-  }
-  if (normalized === "stale") {
-    return "stale";
-  }
-  if (["live", "web-delayed"].includes(normalized)) return "observed";
-  if (normalized === "synthetic-fallback") return "synthetic";
-  if (normalized === "router-stale" || normalized === "historical-eod") return "stale";
-  return normalized || "synthetic";
-}
-
-function marketModeLabel(mode = "synthetic") {
-  const normalized = normalizeMarketDataMode(mode);
-  if (normalized === "observed") {
-    return "OBSERVED";
-  }
-  if (normalized === "web-delayed") {
-    return "WEB DELAYED";
-  }
-  if (normalized === "historical-eod") {
-    return "EOD";
-  }
-  if (normalized === "stale") {
-    return "STALE";
-  }
-  if(["unavailable","missing","pending"].includes(normalized))return "NO DATA";
-  return "SIM";
-}
-
-function marketModeClass(mode = "synthetic") {
-  return `market-mode-${normalizeMarketDataMode(mode)}`;
-}
-
-function deriveQuoteAgeMin(quote = {}) {
-  if (Number.isFinite(quote?.quoteAgeMin)) {
-    return quote.quoteAgeMin;
-  }
-
-  const asOfTime = new Date(quote?.asOf || quote?.staleAt || 0).getTime();
-  if (!Number.isFinite(asOfTime) || asOfTime <= 0) {
-    return null;
-  }
-
-  return Math.max(0, Math.round((Date.now() - asOfTime) / 60_000));
-}
-
-function formatCompactList(values = [], fallback = "--") {
-  if (!Array.isArray(values) || !values.length) {
-    return fallback;
-  }
-  return values.join(", ");
-}
-
-function formatRemainingSeconds(totalSeconds) {
-  const seconds = Math.max(0, Math.ceil(totalSeconds));
-  const minutes = Math.floor(seconds / 60);
-  const remainder = seconds % 60;
-  return `${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`;
-}
-
-function resolveManualCooldownMs() {
-  return Math.max(0, manualRefreshCooldownEndsAtMs - Date.now());
-}
-
-function renderManualRefreshControls() {
-  if (!elements.refreshNewsBtn || !elements.refreshNewsStatus) {
-    return;
-  }
-
-  const cooldownMs = resolveManualCooldownMs();
-  let statusClass = "small text-light-emphasis";
-  let buttonLabel = "Update";
-  let disabled = false;
-  let statusText = manualRefreshMessage || "Refresh: idle";
-
-  if (manualRefreshState === "loading") {
-    statusClass = "small refresh-status-loading";
-    buttonLabel = "Updating";
-    statusText = "Refresh: in progress...";
-    disabled = true;
-  } else if (cooldownMs > 0) {
-    statusClass = "small refresh-status-cooldown";
-    buttonLabel = "Cooldown";
-    statusText = `Refresh: cooldown ${formatRemainingSeconds(cooldownMs / 1_000)}`;
-    disabled = true;
-  } else if (manualRefreshState === "ok") {
-    statusClass = "small refresh-status-ok";
-  } else if (manualRefreshState === "error") {
-    statusClass = "small refresh-status-error";
-  }
-
-  elements.refreshNewsBtn.textContent = buttonLabel;
-  elements.refreshNewsBtn.disabled = disabled;
-  elements.refreshNewsStatus.className = statusClass;
-  elements.refreshNewsStatus.textContent = statusText;
-}
-
-function setManualRefreshState(state, message) {
-  manualRefreshState = state;
-  manualRefreshMessage = message || manualRefreshMessage;
-  renderManualRefreshControls();
-}
-
-function startManualRefreshCooldown(ms) {
-  const durationMs = Number(ms);
-  if (!Number.isFinite(durationMs) || durationMs <= 0) {
-    return;
-  }
-
-  manualRefreshCooldownEndsAtMs = Date.now() + durationMs;
-  clearInterval(manualRefreshCooldownTimer);
-  manualRefreshCooldownTimer = setInterval(() => {
-    if (resolveManualCooldownMs() <= 0) {
-      clearInterval(manualRefreshCooldownTimer);
-      manualRefreshCooldownTimer = null;
-      if (manualRefreshState === "idle") {
-        setManualRefreshState("idle", "Refresh: idle");
-      } else {
-        renderManualRefreshControls();
-      }
-      return;
-    }
-    renderManualRefreshControls();
-  }, 1_000);
-}
-
-function resolveRetryAfterMs(error) {
-  const fromDetails = Number(error?.details?.retryAfterMs);
-  if (Number.isFinite(fromDetails) && fromDetails > 0) {
-    return fromDetails;
-  }
-
-  const fromHeader = Number(error?.retryAfterSec);
-  if (Number.isFinite(fromHeader) && fromHeader > 0) {
-    return fromHeader * 1_000;
-  }
-
-  return 0;
-}
-
-function syncManualRefreshFromMeta(meta = {}) {
-  const refreshStatus = meta?.refreshStatus || {};
-  const lastRefreshId = refreshStatus.lastRefreshId || null;
-
-  if (manualRefreshPendingId && refreshStatus.inProgress && lastRefreshId === manualRefreshPendingId) {
-    setManualRefreshState("loading", "Refresh: in progress...");
-    return;
-  }
-
-  if (manualRefreshPendingId && !refreshStatus.inProgress && lastRefreshId === manualRefreshPendingId) {
-    manualRefreshPendingId = null;
-    const suffix = refreshStatus.lastCompletedAt ? ` (${formatShortTime(refreshStatus.lastCompletedAt)})` : "";
-    setManualRefreshState("ok", `Refresh: completed${suffix}`);
-    return;
-  }
-
-  if (manualRefreshState === "loading" && !refreshStatus.inProgress && !manualRefreshPendingId) {
-    setManualRefreshState("idle", "Refresh: idle");
-    return;
-  }
-
-  renderManualRefreshControls();
 }
 
 function wsBadgeClass(status) {
@@ -537,14 +152,8 @@ function wsBadgeClass(status) {
   return "text-bg-secondary";
 }
 
-function sourceBadgeClass(mode) {
-  if (mode === "disabled") {
-    return "text-bg-secondary";
-  }
-  return mode === "live" ? "text-bg-success" : "text-bg-warning";
-}
-
 function qualityBadgeClass(mode) {
+  if (mode === "mentions") return "text-bg-secondary";
   if (mode === "disabled") {
     return "badge-data-disabled";
   }
@@ -556,20 +165,6 @@ function qualityBadgeClass(mode) {
   }
   return "badge-data-fallback";
 }
-
-function levelBadgeClass(level) {
-  if (level === "Critical") {
-    return "badge-level-critical";
-  }
-  if (level === "Elevated") {
-    return "badge-level-elevated";
-  }
-  if (level === "Monitoring") {
-    return "badge-level-monitoring";
-  }
-  return "badge-level-stable";
-}
-
 function newsLevelClass(level) {
   if (level === "Critical") {
     return "news-level-critical";
@@ -601,50 +196,6 @@ function intersectsCountries(mentions = [], countriesSet) {
   return mentions.some((iso2) => countriesSet.has(iso2));
 }
 
-function filterStateBySelection(state) {
-  if (selectedIncludesAll()) {
-    return state;
-  }
-
-  const countriesSet = new Set(activeCountryList());
-  const filteredNews = state.news.filter((article) => intersectsCountries(article.countryMentions || [], countriesSet));
-  const filteredCountries = Object.fromEntries(
-    Object.entries(state.countries || {}).filter(([iso2]) => countriesSet.has(iso2))
-  );
-  const filteredInsights = state.insights.filter((insight) => countriesSet.has(insight.iso2));
-  const filteredImpactItems = (state.impact?.items || []).filter((item) =>
-    intersectsCountries(item.linkedCountries || [], countriesSet)
-  );
-
-  return {
-    ...state,
-    news: filteredNews,
-    countries: filteredCountries,
-    insights: filteredInsights,
-    impact: {
-      ...(state.impact || {}),
-      items: filteredImpactItems
-    }
-  };
-}
-
-function deriveArticleLevel(article) {
-  return ({critical:"Critical", elevated:"Elevated", monitoring:"Monitoring", low:"Stable"})[article.threatLevel] || "Unknown";
-}
-
-function setPanelMode(panel, mode) {
-  if (!panel) {
-    return;
-  }
-  panel.classList.remove("panel-fallback", "panel-mixed");
-  if (mode === "fallback") {
-    panel.classList.add("panel-fallback");
-  }
-  if (mode === "mixed") {
-    panel.classList.add("panel-mixed");
-  }
-}
-
 function setQualityBadge(element, label, quality = {}) {
   if (!element) {
     return;
@@ -655,76 +206,7 @@ function setQualityBadge(element, label, quality = {}) {
   element.textContent = `${label}: ${mode}${suffix}`;
   element.title = quality.reason || "";
 }
-
-function renderMeta(meta, market, pipeline = {}) {
-  const stages=Object.entries(pipeline).filter(([,s])=>s.enabled!==false);
-  const priority=["blocked","failed","degraded","stale","running","queued"];
-  const affected=priority.map(status=>stages.find(([,s])=>s.status===status)).find(Boolean);
-  const badge=byId("pipeline-status-badge");
-  if(badge){badge.className=`badge ${affected&&["blocked","failed"].includes(affected[1].status)?"text-bg-danger":affected||!stages.length?"text-bg-warning":"text-bg-success"}`;
-    badge.textContent=affected?`Pipeline: ${affected[1].status} (${affected[0]})`:stages.length?"Pipeline: completed":"Pipeline: awaiting data";
-    badge.title=affected?affected[1].errorCode || affected[1].reason || "":"";
-  }
-  elements.sourceModeBadge.className = `badge ${sourceBadgeClass(meta.sourceMode)}`;
-  elements.sourceModeBadge.textContent = `Source: ${meta.sourceMode}`;
-
-  elements.marketModeBadge.className = `badge ${sourceBadgeClass(market.sourceMode)}`;
-  const sessionLabel = market.session?.open ? "open" : market.session?.state || "closed";
-  const dataLabel = market.sourceMode || "fallback";
-  const offHoursPaused = !market.session?.open
-    && market.sourceMeta?.upstreamPaused === true
-    && market.sourceMeta?.pauseReason === "offhours-skip";
-  elements.marketModeBadge.textContent = offHoursPaused
-    ? `Market: session ${sessionLabel} | provider paused by policy`
-    : `Market: session ${sessionLabel} | data ${dataLabel}`;
-  elements.marketModeBadge.title = [
-    `session: ${market.session?.state || "--"}`,
-    `data: ${dataLabel}`,
-    `upstreamPaused: ${market.sourceMeta?.upstreamPaused === true ? "yes" : "no"}`,
-    `providerScore: ${Number.isFinite(Number(market.sourceMeta?.providerScore)) ? Number(market.sourceMeta.providerScore) : "--"}`,
-    `latency: ${Number.isFinite(Number(market.sourceMeta?.providerLatencyMs)) ? `${Number(market.sourceMeta.providerLatencyMs)}ms` : "--"}`,
-    `revision: ${market.revision || "--"}`
-  ].join(" | ");
-
-  elements.lastUpdateText.textContent = `Last update: ${formatDate(meta.lastRefreshAt)}`;
-  elements.marketUpdatedText.textContent =
-    market.sourceMode === "disabled"
-      ? "Quotes: market disabled"
-      : `Quotes: ${formatDate(market.updatedAt)}${market.revision ? ` | rev ${String(market.revision).slice(0, 8)}` : ""}`;
-  if (elements.marketCoverageText) {
-    const coverage = market.coverageByMode || market.sourceMeta?.coverageByMode || {};
-    const pausedSuffix =
-      market.sourceMeta?.upstreamPaused === true
-        ? ` | upstream paused${market.sourceMeta?.pauseReason ? ` (${String(market.sourceMeta.pauseReason)})` : ""}`
-        : "";
-    elements.marketCoverageText.textContent =
-      market.sourceMode === "disabled"
-        ? "Coverage: market disabled"
-        : `Coverage: ${coverage.live || 0} live / ${coverage.webDelayed || 0} web delayed / ${coverage.historicalEod || 0} EOD / ${coverage.routerStale || 0} stale cache / ${coverage.syntheticFallback || 0} sim${pausedSuffix}`;
-  }
-
-  const dq = meta.dataQuality || {};
-  setQualityBadge(elements.qualityNewsBadge, "News", dq.news || {});
-  const ingestion = meta.sourceMeta?.rssIngestion;
-  if (ingestion?.active === false) {
-    elements.qualityNewsBadge.textContent = "News: stored";
-    elements.qualityNewsBadge.className = "badge text-bg-secondary";
-    if ((getState().news || []).every(a=>a.provider === "rss")) elements.sourceModeBadge.textContent = "Source: stored";
-  }
-  setQualityBadge(elements.qualityMarketBadge, "Market", dq.market || {});
-
-  setPanelMode(elements.panelNews, dq.news?.mode || "fallback");
-  setPanelMode(elements.panelRisk, dq.news?.mode || "fallback");
-  setPanelMode(elements.panelMarket, dq.market?.mode || "fallback");
-  setPanelMode(elements.panelSituational, dq.news?.mode || "fallback");
-}
-
 function renderCountryFilters() {
-  if (!currentWatchlist.length) {
-    elements.countryFilterBar.innerHTML =
-      '<span class="small text-light-emphasis">Countries loading...</span>';
-    return;
-  }
 
   const selectedList = activeCountryList().filter((iso2) => currentWatchlist.includes(iso2));
   const allSelected = selectedIncludesAll();
@@ -764,52 +246,6 @@ function renderCountryFilters() {
     </div>
   `;
 }
-
-function marketOperationLabel(queue = {}, operation) {
-  const metrics = queue.operations?.[operation] || {};
-  const cooldownMs = Number(queue.cooldowns?.[operation] || 0);
-  if (cooldownMs > 0) {
-    const code = metrics.lastError?.status || metrics.lastError?.code || 429;
-    return `${operation} limited ${Math.max(1, Math.ceil(cooldownMs / 1_000))}s (${code})`;
-  }
-  const failedAt = metrics.lastFailureAt ? Date.parse(metrics.lastFailureAt) : NaN;
-  const successAt = metrics.lastSuccessAt ? Date.parse(metrics.lastSuccessAt) : NaN;
-  if (metrics.lastError && (!Number.isFinite(successAt) || failedAt > successAt)) {
-    return `${operation} error ${metrics.lastError.status || metrics.lastError.code || "unknown"}`;
-  }
-  if (metrics.lastSuccessAt) return `${operation} ready`;
-  return `${operation} idle`;
-}
-
-function renderMarketProviderStatus(payload = {}) {
-  if (!elements.marketProviderStatusText) return;
-  const diagnostics = payload.diagnostics || {};
-  const queue = diagnostics.client?.queue || {};
-  const search = diagnostics.search?.last || null;
-  const searchSuffix = search
-    ? ` | last lookup ${search.source || "--"}${search.degraded ? " (degraded)" : ""}: ${Number(search.resultCount || 0)} result(s)`
-    : "";
-  const policySuffix = payload.upstreamPaused
-    ? ` | scheduled quotes paused${payload.pauseReason ? ` (${payload.pauseReason})` : ""}`
-    : "";
-  elements.marketProviderStatusText.textContent = [
-    `Yahoo transport: ${diagnostics.transport || "server-library"}`,
-    marketOperationLabel(queue, "search"),
-    marketOperationLabel(queue, "quote"),
-    marketOperationLabel(queue, "chart")
-  ].join(" | ") + searchSuffix + policySuffix;
-}
-
-function startMarketProviderPolling() {
-  if (marketProviderPoller) return;
-  marketProviderPoller = new SmartPollLoop({ intervalMs:15_000, hiddenIntervalMs:90_000,
-    task:signal=>api.getMarketProviderStatus({signal}),
-    onData:renderMarketProviderStatus,
-    onError:error=>{ if(elements.marketProviderStatusText) elements.marketProviderStatusText.textContent=`Yahoo transport diagnostics unavailable: ${error.message}`; }
-  });
-  marketProviderPoller.start();
-}
-
 function handleFilterClick(event) {
   const button = event.target.closest("[data-country]");
   if (!button) {
@@ -835,7 +271,7 @@ function handleFilterClick(event) {
   }
 
   if (!selectedCountries.size) {
-    selectedCountries = new Set(currentWatchlist);
+    selectedCountries = new Set(["ALL"]);
   }
 
   renderCountryFilters();
@@ -867,1163 +303,280 @@ function handleCountryPickerChange(event) {
   }
 
   if (!selectedCountries.size) {
-    selectedCountries = new Set(currentWatchlist);
+    selectedCountries = new Set(["ALL"]);
   }
 
   renderCountryFilters();
   requestFilteredSnapshot();
 }
+function renderNews(news = []) {
+  const ordered = [...news].sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
+  elements.newsCount.textContent = `${ordered.length} items`;
+  currentNewsById = new Map(ordered.map((article) => [String(article.id), article]));
 
-function showAllCountries() {
-  selectedCountries = new Set(["ALL"]);
-  renderCountryFilters();
-  requestFilteredSnapshot();
-}
-
-function handleActionClick(event) {
-  const trigger = event.target.closest("[data-action]");
-  if (!trigger) {
+  if (!ordered.length) {
+    elements.newsFeed.innerHTML = '<div class="p-3 small text-light-emphasis">No news available.</div>';
     return;
   }
 
-  if (trigger.dataset.action === "show-all-countries") {
-    event.preventDefault();
-    showAllCountries();
-    return;
-  }
+  elements.newsFeed.innerHTML = ordered
+    .slice(0, pageLimit)
+    .map((article) => {
+      const level = deriveArticleLevel(article);
+      const mentions = placeLabel(article);
+      const title = String(article.title || "").trim() || "Untitled headline";
+      const description = article.usagePolicy==='headline-only-link-out' ? '' : resolveNewsExcerpt(article);
+      const thumbnail = `<img class="news-thumb news-thumb-placeholder news-thumb-fallback" src="${NEWS_PLACEHOLDER_SRC}" alt="No image" loading="lazy" />`;
+      const flag = article.synthetic ? '<span class="news-flag">SIMULATED</span>'
+        : article.notice==='priority' ? '<span class="news-flag" title="Headline matched elevated or critical relevance rules">RSS ALERT</span>'
+        : article.notice==='new' ? '<span class="news-meta-pill">NEW</span>' : "";
+      const provider = String(article.provider || "").toUpperCase() || "RSS";
 
-  if (trigger.dataset.action === "open-news") {
-    event.preventDefault();
-    openNewsDrawer(trigger.dataset.newsId);
-    return;
-  }
-
-  if (trigger.dataset.action === "set-market-conditions-window") {
-    event.preventDefault();
-    const windowMin = Number.parseInt(trigger.dataset.windowMin || "", 10);
-    if (MARKET_CONDITIONS_WINDOW_MINUTES.has(windowMin) && windowMin !== selectedMarketConditionsWindowMin) {
-      selectedMarketConditionsWindowMin = windowMin;
-      renderMarketConditionsWindowSelector();
-      refreshMarketConditions();
-    }
-  }
-}
-
-const dashboardController = new AbortController();
-let wsConnected=false, wsHasSnapshot=false, fallbackFailures=0, newsFallback=null, newsTransportToken=0;
-const newsOptions={q:'',severity:'',order:'critical',page:1,pageSize:DEFAULT_LIVE_NEWS_LIMIT,windowHours:36};
-let baseline=null;
-try { baseline=JSON.parse(sessionStorage.getItem('ogid-news-baseline') || 'null'); } catch {}
-const newsTracker=new NewsSelectionTracker({baseline});
-const pendingNews=new Set(), updatedNews=new Set(), rowNodes=new Map(), renderedArticles=new Map();
-let olderNews=null, olderRequestToken=0;
-let visibleNewsOrder=[], forceNewsRender=false, lastNewsRenderKey='';
-
-function safeFeedInsertion(){
-  return elements.newsFeed.scrollTop < 40 && !document.activeElement?.closest('.news-item') && !elements.newsDrawer?.classList.contains('show');
-}
-function observeNewsSelection(state){
-  // Sólo revisiones del conjunto seleccionado completo, antes de filtros/paginación.
-  if(!state.meta?.newsRevision) return;
-  const change=newsTracker.observe(state.news||[],state.meta.newsRevision);
-  for(const id of change.newIds)pendingNews.add(id);
-  for(const id of change.updatedIds)updatedNews.add(id);
-  for (const set of [pendingNews, updatedNews]) while (set.size > 10000) set.delete(set.values().next().value);
-  if(change.newIds.length){byId('news-announcement').textContent=`${change.newIds.length} noticias nuevas seleccionadas`;}
-  if(change.newIds.length||change.updatedIds.length){try{sessionStorage.setItem('ogid-news-baseline',JSON.stringify(newsTracker.baseline()));}catch{}}
-  const button=byId('news-new-button');button.hidden=!pendingNews.size;button.textContent=`${pendingNews.size} noticias nuevas`;
-  const ingestion=state.meta?.sourceMeta?.rssIngestion||{};
-  const successes=(ingestion.feedStatus||[]).map(f=>f.lastSuccessAt).filter(Boolean).sort();
-  const success=ingestion.lastSuccessAt||successes.at(-1);
-  byId('news-ingestion-status').textContent=`Ingestión: ${ingestion.active===false?'parada':ingestion.availability||'sin datos'} · Último éxito: ${success?formatDate(success):'--'}`;
-}
-function newsRowMarkup(article,ai){
-  const identity=newsIdentity(article),level=deriveArticleLevel(article);
-  const image=String(article.leadImageUrl||article.imageUrl||'');
-  const safeImage=/^https?:\/\//i.test(image)?image:'';
-  const source=/^https?:\/\//i.test(article.url||'')?`<a class="news-source-link" href="${escapeHtml(article.url)}" target="_blank" rel="noopener noreferrer">Fuente ↗</a>`:'';
-  const entry=articleAiEntry(article.id,ai);
-  const quality=article.publishedAtQuality||article.provenance?.publishedAtQuality||'missing';
-  const date=article.publishedAt?formatDate(article.publishedAt):`Fecha fuente ${quality}`;
-  return `<img class="news-thumb${safeImage?'':' news-thumb-placeholder news-thumb-fallback'}" src="${escapeHtml(safeImage||NEWS_PLACEHOLDER_SRC)}" alt="${safeImage?'Imagen de la noticia':'OGID: imagen no disponible'}" loading="lazy" referrerpolicy="no-referrer" />
-    <div class="news-content"><div class="news-row-heading"><h3><button class="news-title-button" type="button" data-action="open-news" data-news-id="${escapeHtml(article.id)}">${escapeHtml(article.title||'Untitled headline')}</button></h3>
-    ${pendingNews.has(identity)?'<span class="news-new-marker">Nueva</span>':updatedNews.has(identity)?'<span class="news-updated-marker">Actualizada</span>':''}</div>
-    <p class="news-item-excerpt">${escapeHtml(resolveNewsExcerpt(article))}</p>
-    <div class="news-item-footer"><div class="news-item-meta">
-      <span class="news-publisher">${escapeHtml(article.publisher||article.sourceName||'Unknown publisher')}</span>
-      <time datetime="${escapeHtml(article.publishedAt||'')}">${escapeHtml(date)}</time>
-      <span class="news-meta-pill" title="${escapeHtml(article.severityOrigin||'unknown')}">${escapeHtml(level)}</span>
-      <span>${escapeHtml((article.countryMentions||[]).join(' · ')||'Global')}</span>
-      ${(article.topicTags||[]).slice(0,3).map(tag=>`<span class="news-topic">${escapeHtml(tag)}</span>`).join('')}
-      ${article.provenance?.sourceType==='generated_search'?'<span>Búsqueda RSS</span>':''}
-      ${article.provenance?.stale||article.dataMode==='stale'?'<span>Stale</span>':''}
-      ${article.synthetic?'<span class="news-flag">SIMULATED</span>':''}
-      ${entry?`<span class="news-ai-badge">${escapeHtml(aiStatusLabel(entry))}</span>`:''}
-    </div><div class="news-card-actions"><button class="btn btn-sm btn-outline-info" type="button" data-action="open-news" data-news-id="${escapeHtml(article.id)}">Open brief</button>${source}</div></div></div>`;
-}
-function renderNews(news=[],countries={},ai={}){
-  if (newsOptions.windowHours === 0 && olderNews) news=olderNews;
-  const page=filterNews(news,newsOptions);
-  if(newsOptions.page>page.pages){newsOptions.page=page.pages;return renderNews(news,countries,ai);}
-  currentNewsById=new Map(news.map(a=>[String(a.id),a]));
-  // Resolver el drawer por identidad aunque el proveedor cambie su alias externo.
-  if(elements.newsDrawer?.classList.contains('show')){
-    const identity=elements.newsDrawer.dataset.identity;
-    const article=news.find(a=>newsIdentity(a)===identity);
-    if(article){
-      currentNewsById.set(String(elements.newsDrawer.dataset.articleId),article);
-      elements.newsDrawerTitle.textContent=article.title || "Headline";
-      const revision=newsContentRevision(article);
-      if(elements.newsDrawerBody.dataset.revision!==revision){const scroll=elements.newsDrawerBody.scrollTop;elements.newsDrawerBody.innerHTML=buildNewsParagraphs(article).map(p=>`<p>${escapeHtml(p)}</p>`).join("");elements.newsDrawerBody.dataset.revision=revision;elements.newsDrawerBody.scrollTop=scroll;}
-      renderArticleAiDetail(articleAiEntry(article.id,ai));
-    }
-  }
-  elements.newsCount.textContent=`${page.total} items`;
-  byId('news-page').textContent=`Página ${newsOptions.page} de ${page.pages}`;
-  byId('news-prev').disabled=newsOptions.page<=1;byId('news-next').disabled=newsOptions.page>=page.pages;
-  const canReorder=forceNewsRender||!visibleNewsOrder.length||safeFeedInsertion();
-  let ordered=page.items;
-  if(!canReorder){const byIdentity=new Map(news.map(a=>[newsIdentity(a),a]));ordered=visibleNewsOrder.map(id=>byIdentity.get(id)||renderedArticles.get(id)).filter(Boolean);}
-  for (const article of ordered) currentNewsById.set(String(article.id), article);
-  const renderKey=JSON.stringify(ordered.map(a=>[newsIdentity(a),newsContentRevision(a),articleAiEntry(a.id,ai)?.updatedAt||articleAiEntry(a.id,ai)?.status,pendingNews.has(newsIdentity(a)),updatedNews.has(newsIdentity(a))]));
-  if(renderKey===lastNewsRenderKey&&!forceNewsRender)return;
-  lastNewsRenderKey=renderKey;
-  if(!ordered.length){
-    for(const node of rowNodes.values())node.remove();rowNodes.clear();renderedArticles.clear();visibleNewsOrder=[];
-    let empty=elements.newsFeed.querySelector('.news-empty');if(!empty){empty=document.createElement('p');empty.className='news-empty p-3 small text-light-emphasis';elements.newsFeed.append(empty);}empty.textContent='No hay noticias seleccionadas para estos filtros. La ingestión continúa en segundo plano.';
-    forceNewsRender=false;return;
-  }
-  elements.newsFeed.querySelector('.news-empty')?.remove();
-  const active=document.activeElement, keep=new Set(ordered.map(newsIdentity));
-  for(const [id,node] of rowNodes)if(!keep.has(id)){node.remove();rowNodes.delete(id);renderedArticles.delete(id);}
-  ordered.forEach((article,index)=>{
-    const id=newsIdentity(article);renderedArticles.set(id,article);let node=rowNodes.get(id);
-    const isNew=!node;
-    if(!node){node=document.createElement('article');node.dataset.newsIdentity=id;rowNodes.set(id,node);}
-    const markup=newsRowMarkup(article,ai),revision=newsContentRevision(article)+JSON.stringify(articleAiEntry(article.id,ai))+pendingNews.has(id)+updatedNews.has(id);
-    node.className=`news-item ${newsLevelClass(deriveArticleLevel(article))}${isNew&&pendingNews.has(id)?' news-arrival':''}`;
-    if(node.dataset.revision!==revision&&(!node.contains(active)||forceNewsRender)){node.innerHTML=markup;node.dataset.revision=revision;}
-    if(canReorder&&elements.newsFeed.children[index]!==node)elements.newsFeed.insertBefore(node,elements.newsFeed.children[index]||null);
-  });
-  visibleNewsOrder=ordered.map(newsIdentity);forceNewsRender=false;
-}
-function bindNewsControls(){
-  elements.newsFeed.addEventListener("error", event => {
-    const image = event.target;
-    if (image.matches?.("img.news-thumb") && !image.classList.contains("news-thumb-fallback")) {
-      image.classList.add("news-thumb-fallback"); image.alt = "OGID: imagen no disponible"; image.src = NEWS_PLACEHOLDER_SRC;
-    }
-  }, { capture:true, signal:dashboardController.signal });
-  const update=()=>{newsOptions.q=byId('news-search').value;newsOptions.order=byId('news-order').value;newsOptions.severity=byId('news-severity').value;newsOptions.windowHours=Number(byId('news-window').value);newsOptions.page=1;forceNewsRender=true;renderDashboard(getState());
-    if(newsOptions.windowHours===0){const token=++olderRequestToken;api.getNews({countries:"ALL",limit:500,includeOlder:1,order:newsOptions.order,q:newsOptions.q||undefined},{signal:dashboardController.signal}).then(data=>{if(token===olderRequestToken){olderNews=data.news||[];forceNewsRender=true;renderDashboard(getState());}}).catch(error=>{byId('news-ingestion-status').textContent=`Archivo no disponible: ${error.message}`;});}
-    else { olderRequestToken++; olderNews=null; }
-  };
-  for(const id of ['news-order','news-severity','news-window'])byId(id).addEventListener('change',update,{signal:dashboardController.signal});
-  byId('news-search').addEventListener('input',update,{signal:dashboardController.signal});
-  byId('news-prev').addEventListener('click',()=>{newsOptions.page--;forceNewsRender=true;renderDashboard(getState());},{signal:dashboardController.signal});
-  byId('news-next').addEventListener('click',()=>{newsOptions.page++;forceNewsRender=true;renderDashboard(getState());},{signal:dashboardController.signal});
-  byId('news-new-button').addEventListener('click',()=>{newsOptions.page=1;forceNewsRender=true;renderDashboard(getState());elements.newsFeed.scrollTo({top:0,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});pendingNews.clear();updatedNews.clear();lastNewsRenderKey='';renderDashboard(getState());},{signal:dashboardController.signal});
-}
-
-function distributionFromCountries(countries) {
-  const totals = {
-    Critical: 0,
-    Elevated: 0,
-    Monitoring: 0,
-    Stable: 0
-  };
-
-  for (const country of Object.values(countries || {})) {
-    totals[country.level] += 1;
-  }
-  return totals;
-}
-
-function renderDistribution(countries) {
-  const totals = distributionFromCountries(countries);
-  elements.distCritical.textContent = `Critical: ${totals.Critical}`;
-  elements.distElevated.textContent = `Elevated: ${totals.Elevated}`;
-  elements.distMonitoring.textContent = `Monitoring: ${totals.Monitoring}`;
-  elements.distStable.textContent = `Stable: ${totals.Stable}`;
-}
-
-function chartAxesOptions() {
-  return {
-    x: {
-      ticks: { color: "#e1eefc", maxTicksLimit: 8 },
-      grid: { color: "rgba(151, 169, 190, 0.2)" },
-      border: { color: "rgba(151, 169, 190, 0.26)" }
-    },
-    y: {
-      beginAtZero: true,
-      ticks: { color: "#e1eefc" },
-      grid: { color: "rgba(151, 169, 190, 0.22)" },
-      border: { color: "rgba(151, 169, 190, 0.26)" }
-    }
-  };
-}
-
-function initRiskChart() {
-  riskChart = new Chart(elements.riskChart.getContext("2d"), {
-    type: "bar",
-    data: {
-      labels: [],
-      datasets: [
-        {
-          label: "Risk Score",
-          data: [],
-          backgroundColor: [],
-          borderRadius: 6,
-          borderSkipped: false
-        }
-      ]
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      animation: false,
-      plugins: { legend: { display: false } },
-      scales: chartAxesOptions()
-    }
-  });
-}
-
-function renderRiskChart(countries) {
-  const topCountries = Object.values(countries || {})
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 10);
-
-  riskChart.data.labels = topCountries.map((country) => `${country.iso2} ${country.country}`);
-  riskChart.data.datasets[0].data = topCountries.map((country) => country.score);
-  riskChart.data.datasets[0].backgroundColor = topCountries.map((country) => getLevelColor(country.level));
-  riskChart.update();
-}
-
-function formatConditionMetric(value, { digits = 1, suffix = "", signed = false } = {}) {
-  if (value === null || value === undefined || !Number.isFinite(Number(value))) {
-    return "--";
-  }
-  const number = Number(value);
-  const prefix = signed && number > 0 ? "+" : "";
-  return `${prefix}${number.toFixed(digits)}${suffix}`;
-}
-
-function marketConditionAvailabilityView(symbol) {
-  const availability = symbol.availability || {};
-  const details = availabilityReasonDetails(availability.primaryReason, { analyzable: availability.analyzable });
-  const statusClass = details.code || "available";
-  const retainedScore = symbol.operabilityScore !== null || symbol.directionScore !== null;
-  const messageParts = [];
-  if (details.code) messageParts.push(details.message);
-  if (details.code === "stale_local_data" && retainedScore) {
-    messageParts.push("Retained scores remain visible but cannot be presented as favorable conditions.");
-  } else if (!availability.analyzable && retainedScore) {
-    messageParts.push("Displayed values are retained from the latest eligible observations.");
-  }
-  if (availability.availableClosedCandles !== null) {
-    messageParts.push(`${availability.availableClosedCandles} of ${availability.requiredClosedCandles} required closed candles are available.`);
-  }
-  if (details.code === "stale_local_data" && availability.lastCandleAt) {
-    messageParts.push(`Last local candle: ${formatDate(availability.lastCandleAt)}.`);
-  }
-  if (details.code === "stale_local_data" && availability.expectedLatestCandleAt) {
-    messageParts.push(`Expected coverage through: ${formatDate(availability.expectedLatestCandleAt)}.`);
-  }
-  if (availability.ingestionState === "unsupported") {
-    messageParts.push("Automatic 5-minute ingestion is not supported for this session policy.");
-  } else if (availability.ingestionState === "disabled") {
-    messageParts.push("Scheduled intraday ingestion is disabled.");
-  } else if (availability.ingestionState === "not_scheduled") {
-    messageParts.push("This instrument is not scheduled for intraday collection.");
-  } else if (availability.ingestionState === "queued") {
-    messageParts.push("Intraday acquisition is queued and will resume when provider capacity is available.");
-  } else if (availability.ingestionState === "pending_bootstrap") {
-    messageParts.push("The initial local 5-minute history is being prepared.");
-  } else if (availability.ingestionState === "provider_cooldown") {
-    messageParts.push("The provider cooldown is temporary; retained local data remains the only analysis input.");
-  } else if (availability.ingestionState === "session_policy_partial") {
-    messageParts.push("Session-aware freshness checks are provisional for this instrument.");
-  }
-  if (availability.nextEligibleAt) {
-    const nextEligibleLabel = availability.ingestionState === "provider_cooldown" ? "Next provider attempt" : "Next eligible session";
-    messageParts.push(`${nextEligibleLabel}: ${formatDate(availability.nextEligibleAt)}.`);
-  }
-  return {
-    className: statusClass,
-    label: details.label,
-    message: messageParts.join(" "),
-    unavailableAria: `${symbol.ticker} score unavailable. ${details.message}`
-  };
-}
-
-function renderMarketConditionsGeneral(snapshot) {
-  const score = snapshot.market.stabilityScore;
-  const band = snapshot.market.band;
-  const scoreEmpty = score === null;
-  const scoreStyle = scoreEmpty ? "" : ` style="--gauge-value: ${score}"`;
-  const coverage = snapshot.quality.coveragePct === null ? "--" : `${Math.round(snapshot.quality.coveragePct)}%`;
-  const latestNewsAge = snapshot.quality.latestNewsAgeMin === null ? "--" : `${Math.round(snapshot.quality.latestNewsAgeMin)}m`;
-  const latestCandleAge = snapshot.quality.latestCandleAgeMin === null ? "--" : `${Math.round(snapshot.quality.latestCandleAgeMin)}m`;
-  const sourceLabels = snapshot.sourceSummary
-    .map((entry) => {
-      if (typeof entry === "string") return entry;
-      const label = entry?.sourceName || entry?.provider || entry?.source || "source";
-      const count = Number.isFinite(Number(entry?.count)) ? ` (${Number(entry.count)})` : "";
-      return `${label}${count}`;
-    })
-    .filter(Boolean)
-    .slice(0, 5);
-  const factorHtml = snapshot.market.components.length
-    ? snapshot.market.components.map((component) => `
-      <div class="market-condition-factor">
-        <div class="market-condition-factor-head">
-          <strong>${escapeHtml(component.label)}</strong>
-          <strong>${escapeHtml(scoreDisplay(component.score))}</strong>
-        </div>
-        <div class="market-condition-factor-track" aria-hidden="true"><span style="--factor-value: ${component.score ?? 0}"></span></div>
-        ${component.summary ? `<div class="market-condition-meta mt-1">${escapeHtml(component.summary)}</div>` : ""}
-      </div>
-    `).join("")
-    : renderEmptyStateCard("No factor breakdown is available for this window.");
-  const driverHtml = snapshot.market.drivers.length
-    ? snapshot.market.drivers.map((driver) => `
-      <div class="market-condition-driver">
-        <strong>${escapeHtml(driver.label)}</strong>
-        <div class="market-condition-meta mt-1">Direction: ${escapeHtml(driver.direction)}${driver.evidenceCount === null ? "" : ` | evidence: ${driver.evidenceCount}`}</div>
-      </div>
-    `).join("")
-    : "";
-
-  elements.marketConditionsGeneral.innerHTML = `
-    <div class="market-condition-score-row">
-      <div class="market-condition-donut band-${escapeHtml(band)} ${scoreEmpty ? "is-empty" : ""}"${scoreStyle} role="img" aria-label="${escapeHtml(scoreAriaLabel("Market stability", score, band))}">
-        <div class="market-condition-donut-content"><strong>${escapeHtml(scoreDisplay(score))}</strong><span>stability index</span></div>
-      </div>
-      <div class="market-condition-band">
-        <strong>${escapeHtml(band)}</strong>
-        <span>Coverage ${escapeHtml(coverage)}</span>
-        <span>News age ${escapeHtml(latestNewsAge)}</span>
-        <span>Candle age ${escapeHtml(latestCandleAge)}</span>
-        <span>Window ${escapeHtml(snapshot.window.label)}</span>
-        <span>Bars ${escapeHtml(snapshot.window.indicatorInterval || "--")}</span>
-      </div>
-    </div>
-    ${sourceLabels.length ? `<div class="market-condition-meta">Top sources: ${escapeHtml(sourceLabels.join(", "))}</div>` : ""}
-    <div class="market-condition-factor-list">${factorHtml}</div>
-    ${driverHtml ? `<div class="market-condition-driver-list">${driverHtml}</div>` : ""}
-  `;
-}
-
-function renderMarketConditionSymbol(symbol) {
-  const operabilityEmpty = symbol.operabilityScore === null;
-  const directionEmpty = symbol.directionScore === null || !symbol.pressure;
-  const availabilityView = marketConditionAvailabilityView(symbol);
-  const operabilityStyle = operabilityEmpty ? "" : ` style="--gauge-value: ${symbol.operabilityScore}"`;
-  const subtitle = [symbol.displayName !== symbol.ticker ? symbol.displayName : "", symbol.sector, symbol.assetType]
-    .filter(Boolean)
-    .join(" | ");
-  const drivers = symbol.drivers.length
-    ? `<div class="market-condition-driver-pills">${symbol.drivers.map((driver) => {
-      const strength = driver.strength === null ? "" : ` ${Math.round(Math.abs(driver.strength))}`;
-      return `<span class="driver-pill">${escapeHtml(driver.label)} | ${escapeHtml(driver.direction)}${strength}</span>`;
-    }).join("")}</div>`
-    : "";
-  const pressureStyle = symbol.pressure
-    ? `--pressure-positive: ${symbol.pressure.positiveEnd}; --pressure-neutral: ${symbol.pressure.neutralEnd}`
-    : "";
-  const directionStyle = directionEmpty ? "" : ` style="${pressureStyle}"`;
-  const operabilityAria = operabilityEmpty
-    ? availabilityView.unavailableAria.replace("score", "operability")
-    : scoreAriaLabel(`${symbol.ticker} operability`, symbol.operabilityScore, symbol.operabilityBand);
-  const directionAria = symbol.pressure
-    ? `${scoreAriaLabel(`${symbol.ticker} direction`, symbol.directionScore, symbol.directionBand, { signed: true })}. Pressure distribution: ${symbol.pressure.positive} percent positive, ${symbol.pressure.neutral} percent neutral, ${symbol.pressure.negative} percent negative.`
-    : directionEmpty
-      ? availabilityView.unavailableAria.replace("score", "direction")
-      : scoreAriaLabel(`${symbol.ticker} direction`, symbol.directionScore, symbol.directionBand, { signed: true });
-
-  return `
-    <article class="market-condition-symbol" role="listitem">
-      <div class="market-condition-symbol-header">
-        <div class="market-condition-symbol-title">
-          <strong>${escapeHtml(symbol.ticker)}</strong>
-          <span title="${escapeHtml(subtitle)}">${escapeHtml(subtitle || "Observed instrument")}</span>
-        </div>
-        <div class="market-condition-symbol-badges" aria-label="Availability and input quality">
-          <span class="badge availability-status-${escapeHtml(availabilityView.className)}" aria-label="Availability: ${escapeHtml(availabilityView.label)}">${escapeHtml(availabilityView.label)}</span>
-          <span class="badge input-status-${escapeHtml(symbol.quality.status)}" aria-label="Input quality: ${escapeHtml(symbol.quality.status)}">Quality: ${escapeHtml(symbol.quality.status)}</span>
-        </div>
-      </div>
-      ${availabilityView.message ? `<div class="market-condition-availability-message" role="note"><strong>${escapeHtml(availabilityView.label)}.</strong> ${escapeHtml(availabilityView.message)}</div>` : ""}
-      <div class="market-condition-symbol-gauges">
-        <div class="market-condition-mini-gauge">
-          <div class="market-condition-mini-donut band-${escapeHtml(symbol.operabilityBand)} ${operabilityEmpty ? "is-empty" : ""}"${operabilityStyle} role="img" aria-label="${escapeHtml(operabilityAria)}"><strong>${escapeHtml(scoreDisplay(symbol.operabilityScore))}</strong></div>
-          <div class="market-condition-mini-label"><span>Operability</span><strong>${escapeHtml(symbol.operabilityBand)}</strong></div>
-        </div>
-        <div class="market-condition-mini-gauge">
-          <div class="market-condition-mini-donut is-pressure ${directionEmpty ? "is-empty" : ""}"${directionStyle} role="img" aria-label="${escapeHtml(directionAria)}"><strong>${escapeHtml(scoreDisplay(symbol.directionScore, { signed: true }))}</strong></div>
-          <div class="market-condition-mini-label"><span>Direction</span><strong>${escapeHtml(symbol.directionBand)}</strong>${symbol.pressure ? `<span>+${symbol.pressure.positive}% | =${symbol.pressure.neutral}% | -${symbol.pressure.negative}%</span>` : ""}</div>
-        </div>
-      </div>
-      <div class="market-condition-metric-grid">
-        <span>Return ${escapeHtml(formatConditionMetric(symbol.metrics.windowReturnPct, { digits: 2, suffix: "%", signed: true }))}</span>
-        <span>RSI ${escapeHtml(formatConditionMetric(symbol.metrics.rsi))}</span>
-        <span>ATR ${escapeHtml(formatConditionMetric(symbol.metrics.atrPct, { suffix: "%" }))}</span>
-        <span>Vol ${escapeHtml(formatConditionMetric(symbol.metrics.realizedVolatilityPct, { suffix: "%" }))}</span>
-        <span>Linked news ${escapeHtml(formatConditionMetric(symbol.metrics.linkedNewsCount, { digits: 0 }))}</span>
-        <span>Observed coupling ${escapeHtml(formatConditionMetric(symbol.metrics.couplingCount, { digits: 0 }))}</span>
-        <span>Candle age ${symbol.quality.latestCandleAgeMin === null ? "--" : `${Math.round(symbol.quality.latestCandleAgeMin)}m`}</span>
-      </div>
-      ${drivers}
-    </article>
-  `;
-}
-
-function renderMarketConditionsSymbols(snapshot) {
-  elements.marketConditionsSymbols.innerHTML = snapshot.symbols.length
-    ? snapshot.symbols.map(renderMarketConditionSymbol).join("")
-    : renderEmptyStateCard("No observed instrument has sufficient local inputs for this window.");
-}
-
-function renderMarketConditionsCountries(snapshot) {
-  const trendGlyph = { Escalating: "^", "De-escalating": "v", Flat: "-" };
-  const context = snapshot.countryContext;
-  if (!context.items.length) {
-    elements.marketConditionsCountries.innerHTML = renderEmptyStateCard(
-      "No country context is available for the current geopolitical cycle.",
-      selectedIncludesAll() ? "" : "View ALL countries"
-    );
-    return;
-  }
-
-  elements.marketConditionsCountries.innerHTML = context.items.map((country) => `
-    <article class="market-condition-country" role="listitem">
-      <div class="market-condition-country-header">
-        <div class="market-condition-country-title">
-          <strong>${escapeHtml(country.country)}</strong>
-          <span>${escapeHtml(country.iso2)} | ${escapeHtml(context.contextWindow)}</span>
-        </div>
-        <span class="badge ${levelBadgeClass(country.level)}">${escapeHtml(country.level)}</span>
-      </div>
-      <p>${escapeHtml(country.summary)}</p>
-      <div class="market-condition-country-meta">Trend: ${trendGlyph[country.trend] || "-"} ${escapeHtml(country.trend)}</div>
-      ${country.drivers.length ? `<div class="market-condition-driver-pills">${country.drivers.map((driver) => `<span class="driver-pill">${escapeHtml(driver)}</span>`).join("")}</div>` : ""}
-    </article>
-  `).join("");
-}
-
-function renderMarketConditions(snapshot = null, { error = "" } = {}) {
-  if (!snapshot) {
-    const message = error || "Loading deterministic market conditions...";
-    elements.marketConditionsInputBadge.className = "badge input-status-insufficient";
-    elements.marketConditionsInputBadge.textContent = "Inputs: insufficient";
-    elements.marketConditionsUpdated.textContent = "--";
-    elements.marketConditionsGeneral.innerHTML = renderEmptyStateCard(message);
-    elements.marketConditionsSymbols.innerHTML = renderEmptyStateCard(message);
-    elements.marketConditionsCountries.innerHTML = renderEmptyStateCard(message);
-    elements.marketConditionsLimitations.textContent = "";
-    renderMarketConditionsStatus(message, { error: Boolean(error) });
-    setPanelMode(elements.panelMarketConditions, "fallback");
-    return;
-  }
-
-  const normalized = normalizeMarketConditions(snapshot);
-  const inputStatus = normalizeInputStatus(normalized.quality.status);
-  elements.marketConditionsInputBadge.className = `badge input-status-${inputStatus}`;
-  elements.marketConditionsInputBadge.textContent = inputStatusLabel(inputStatus);
-  elements.marketConditionsInputBadge.title = normalized.quality.limitations.join(" ");
-  elements.marketConditionsUpdated.textContent = normalized.generatedAt ? `Generated: ${formatDate(normalized.generatedAt)}` : "Generated: --";
-  setPanelMode(elements.panelMarketConditions, inputStatus === "partial" ? "mixed" : ["stale", "insufficient"].includes(inputStatus) ? "fallback" : "live");
-  renderMarketConditionsGeneral(normalized);
-  renderMarketConditionsSymbols(normalized);
-  renderMarketConditionsCountries(normalized);
-  const limitations = [...new Set([...normalized.quality.limitations, ...normalized.limitations])];
-  elements.marketConditionsLimitations.textContent = limitations.length ? `Limitations: ${limitations.join(" ")}` : "";
-  const statusParts = [
-    `${normalized.window.label} analysis`,
-    `${normalized.symbols.length} instrument${normalized.symbols.length === 1 ? "" : "s"}`,
-    normalized.methodVersion
-  ];
-  renderMarketConditionsStatus(statusParts.join(" | "));
-}
-
-function renderAiCountryInsights(ai = {}) {
-  if (!elements.aiCountryShell || !elements.aiCountryList) return;
-  const allowed = selectedIncludesAll() ? null : new Set(activeCountryList());
-  const entries = Object.entries(ai.countryInsights || {}).filter(([iso2]) => !allowed || allowed.has(iso2));
-  elements.aiCountryShell.classList.toggle("d-none", !isAiVisible(ai) || entries.length === 0);
-  elements.aiCountryList.innerHTML = entries.map(([iso2, entry]) => {
-    const output = entry.output;
-    return `<article class="ai-enrichment-card">
-      <div class="ai-enrichment-label">${escapeHtml(iso2)} · ${escapeHtml(aiStatusLabel(entry))}</div>
-      <p>${escapeHtml(output?.overview || "AI enrichment is pending or unavailable.")}</p>
-      ${renderAiEvidence(entry)}
-      <div class="small text-light-emphasis">Generated content · ${escapeHtml(entry.model || "--")} · uncertainty ${escapeHtml(output?.uncertainty?.level || "unknown")}</div>
-    </article>`;
-  }).join("");
-}
-
-function renderAiMarketExplanations(ai = {}) {
-  if (!elements.aiMarketShell || !elements.aiMarketList) return;
-  const expanded = new Map([...elements.aiMarketList.querySelectorAll("details[data-enrichment-id]")]
-    .map((element) => [element.dataset.enrichmentId, element.open]));
-  const html = renderMarketExplanationHistory(ai, {
-    symbols: marketWatchlistLoaded ? selectedMarketSymbols : null, expanded, formatDate
-  });
-  elements.aiMarketShell.classList.toggle("d-none", !html);
-  elements.aiMarketList.innerHTML = html;
-}
-
-function renderMarketQuotes(market = { quotes: {} }) {
-  const allowed = new Set(selectedMarketSymbols);
-  const quotes = Object.entries(market.quotes || {}).filter(([ticker]) => !marketWatchlistLoaded || allowed.has(ticker));
-  if (!quotes.length) {
-    const empty='<tr><td colspan="3" class="text-light-emphasis">No market quotes available.</td></tr>';
-    if(marketQuotesMarkup!==empty){elements.marketQuotesBody.innerHTML=empty;marketQuotesMarkup=empty;}
-    return;
-  }
-
-  const markup = quotes
-    .map(([ticker, quote]) => {
-      const change = Number.isFinite(quote.price) && Number.isFinite(quote.changePct) ? quote.changePct : null;
-      const cls = change >= 0 ? "text-up" : "text-down";
-      const sign = change >= 0 ? "+" : "";
-      const mode = Number.isFinite(quote.price) ? normalizeMarketDataMode(quote.dataMode || (quote.synthetic ? "synthetic-fallback" : "live")) : "unavailable";
-      const modeCell = `<span class="market-mode-pill ${marketModeClass(mode)}">${marketModeLabel(mode)}</span>`;
-      const quoteAgeMin = deriveQuoteAgeMin(quote);
-      const ageLabel = Number.isFinite(quoteAgeMin) ? `${quoteAgeMin}m old` : "age --";
-      const sourceLabel = [quote.source || "unknown", quote.sourceDetail ? `/${quote.sourceDetail}` : ""].join("");
-      const staleLabel = quote.stale === true || mode === "stale" ? "stale yes" : "stale no";
-      const qualityBits = [
-        quote.currency ? `currency ${quote.currency}` : null,
-        quote.exchange ? `exchange ${quote.exchange}` : null,
-        quote.session ? `session ${quote.session}` : null,
-        quote.asOf ? `asOf ${quote.asOf}` : null,
-        quote.unavailableReason || market.sourceMeta?.unavailableBySymbol?.[ticker]?.reason || null,
-        `data ${mode}`,
-        staleLabel,
-        Number.isFinite(Number(quote.providerScore)) ? `score ${Number(quote.providerScore)}` : null,
-        Number.isFinite(Number(quote.providerLatencyMs)) ? `${Number(quote.providerLatencyMs)}ms` : null,
-        quote.marketState ? `state ${String(quote.marketState).toLowerCase()}` : null
-      ].filter(Boolean);
       return `
-        <tr>
-          <td>
-            <div class="market-quote-head">
-              <strong>${escapeHtml(ticker)}</strong>
-              ${modeCell}
+      <article class="news-item ${newsLevelClass(level)}">
+        ${thumbnail}
+        <div class="news-content">
+          <h3>${escapeHtml(title)}</h3>
+          ${description ? '<p class="news-item-excerpt">'+escapeHtml(description)+'</p>' : ''}
+          <div class="news-item-footer">
+            <div class="news-item-meta">
+              <span class="news-meta-pill">${escapeHtml(article.sourceName)}</span>
+              <span class="news-meta-pill">${formatDate(article.publishedAt)}</span>
+              <span class="news-meta-pill">${escapeHtml(level)}</span>
+              <span class="news-meta-pill">${escapeHtml(mentions)}</span>
+              <span class="news-meta-pill">${escapeHtml(provider)}</span>
+              ${flag}
             </div>
-            <div class="market-quote-meta">${escapeHtml(sourceLabel)} | ${escapeHtml(ageLabel)}${qualityBits.length ? ` | ${escapeHtml(qualityBits.join(" | "))}` : ""}</div>
-          </td>
-          <td>${Number.isFinite(quote.price) ? quote.price.toFixed(2) : "--"}</td>
-          <td class="${cls}">${change===null?"--":`${sign}${change.toFixed(2)}%`}</td>
-        </tr>
-      `;
+            <div class="news-card-actions">
+              <button class="btn btn-sm btn-outline-info news-card-cta" type="button" data-action="open-news" data-news-id="${escapeHtml(
+        article.id
+      )}">Open brief</button>
+              <a class="btn btn-sm btn-outline-light" href="${escapeHtml(article.url || "#")}" target="_blank" rel="noopener noreferrer">Source</a>
+            </div>
+          </div>
+        </div>
+      </article>
+    `;
     })
     .join("");
-  if(markup!==marketQuotesMarkup){elements.marketQuotesBody.innerHTML=markup;marketQuotesMarkup=markup;}
+}
+function setWsStatus(status) {
+  elements.wsStatusBadge.className = `badge ${wsBadgeClass(status)}`;
+  elements.wsStatusBadge.textContent = `WS: ${status}`;
 }
 
-function marketInstrumentMeta(instrument = {}) {
-  return [instrument.assetType, instrument.exchange, instrument.currency].filter(Boolean).join(" Â· ");
+function placeLabel(article) {
+  if (article.place?.precision === "exercise-point") return article.place.name;
+  if (article.place?.precision === "ambiguous") return "Ubicación ambigua";
+  return article.synthetic ? "Sin ubicación" : article.countryMentions?.join(", ") || "Global";
 }
 
-function renderMarketWatchlistSelection() {
-  const maxSelected = Number.isInteger(Number(marketWatchlistModel.maxSelected)) && Number(marketWatchlistModel.maxSelected) > 0
-    ? Number(marketWatchlistModel.maxSelected)
-    : null;
-  elements.marketWatchlistSelected.innerHTML = marketWatchlistDraft.length
-    ? marketWatchlistDraft.map((instrument) => `
-      <div class="market-watchlist-item">
-        <span><strong>${escapeHtml(instrument.symbol)}</strong> â€” ${escapeHtml(instrument.displayName)}<br>
-          <small>${escapeHtml(marketInstrumentMeta(instrument))}</small></span>
-        <button type="button" class="btn btn-sm btn-outline-danger" data-market-remove="${escapeHtml(instrument.instrumentId)}">Remove</button>
-      </div>`).join("")
-    : '<div class="small text-light-emphasis">No instruments selected. Quotes and news-impact analysis will stay empty.</div>';
-  elements.marketWatchlistStatus.textContent = maxSelected == null
-    ? `${marketWatchlistDraft.length} selected`
-    : `${marketWatchlistDraft.length}/${maxSelected} selected`;
-  elements.marketWatchlistSave.disabled = !validateMarketSelection(marketWatchlistDraft, maxSelected).valid;
+let pageLimit = 40;
+let articles = [], focusId = null, selectedId = null, drawerId = null;
+let sourceMode = "stored";
+let connected = false, pending, lastCut, mapAvailable = true;
+const anchors = new Map();
+const articleButton = id => [...elements.newsFeed.querySelectorAll("[data-news-id]")].find(el=>el.dataset.newsId===id);
+const hotspotMap = new HotspotMap("hotspot-map", selectPlace, ok => {
+  mapAvailable = ok;
+  showQuality();
+}, {demo, selectCountry(iso) {
+  const clear = selectedCountries.size === 1 && selectedCountries.has(iso);
+  selectedCountries = new Set([clear ? "ALL" : iso]);
+  focusId = null;
+  renderCountryFilters();
+  requestFilteredSnapshot();
+}});
+
+function showQuality() {
+  const mode = demo ? "simulated" : sourceMode;
+  setQualityBadge(byId("quality-news-badge"), "Data", {mode});
+  const mapMode = demo ? mode : currentWatchlist.length ? "mentions" : "no mentions";
+  setQualityBadge(byId("quality-hotspots-badge"), "Data", {mode:mapAvailable ? mapMode : "base unavailable"});
 }
 
-function syncOhlcvInstrumentOptions({ refresh = false } = {}) {
-  const previous = elements.marketOhlcvInstrument.value;
-  elements.marketOhlcvInstrument.innerHTML = marketWatchlistDraft.map((instrument) =>
-    `<option value="${escapeHtml(instrument.instrumentId)}">${escapeHtml(instrument.symbol)} Â· ${escapeHtml(instrument.displayName)}</option>`
-  ).join("");
-  const preferred = marketWatchlistDraft.some((instrument) => instrument.instrumentId === previous)
-    ? previous
-    : marketWatchlistDraft[0]?.instrumentId || "";
-  elements.marketOhlcvInstrument.value = preferred;
-  elements.marketOhlcvInstrument.disabled = !preferred;
-  if (!preferred) {
-    marketOhlcvChart?.destroy();
-    marketOhlcvChart = null;
-    elements.marketOhlcvStatus.textContent = "Add an instrument to load OHLCV.";
-  } else if (refresh) loadMarketOhlcv();
+function selectPlace(id) {
+  const next = id === focusId ? null : id;
+  anchors.set(focusId, elements.newsFeed.scrollTop);
+  focusId = next;
+  renderCut();
+  elements.newsFeed.scrollTop = anchors.get(next) ?? 0;
+  if (!next) hotspotMap.markers?.get(id)?.getElement().focus({preventScroll:true});
 }
 
-function renderMarketWatchlist(model, { refreshOhlcv = true } = {}) {
-  marketWatchlistModel = model || { maxSelected: null, instruments: [] };
-  marketWatchlistDraft = resolveSelectedMarketInstruments(marketWatchlistModel);
-  selectedMarketSymbols = marketSelectionSymbols(marketWatchlistDraft);
-  marketWatchlistLoaded = true;
-  elements.marketWatchlistSearch.disabled = false;
-  elements.marketWatchlistSearchStatus.textContent = "Search by ticker or company name.";
-  renderMarketWatchlistSelection();
-  syncOhlcvInstrumentOptions({ refresh: refreshOhlcv });
-}
-
-function currentMarketSearchResults() {
-  try { return JSON.parse(elements.marketWatchlistSearchResults.dataset.results || "[]"); }
-  catch { return []; }
-}
-
-function renderMarketSearchResults(instruments = []) {
-  const selectedIds = new Set(marketSelectionIds(marketWatchlistDraft).map((value) => value.toLowerCase()));
-  const configuredLimit = Number(marketWatchlistModel.maxSelected);
-  const atLimit = Number.isInteger(configuredLimit) && configuredLimit > 0 && marketWatchlistDraft.length >= configuredLimit;
-  elements.marketWatchlistSearchResults.innerHTML = instruments.length
-    ? instruments.map((instrument) => {
-      const selected = selectedIds.has(String(instrument.instrumentId || "").toLowerCase());
-      return `<div class="market-watchlist-item">
-        <span><strong>${escapeHtml(instrument.symbol)}</strong> â€” ${escapeHtml(instrument.displayName)}<br><small>${escapeHtml(marketInstrumentMeta(instrument))}</small></span>
-        <button type="button" class="btn btn-sm btn-outline-info" data-market-add="${escapeHtml(instrument.instrumentId)}" ${selected || atLimit ? "disabled" : ""}>${selected ? "Selected" : "Add"}</button>
-      </div>`;
-    }).join("")
-    : '<div class="small text-light-emphasis">No matching Yahoo instruments.</div>';
-}
-
-async function searchMarketInstruments() {
-  const query = elements.marketWatchlistSearch.value.trim();
-  if (query.length < 2) {
-    elements.marketWatchlistSearchStatus.textContent = "Enter at least two characters.";
-    elements.marketWatchlistSearchResults.innerHTML = "";
-    return;
+function renderCut() {
+  const {newsFeed, countryFilterBar} = elements;
+  const anchor = [...newsFeed.querySelectorAll(".news-item")].find(el =>
+    el.getBoundingClientRect().bottom > newsFeed.getBoundingClientRect().top);
+  const anchorId = anchor?.querySelector("[data-news-id]")?.dataset.newsId;
+  const top = anchor?.getBoundingClientRect().top;
+  const previous = document.activeElement?.dataset.newsId;
+  const countries = new Set(activeCountryList());
+  const scoped = articles.filter(row=>intersectsCountries(row.countryMentions, countries));
+  const place = scoped.find(row=>row.place?.id===focusId)?.place;
+  if (!place) focusId = null;
+  countryFilterBar.querySelector("[data-clear-place]")?.remove();
+  if (place) {
+    const clear = document.createElement("button");
+    clear.className = "filter-chip active";
+    clear.dataset.clearPlace = place.id;
+    clear.textContent = place.name + " ×";
+    clear.addEventListener("click",()=>selectPlace(place.id));
+    countryFilterBar.append(clear);
   }
-  const requestKey = query.toLowerCase();
-  if (marketSearchRequestKey === requestKey) return;
-  const token = ++marketSearchToken;
-  marketSearchRequestKey = requestKey;
-  elements.marketWatchlistSearchStatus.textContent = "Searching Yahoo Financeâ€¦";
+  const visible = place ? scoped.filter(row=>row.place?.id===focusId) : scoped;
+  renderNews(visible);
+  hotspotMap.setMentions(articles, countries);
+  const restored = articleButton(anchorId)?.closest(".news-item");
+  if (restored) newsFeed.scrollTop += restored.getBoundingClientRect().top - top;
+  if (previous) articleButton(previous)?.focus({preventScroll:true});
+  const selected = currentNewsById.get(selectedId);
+  articleButton(selectedId)?.setAttribute("aria-current","true");
+  if (drawerId) {
+    if (currentNewsById.has(drawerId)) openNewsDrawer(drawerId);
+    else clearDrawer();
+  }
+  hotspotMap.render(scoped, focusId || selected?.place?.id);
+}
+
+function requestFilteredSnapshot() {
+  anchors.clear();
+  pageLimit = 40;
+  elements.newsFeed.scrollTop = 0;
+  renderCut();
+}
+
+function clearDrawer() {
+  elements.newsDrawerTitle.textContent = "";
+  elements.newsDrawerBody.replaceChildren();
+  elements.newsDrawerMeta.replaceChildren();
+  elements.newsDrawerLink.removeAttribute("href");
+  newsDrawerInstance?.hide();
+}
+
+function readArticle(id) {
+  const article = currentNewsById.get(id);
+  if (!article) return;
+  articleButton(selectedId)?.removeAttribute("aria-current");
+  selectedId = drawerId = id;
+  articleButton(id)?.setAttribute("aria-current", "true");
+  hotspotMap.highlight(article.place);
+  history.pushState({article:id}, "", "#news-" + encodeURIComponent(id));
+  openNewsDrawer(id);
+}
+
+async function refresh() {
+  pending?.abort();
+  const controller = pending = new AbortController();
+  if (!lastCut) elements.refreshNewsStatus.textContent = "Refresh: loading";
   try {
-    const result = await api.getMarketInstrumentSearch({ q: query, limit: 12 });
-    if (token !== marketSearchToken) return;
-    const instruments = result?.instruments || [];
-    elements.marketWatchlistSearchResults.dataset.results = JSON.stringify(instruments);
-    renderMarketSearchResults(instruments);
-    const meta = result?.meta || {};
-    const sourceLabel = meta.source === "verified-registry"
-      ? meta.degraded ? " Saved verified symbols shown while Yahoo Search is limited." : " Verified local symbol."
-      : meta.source === "yahoo-quote" ? " Exact ticker verified with Yahoo Quote." : "";
-    elements.marketWatchlistSearchStatus.textContent = `${instruments.length} result${instruments.length === 1 ? "" : "s"}.${sourceLabel}`;
-    refreshMarketProviderStatus();
-  } catch (error) {
-    if (token !== marketSearchToken) return;
-    const retryAfter = Number.isFinite(error.retryAfterSec) ? ` Retry after ${error.retryAfterSec}s.` : "";
-    elements.marketWatchlistSearchStatus.textContent = error.code === "MARKET_SEARCH_PROVIDER_RATE_LIMITED"
-      ? `Yahoo Finance instrument lookup is temporarily limited.${retryAfter} Existing results and saved symbols are preserved.`
-      : `Search failed: ${error.message}`;
-    refreshMarketProviderStatus();
-  } finally {
-    if (marketSearchRequestKey === requestKey) marketSearchRequestKey = null;
-  }
-}
-
-function handleMarketWatchlistAction(event) {
-  const add = event.target.closest("[data-market-add]");
-  const remove = event.target.closest("[data-market-remove]");
-  if (add) {
-    const candidate = currentMarketSearchResults().find((instrument) => instrument.instrumentId === add.dataset.marketAdd);
-    const result = addMarketInstrument(marketWatchlistDraft, candidate, marketWatchlistModel.maxSelected);
-    marketWatchlistDraft = result.instruments;
-    if (result.reason === "limit") elements.marketWatchlistStatus.textContent = `The watchlist is limited to ${marketWatchlistModel.maxSelected} instruments.`;
-  } else if (remove) marketWatchlistDraft = removeMarketInstrument(marketWatchlistDraft, remove.dataset.marketRemove).instruments;
-  else return;
-  renderMarketWatchlistSelection();
-  renderMarketSearchResults(currentMarketSearchResults());
-}
-
-async function loadMarketWatchlist() {
-  try { renderMarketWatchlist(await api.getMarketWatchlist()); }
-  catch (error) {
-    marketWatchlistLoaded = true;
-    elements.marketWatchlistSearchStatus.textContent = "Watchlist unavailable.";
-    elements.marketWatchlistStatus.textContent = `Unable to load watchlist: ${error.message}`;
-  }
-}
-
-async function saveMarketWatchlist() {
-  if (!validateMarketSelection(marketWatchlistDraft, marketWatchlistModel.maxSelected).valid) return;
-  elements.marketWatchlistSave.disabled = true;
-  try {
-    const saved = await api.updateMarketWatchlist(marketSelectionIds(marketWatchlistDraft));
-    renderMarketWatchlist(saved);
-    elements.marketWatchlistStatus.textContent = marketWatchlistModel.maxSelected == null
-      ? `${marketWatchlistDraft.length} selected Â· saved`
-      : `${marketWatchlistDraft.length}/${marketWatchlistModel.maxSelected} selected Â· saved`;
-    renderMarketQuotes(getState().market || { quotes: {} });
-    marketQuotesPoller?.trigger(0);
-    void refreshMarketConditions();
-  } catch (error) { elements.marketWatchlistStatus.textContent = `Save failed: ${error.message}`; }
-  finally { elements.marketWatchlistSave.disabled = false; }
-}
-
-function renderMarketOhlcv(payload, instrument) {
-  const series = buildOhlcvChartSeries(payload?.candles || []);
-  marketOhlcvChart?.destroy();
-  marketOhlcvChart = null;
-  if (!series.candles.length) {
-    elements.marketOhlcvOpen.textContent = "--";
-    elements.marketOhlcvClose.textContent = "--";
-    elements.marketOhlcvRange.textContent = "--";
-    elements.marketOhlcvChange.textContent = "--";
-    elements.marketOhlcvChange.className = "";
-    elements.marketOhlcvStatus.textContent = `${instrument?.symbol || "Instrument"}: no OHLCV data available.`;
-    return;
-  }
-  const summary = buildOhlcvSummary(series.candles);
-  elements.marketOhlcvOpen.textContent = formatMarketPrice(summary.open);
-  elements.marketOhlcvClose.textContent = formatMarketPrice(summary.close);
-  elements.marketOhlcvRange.textContent = `${formatMarketPrice(summary.low)} – ${formatMarketPrice(summary.high)}`;
-  elements.marketOhlcvChange.textContent = summary.changePct == null
-    ? "--"
-    : `${summary.changePct >= 0 ? "+" : ""}${summary.changePct.toFixed(2)}%`;
-  elements.marketOhlcvChange.className = summary.changePct == null
-    ? ""
-    : summary.changePct >= 0 ? "market-positive" : "market-negative";
-  marketOhlcvChart = new Chart(elements.marketOhlcvCanvas, {
-    type: "bar",
-    data: { labels: series.labels, datasets: [
-      { type: "line", label: "Close", data: series.closes, borderColor: "#d9dddf", backgroundColor: "rgba(217,221,223,.12)", borderWidth: 2, pointRadius: 0, tension: .15, yAxisID: "price" },
-      { type: "bar", label: "Volume", data: series.volumes, backgroundColor: "rgba(154,159,166,.28)", borderWidth: 0, yAxisID: "volume" }
-    ] },
-    options: {
-      responsive: true, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
-      scales: {
-        x: { ticks: { maxTicksLimit: 7, color: "#9faebd", callback(_value, index) { return new Date(series.labels[index]).toLocaleDateString(); } }, grid: { display: false } },
-        price: { position: "left", ticks: { color: "#9faebd" }, grid: { color: "rgba(255,255,255,.05)" } },
-        volume: { position: "right", beginAtZero: true, ticks: { color: "#6f8192", maxTicksLimit: 4 }, grid: { display: false } }
-      },
-      plugins: {
-        legend: { labels: { color: "#d7e3ea", boxWidth: 12 } },
-        tooltip: { callbacks: { afterBody(items) { const candle = series.candles[items[0]?.dataIndex]; return candle ? [`O ${candle.open}  H ${candle.high}`, `L ${candle.low}  C ${candle.close}`, `V ${candle.volume ?? "n/a"}`] : []; } } }
-      }
+    const result = await api.getNews(controller.signal);
+    if (controller.signal.aborted) return;
+    const rows = Array.isArray(result) ? result : result.news;
+    if (!Array.isArray(rows) || rows.length>100) throw Error("Invalid cut");
+    sourceMode=result.meta?.newsRead?.freshness?.sourceMode || 'stored';
+    articles = rows.filter(row=>row.publicationStatus!=='withdrawn').map(row=>({
+      ...row, sourceName: String(row.sourceName || row.source || "Unknown Source").replaceAll("&#8211;", "–"),
+      url: /^https?:\/\//i.test(row.url) ? row.url : null
+    }));
+    currentWatchlist = [...new Set(articles.flatMap(row=>row.countryMentions || []))].sort();
+    if (!selectedIncludesAll()) {
+      selectedCountries = new Set(activeCountryList().filter(iso=>currentWatchlist.includes(iso)));
+      if (!selectedCountries.size) selectedCountries.add("ALL");
     }
-  });
-  elements.marketOhlcvStatus.textContent = `${instrument.symbol} Â· ${payload.status || "stored"} Â· ${series.candles.length} bars${payload.error?.message ? ` Â· ${payload.error.message}` : ""}`;
-}
-
-async function loadMarketOhlcv() {
-  const instrumentId = elements.marketOhlcvInstrument.value;
-  const instrument = marketWatchlistDraft.find((item) => item.instrumentId === instrumentId);
-  if (!instrument) return;
-  const token = ++marketOhlcvRequestToken;
-  elements.marketOhlcvStatus.textContent = `Loading ${instrument.symbol} OHLCVâ€¦`;
-  let payload;
-  try {
-    payload = await api.getMarketCandles({ instrumentId, interval: elements.marketOhlcvInterval.value, adjusted: "splits", limit: 240, source: getState().market?.provider === "yahoo" ? "yahoo" : "stored" });
-  } catch (error) {
-    if (token === marketOhlcvRequestToken) elements.marketOhlcvStatus.textContent = `OHLCV request failed: ${error.message}`;
-    return;
-  }
-  if (token !== marketOhlcvRequestToken) return;
-  try {
-    renderMarketOhlcv(payload, instrument);
-  } catch (error) {
-    console.error("Failed to render OHLCV:", error);
-    elements.marketOhlcvStatus.textContent = "OHLCV data loaded, but the chart could not be rendered.";
-  }
-}
-
-function shouldIgnoreMarketPayload(market = {}) {
-  const currentMarket = getState().market || {};
-  const currentStamp = currentMarket.revision || currentMarket.updatedAt || null;
-  const nextStamp = market.revision || market.updatedAt || null;
-  return Boolean(nextStamp && currentStamp && nextStamp === currentStamp);
-}
-
-function applyMarketPayload(payload = {}) {
-  if (!payload || !payload.market) {
-    return false;
-  }
-
-  if (shouldIgnoreMarketPayload(payload.market)) {
-    return false;
-  }
-
-  applyUpdate(payload);
-  scheduleMarketConditionsRefresh();
-  return true;
-}
-
-function startMarketQuotesPolling() {
-  if (marketQuotesPollerStarted) {
-    return marketQuotesPoller;
-  }
-
-  marketQuotesPoller = new SmartPollLoop({
-    immediate: false,
-    delayResolver: ({ hidden }) =>
-      resolveMarketQuotesPollDelayMs({
-        hidden,
-        marketOpen: Boolean(getState().market?.session?.open),
-        dataMode: getState().market?.sourceMode || "live"
-      }),
-    task: async (signal) => {
-      const currentState = getState();
-      const tickers = marketWatchlistLoaded ? selectedMarketSymbols : Object.keys(currentState.market?.quotes || {});
-      if (!tickers.length) {
-        return null;
-      }
-
-      return api.getMarketQuotes({ tickers }, { signal });
-    },
-    onData: (payload) => {
-      if (!payload) {
-        return;
-      }
-      applyMarketPayload(payload);
-    },
-    onError: (error) => {
-      console.error("Failed to refresh market quotes:", error);
-    }
-  });
-  marketQuotesPollerStarted = true;
-  marketQuotesPoller.start();
-  return marketQuotesPoller;
-}
-
-const renderedPanels = new Map();
-function renderWhenChanged(panel, data, render) {
-  const revision = JSON.stringify(data);
-  if (renderedPanels.get(panel) === revision) return;
-  render();
-  renderedPanels.set(panel, revision);
-}
-
-function renderDashboard(rawState) {
-  const displayLimit=resolveLiveNewsLimit(rawState);
-  if(newsOptions.pageSize!==displayLimit){newsOptions.pageSize=displayLimit;newsOptions.page=1;forceNewsRender=true;}
-  const state = filterStateBySelection(rawState);
-  renderMeta(rawState.meta, rawState.market || {},rawState.pipelineStatus || {});
-  observeNewsSelection(rawState);
-  const news=liveNewsView?.key===liveNewsKey(rawState) ? liveNewsView.news : state.news;
-  renderNews(news, state.countries, rawState.ai || {});
-  renderWhenChanged("countries",state.countries,()=>{
-    renderDistribution(state.countries);
-    renderRiskChart(state.countries);
-  });
-  renderWhenChanged("ai",[rawState.ai || {},selectedCountryQueryValue(),selectedMarketSymbols],()=>{
-    renderAiCountryInsights(rawState.ai || {});
-    renderAiMarketExplanations(rawState.ai || {});
-  });
-  renderWhenChanged("market",[rawState.market,selectedMarketSymbols,marketWatchlistLoaded,Math.floor(Date.now()/60_000)],()=>renderMarketQuotes(rawState.market || {}));
-  renderWhenChanged("conditions",[latestMarketConditions,latestMarketConditionsContext,latestMarketConditionsError?.message || latestMarketConditionsError,marketConditionsContextKey()],()=>renderMarketConditions(
-    marketConditionsMatchesCurrentContext() ? latestMarketConditions : null,
-    { error: latestMarketConditionsError }
-  ));
-}
-
-function liveNewsKey(state) {
-  const corpus=state.meta?.sourceMeta?.corpus;
-  return corpus ? `${selectedCountryQueryValue()}|${corpus.revision}|${corpus.dayStart}|${resolveLiveNewsLimit(state)}` : null;
-}
-
-async function refreshStoredLiveNews(state) {
-  const key=liveNewsKey(state);
-  if(!key || liveNewsView?.key===key || liveNewsRequestKey===key) return;
-  liveNewsRequestKey=key;
-  const token=++liveNewsRequestToken;
-  try{
-    const payload=await api.getNews({countries:selectedCountryQueryValue(),limit:resolveLiveNewsLimit(state)});
-    if(token!==liveNewsRequestToken || key!==liveNewsKey(getState())) return;
-    liveNewsView={key,news:payload.news || [],meta:payload.meta?.newsRead || state.meta.sourceMeta.corpus};
-    const current=filterStateBySelection(getState());
-    renderNews(liveNewsView.news,current.countries,getState().ai || {},liveNewsView.meta);
-  }catch(error){console.error("Failed to read stored daily news:",error);}
-  finally{if(token===liveNewsRequestToken)liveNewsRequestKey=null;}
-}
-
-function setWsStatus(status, diagnostics = null) {
-  if (status !== "connected") wsHasSnapshot = false;
-  wsConnected = status === "connected" && wsHasSnapshot;
-  if (wsConnected) { fallbackFailures = 0; newsFallback?.stop(); } else if (newsFallback?.stopped) newsFallback.start();
-  const displayStatus = status === "connected" && !wsHasSnapshot ? "syncing" : status;
-  elements.wsStatusBadge.className = `badge ${wsBadgeClass(displayStatus)}`;
-  elements.wsStatusBadge.textContent = `WS: ${displayStatus}`;
-  elements.wsStatusBadge.title = diagnostics && status !== "connected" ? `Último cierre: ${diagnostics.code} ${diagnostics.reason || "sin motivo recibido"}` : "";
-}
-
-function selectedCountryQueryValue() {
-  if (selectedIncludesAll()) {
-    return "ALL";
-  }
-  return activeCountryList().join(",");
-}
-
-function marketConditionsContextKey() {
-  return `${selectedCountryQueryValue()}|${selectedMarketConditionsWindowMin}|${[...selectedMarketSymbols].sort().join(",")}`;
-}
-
-function marketConditionsMatchesCurrentContext() {
-  return Boolean(latestMarketConditions) && latestMarketConditionsContext === marketConditionsContextKey();
-}
-
-async function refreshMarketConditions() {
-  const requestToken = ++marketConditionsRequestToken;
-  const countryKey = selectedCountryQueryValue();
-  const contextKey = marketConditionsContextKey();
-  renderMarketConditionsStatus(`Loading ${formatWindowLabel(selectedMarketConditionsWindowMin)} market conditions...`);
-  try {
-    const payload = await api.getMarketConditions({
-      countries: countryKey,
-      windowMin: selectedMarketConditionsWindowMin
-    });
-    if (requestToken !== marketConditionsRequestToken) {
-      return;
-    }
-    latestMarketConditions = payload;
-    latestMarketConditionsContext = contextKey;
-    latestMarketConditionsError = "";
-    renderDashboard(getState());
-  } catch (error) {
-    if (requestToken !== marketConditionsRequestToken) {
-      return;
-    }
-    latestMarketConditions = null;
-    latestMarketConditionsContext = contextKey;
-    latestMarketConditionsError = "Market conditions are unavailable. Existing quotes and country risk remain unchanged.";
-    console.error("Failed to refresh market conditions:", error);
-    renderDashboard(getState());
-  }
-}
-
-function scheduleMarketConditionsRefresh() {
-  clearTimeout(marketConditionsRefreshTimer);
-  marketConditionsRefreshTimer = setTimeout(() => {
-    refreshMarketConditions();
-  }, 500);
-}
-
-async function requestFilteredSnapshot() {
-  void advancedIntelligenceController?.refresh();
-  try {
-    latestMarketConditions = null;
-    latestMarketConditionsContext = "";
-    latestMarketConditionsError = "";
-    newsOptions.page = 1; forceNewsRender = true;
-    renderDashboard(getState());
-    void refreshMarketConditions();
-  } catch (error) {
-    console.error("Failed to refresh filtered snapshot:", error);
-  }
-}
-
-async function handleManualRefreshClick() {
-  if (manualRefreshState === "loading" || resolveManualCooldownMs() > 0) {
-    return;
-  }
-
-  setManualRefreshState("loading", "Refresh: requesting...");
-
-  try {
-    const data = await api.refreshIntel({
-      countries: selectedCountryQueryValue(),
-      reason: "manual"
-    });
-    manualRefreshPendingId = data.refreshId || null;
-    startManualRefreshCooldown(data.retryAfterMs || 0);
-    setManualRefreshState("loading", "Refresh: in progress...");
-  } catch (error) {
-    const retryAfterMs = resolveRetryAfterMs(error);
-    if (retryAfterMs > 0) {
-      startManualRefreshCooldown(retryAfterMs);
-    }
-
-    if (error.status === 409) {
-      setManualRefreshState("error", "Refresh: already in progress.");
-      return;
-    }
-    if (error.status === 429) {
-      setManualRefreshState("error", "Refresh: cooldown active.");
-      return;
-    }
-    setManualRefreshState("error", "Refresh: request failed.");
-  }
-}
-
-async function refreshBoundedSnapshot(signal) {
-  try { await stateSynchronizer.requestSnapshot({signal}); }
-  catch(error) {
-    // Preserve compatibility while an older backend is serving the new assets.
-    if(error.status !== 404)throw error;
-    const token=newsTransportToken;
-    const snapshot=await api.getSnapshot({countries:"ALL",limit:500,order:"critical"},{signal});
-    if(token === newsTransportToken){setSnapshot(snapshot);awarenessController?.syncCompact(snapshot.awareness);}
-  }
-}
-
-function mountWebSocket() {
-  const synchronizer = new StateSynchronizer({ api, onUpdate: update => {
-    if (update.news) newsTransportToken++;
-    applyUpdate(update);
-    awarenessController?.syncCompact(update.awareness);
-    if (update.news || update.countries) void advancedIntelligenceController?.refresh();
-    if (update.news || update.market) scheduleMarketConditionsRefresh();
-  }, onStatus: status => {
-    if (status === "synchronized") wsHasSnapshot = true;
-    else if (status === "degraded") wsHasSnapshot = false;
-    if (socket?.socket?.readyState === WebSocket.OPEN) setWsStatus("connected");
-  } });
-  stateSynchronizer=synchronizer;
-  window.addEventListener("pagehide", () => synchronizer.close(), { once: true });
-  socket = new RealtimeSocket({
-    path: "/ws",
-    onStatusChange: setWsStatus,
-    onMessage: (message) => {
-      if (["ws:ready:v2", "state:revision:v2", "resync:required:v2"].includes(message.type)) {
-        synchronizer.accept(message); return;
-      }
-      if (message.type === "market:quotes-bootstrap:v1") {
-        applyMarketPayload(message.data || {});
-        return;
-      }
-      if (message.type === "snapshot") {
-        wsHasSnapshot = true;
-        setWsStatus("connected");
-        newsTransportToken++;
-        setSnapshot(message.data);
-        awarenessController?.syncCompact(message.data?.awareness);
-        if (message.data?.news || message.data?.countries) void advancedIntelligenceController?.refresh();
-        if (message.data?.news || message.data?.market) scheduleMarketConditionsRefresh();
-        return;
-      }
-      if (message.type === "update") {
-        if (message.data?.news) newsTransportToken++;
-        applyUpdate(message.data);
-        awarenessController?.syncCompact(message.data?.awareness);
-        if (message.data?.news || message.data?.countries) void advancedIntelligenceController?.refresh();
-        if (message.data?.news || message.data?.market) scheduleMarketConditionsRefresh();
-        return;
-      }
-      if (message.type === "ai:update:v1") {
-        applyUpdate(message.data || {});
-        return;
-      }
-      if (message.type === "awareness:update:v1") {
-        awarenessController?.applyRealtime(message.data || {});
-        scheduleMarketConditionsRefresh();
-        return;
-      }
-      if (message.type === "media:streams:updated") {
-        window.dispatchEvent(new CustomEvent("media:streams:updated", { detail: message.data || {} }));
-        return;
-      }
-      if (message.type === "error") {
-        console.error("Realtime update error:", message.data);
-      }
-    }
-  });
-  socket.connect();
-}
-
-function syncWatchlistFromState(state) {
-  const watchlist = Array.isArray(state.meta?.watchlistCountries)
-    ? [...new Set(state.meta.watchlistCountries.map((iso2) => String(iso2 || "").toUpperCase()).filter(Boolean))]
-    : [];
-
-  if (!watchlist.length) {
-    return;
-  }
-
-  const previousWatchlist = currentWatchlist.join(",");
-  currentWatchlist = watchlist;
-
-  if (!watchlistInitialized || !selectedCountries.size) {
-    selectedCountries = new Set(currentWatchlist);
-    watchlistInitialized = true;
-    return;
-  }
-
-  if (selectedIncludesAll()) {
-    return;
-  }
-
-  selectedCountries = new Set([...selectedCountries].filter((iso2) => currentWatchlist.includes(iso2)));
-  if (!selectedCountries.size || previousWatchlist !== currentWatchlist.join(",")) {
-    selectedCountries = new Set(currentWatchlist);
-  }
-}
-
-async function bootstrap() {
-  cacheElements();
-  initNewsDrawer();
-  bindNewsControls();
-  renderMarketConditionsWindowSelector();
-  teardownHandlers.push(mountSituationalWorkspace({ api }));
-  advancedIntelligenceController = startAdvancedIntelligence({ api, getCountries: selectedCountryQueryValue });
-  teardownHandlers.push(() => advancedIntelligenceController?.stop());
-  awarenessController = mountAwarenessCenter({ api });
-  teardownHandlers.push(() => awarenessController?.stop());
-  initRiskChart();
-
-  elements.countryFilterBar.addEventListener("click", handleFilterClick);
-  elements.countryFilterBar.addEventListener("change", handleCountryPickerChange);
-  document.body.addEventListener("click", handleActionClick);
-  elements.refreshNewsBtn.addEventListener("click", handleManualRefreshClick);
-  elements.marketWatchlistSave.addEventListener("click", saveMarketWatchlist);
-  elements.marketWatchlistSearchForm.addEventListener("submit", (event) => { event.preventDefault(); clearTimeout(marketSearchTimer); searchMarketInstruments(); });
-  elements.marketWatchlistSearch.addEventListener("input", () => { clearTimeout(marketSearchTimer); marketSearchTimer = setTimeout(searchMarketInstruments, 350); });
-  elements.marketWatchlistSearchResults.addEventListener("click", handleMarketWatchlistAction);
-  elements.marketWatchlistSelected.addEventListener("click", handleMarketWatchlistAction);
-  elements.marketOhlcvInstrument.addEventListener("change", loadMarketOhlcv);
-  elements.marketOhlcvInterval.addEventListener("change", loadMarketOhlcv);
-  void loadMarketWatchlist().catch(error => console.error("Watchlist unavailable", error));
-
-  subscribe((state) => {
-    syncWatchlistFromState(state);
+    awareness.setNews(articles);
     renderCountryFilters();
-    renderDashboard(state);
-    void refreshStoredLiveNews(state);
-    syncManualRefreshFromMeta(state.meta);
-  });
-
-  newsFallback = new SmartPollLoop({ immediate:false, intervalMs:15_000, hiddenIntervalMs:90_000,
-    task: async signal => {
-      if (wsConnected) return;
-      await refreshBoundedSnapshot(signal);
-      fallbackFailures=0;
-    }, onError:()=>{fallbackFailures=Math.min(5,fallbackFailures+1);},
-    delayResolver:({hidden})=>(hidden?90_000:15_000)*2**fallbackFailures*(.9+Math.random()*.2)
-  });
-  setWsStatus("connecting");
-  mountWebSocket();
-
-  try {
-    await refreshBoundedSnapshot(dashboardController.signal);
-    void refreshMarketConditions();
-  } catch (error) {
-    console.error("Failed to fetch initial snapshot:", error);
-    elements.newsFeed.innerHTML =
-      '<div class="p-3 small text-danger">Failed to load initial intelligence snapshot.</div>';
+    renderCut();
+    showQuality();
+    lastCut = new Date();
+    elements.lastUpdateText.textContent = "Last update: " + formatDate(lastCut);
+    const alerts=articles.filter(row=>row.notice==='priority').length;
+    const fresh=articles.filter(row=>row.notice==='new').length;
+    elements.refreshNewsStatus.textContent = alerts || fresh ? 'RSS · '+alerts+' alerts · '+fresh+' other new' : 'Refresh: idle';
+    elements.sourceModeBadge.textContent = demo ? "Source: synthetic" : "Source: "+sourceMode;
+  } catch {
+    if (controller.signal.aborted) return;
+    elements.refreshNewsStatus.textContent = "Refresh: error";
+    setQualityBadge(byId("quality-news-badge"),"Data",{mode:"unavailable"});
+    if (!lastCut) elements.newsFeed.innerHTML = renderEmptyStateCard("News unavailable. Use Update to retry.");
   }
-
-  startMarketQuotesPolling();
-  marketQuotesPoller?.trigger(0);
-  startMarketProviderPolling();
-
-  window.addEventListener("beforeunload", () => {
-    dashboardController.abort();
-    newsFallback?.stop();
-    socket?.close();
-    marketQuotesPoller?.stop();
-    marketProviderPoller?.stop();
-    clearTimeout(marketConditionsRefreshTimer);
-    clearTimeout(marketSearchTimer);
-    marketOhlcvChart?.destroy();
-    clearInterval(manualRefreshCooldownTimer);
-    teardownHandlers.forEach((teardown) => teardown?.());
-  });
 }
 
-document.addEventListener("DOMContentLoaded", bootstrap);
+cacheElements();
+initNewsDrawer();
+const awareness = mountAwarenessCenter({api,demo});
+try {
+  hotspotMap.init();
+} catch {
+  mapAvailable = false;
+  byId("hotspot-map").innerHTML = renderEmptyStateCard("Map unavailable.");
+}
+elements.countryFilterBar.addEventListener("click", handleFilterClick);
+elements.countryFilterBar.addEventListener("change", handleCountryPickerChange);
+elements.newsFeed.addEventListener("scroll",()=>{
+  const el=elements.newsFeed;
+  if (currentNewsById.size>pageLimit && el.scrollTop+el.clientHeight>=el.scrollHeight-60) {
+    pageLimit=Math.min(100,pageLimit+40);
+    renderCut();
+  }
+},{passive:true});
+elements.newsFeed.addEventListener("keydown", event => {
+  const button = event.target.closest("[data-news-id]");
+  if (button && event.key === "Enter") {
+    event.preventDefault();
+    if (!event.repeat) readArticle(button.dataset.newsId);
+  }
+});
+elements.newsFeed.addEventListener("click", event => {
+  if (event.target.closest("a")) return;
+  const target = event.target.closest(".news-item")?.querySelector("[data-news-id]");
+  if (target) readArticle(target.dataset.newsId);
+});
+elements.refreshNewsBtn.addEventListener("click", refreshAll);
+elements.newsDrawer.addEventListener("hidden.bs.offcanvas", () => {
+  const id = drawerId;
+  drawerId = null;
+  if (history.state?.article===id) history.back();
+  articleButton(id)?.focus({preventScroll:true});
+});
+window.addEventListener("popstate", () => {
+  if (!history.state?.article) newsDrawerInstance?.hide();
+  else if (currentNewsById.has(history.state.article)) openNewsDrawer(drawerId = history.state.article);
+});
+function invalidateNews() {
+  pending?.abort();
+  articles=[];
+  elements.refreshNewsStatus.textContent='';
+  currentWatchlist=[];
+  renderCountryFilters();
+  awareness.clear();
+  lastCut=null;
+  clearDrawer();
+  renderCut();
+}
+
+function refreshAll() {
+  void refresh();
+  void awareness.refresh();
+}
+let versions = {};
+const socket = new RealtimeSocket({
+  onStatusChange: setWsStatus,
+  onMessage: ({type,data})=>{
+    if (data?.reason==='news-restricted') invalidateNews();
+    if (type === "ws:ready:v2" || type === "resync:required:v2") {
+      if (connected && !demo) invalidateNews();
+      if (connected || type === "resync:required:v2") refreshAll();
+      connected = true;
+    } else if (type === "state:revision:v2" && !demo) {
+      // State updates carry a cumulative manifest, even after coalescing.
+      if (["news","meta"].some(key=>versions[key] !== data.resources?.[key])) void refresh();
+      if (versions.awareness !== data.resources?.awareness) void awareness.refresh();
+    } else return;
+    versions = data?.resources || {};
+  }
+});
+refreshAll();
+socket.connect();
+window.addEventListener("pagehide",()=>{ pending?.abort(); if(!demo)invalidateNews(); socket.close(); });
+window.addEventListener("pageshow",event=>{ if (event.persisted) socket.connect(); });

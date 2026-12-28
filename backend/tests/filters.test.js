@@ -12,7 +12,7 @@ test("parseCountries handles ALL and defaults", () => {
   const all = parseCountries("ALL", ["US"]);
   assert.ok(all.includes("US"));
   assert.ok(all.includes("IR"));
-  assert.equal(all.length, 21);
+  assert.equal(all.length, 22);
   assert.deepEqual(parseCountries("AE", ["US"]), ["US"]);
 });
 
@@ -57,5 +57,5 @@ test("applyCountryFilter trims snapshot by selected countries", () => {
   assert.equal(filtered.mapAssets.staticPoints.length, 2);
   assert.equal(filtered.mapAssets.movingSeeds.length, 1);
   assert.equal(filtered.insights.length, 1);
-  assert.equal(filtered.impact.items.length, 1);
+  assert.equal(filtered.impact, undefined);
 });

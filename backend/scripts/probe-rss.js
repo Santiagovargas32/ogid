@@ -1,4 +1,3 @@
-import { RUNTIME_POLICY } from "../config/runtimePolicy.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyRssArticle } from "../services/news/rssClassifier.js";
@@ -113,7 +112,7 @@ function feedDiagnostics(feedStatus = []) {
 
 export async function runRssProbe({
   feedSpec,
-  timeoutMs = RUNTIME_POLICY.news.timeoutMs,
+  timeoutMs = resolveTimeoutMs(process.env.NEWS_TIMEOUT_MS),
   fetchImpl = globalThis.fetch,
   nowMs = Date.now()
 } = {}) {
