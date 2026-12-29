@@ -31,8 +31,8 @@ const world={country,region:choice('LATAM','EU','ME','AFR','ASIA','NA','OC'),to:
 const analytics={country,hours:choice('1','6','24','168','720'),cursor:str(48),limit:int(1,60)};
 const ranking={...analytics,sort:choice('total','publishers','priority','delta','geopolitical','economic','combined'),baseline:choice('7','30')};
 export const OGID_OPERATIONS = Object.freeze([
-  op('intelligence.summary','GET','/api/world/summary',{...ranking,days:choice('90','365')},
-    {effects:'Unique observed publications and closed UTC scores. Hourly comparison requires measured coverage. Defaults to 24 hours.'}),
+  op('intelligence.summary','GET','/api/world/summary',{...ranking,page:int(1,249),days:choice('90','365')},
+    {effects:'Live page number or revision-bound cursor. Unique observed publications and closed UTC scores. Hourly comparison requires measured coverage. Defaults to 24 hours.'}),
   op('countries.activity','GET','/api/world/activity',ranking,{effects:'Rank by publication activity or supported score, null when insufficient.'}),
   op('countries.comparison','GET','/api/world/comparison',{country,year:{type:'string',pattern:'^[1-9][0-9]{3}$'},episode:choice('september-11','argentina','uruguay','financial','sovereign')},
     {required:['country'],effects:'Partial HDD samples by month and evidence type. Detection is not publication or occurrence.'}),

@@ -3,7 +3,7 @@
   "routes": 42,
   "operations": [
     {
-      "effects": "Unique observed publications and closed UTC scores. Hourly comparison requires measured coverage. Defaults to 24 hours.",
+      "effects": "Live page number or revision-bound cursor. Unique observed publications and closed UTC scores. Hourly comparison requires measured coverage. Defaults to 24 hours.",
       "id": "intelligence.summary",
       "method": "GET",
       "path": "/api/world/summary",
@@ -52,6 +52,11 @@
               "7",
               "30"
             ]
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 249
           },
           "days": {
             "type": "string",

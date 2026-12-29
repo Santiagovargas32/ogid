@@ -43,6 +43,7 @@ export const worldRead=op=>async(req,res)=>{
     input=parseOperationQuery(req.query,getOperation(op));
     for(const v of [input.from,input.to])if(v&&new Date(v).toISOString().slice(0,10)!==v)throw Error();
     if(input.from&&input.to&&input.from>input.to)throw Error();
+    if(input.page&&input.cursor)throw Error();
     if(input.country&&!Object.hasOwn(countryNumbers,input.country))throw Error();
     if(op==='countries.comparison'&&(!input.country||input.episode&&input.year))throw Error();
   }catch{throw new AppError('Filtros de archivo inválidos.',400,'WORLD_FILTER');}
