@@ -13,6 +13,19 @@ import {stableHash} from '../../utils/stableHash.js';
 import {NEWS_CLASSIFICATION_VERSION} from './newsClassification.js';
 import {cohortOf} from '../radarLatency.js';
 function initialState(){return {etag:null,lastModified:null,lastAttemptAt:null,lastSuccessAt:null,nextEligibleAt:null,cooldownUntil:null,consecutiveErrors:0,healthStatus:'unknown',articles:[],status:'unqueried'};}
+// Preserve the publisher's order for every article, including corrections.
+export function prioritizeArticles(items,known,now){
+  const front=new Set();
+  const ids=items.map(article=>{
+    const id=articleIdentity(article);
+    const date=Date.parse(suppliedTime(article));
+    if(known.has(id)||(date<=now&&date>=now-86400000))front.add(id);
+    return id;
+  });
+  const hot=[],backfill=[];
+  items.forEach((item,i)=>(front.has(ids[i])?hot:backfill).push(item));
+  return hot.concat(backfill);
+}
 export class RssCanonicalPipeline {
   constructor({catalog,fetchImpl,now=Date.now,random=Math.random,persistencePath=null,globalConcurrency=4,hostConcurrency=1,maxFeedsPerCycle=18,cycleDeadlineMs=25_000,timeoutMs=8_000,maxCorpusItems=900,maxResponseBytes=2_000_000,maxItemsPerFeed=200,onCollected=null}={}){
     Object.assign(this,{catalog,fetchImpl,now,random,persistencePath,globalConcurrency,hostConcurrency,cycleDeadlineMs,timeoutMs,maxCorpusItems,maxResponseBytes,maxItemsPerFeed,onCollected});
@@ -70,7 +83,7 @@ export class RssCanonicalPipeline {
       if(incoming.length){
         this.pollCohorts=new Map(selected.map(feed=>[feed.sourceId,
           cohortOf(before.states.get(feed.feedId),started,feed.minPollIntervalMs)]));
-        try{await this.onCollected?.(incoming);}finally{this.pollCohorts=null;}
+        try{await this.onCollected?.(prioritizeArticles(incoming,known,started));}finally{this.pollCohorts=null;}
       }
       this.metrics.lastArchiveMs=performance.now()-archiveStarted;
       for(const result of results)if(['ok','empty','not-modified'].includes(result.status)){
@@ -101,12 +114,15 @@ export class RssCanonicalPipeline {
     }finally{clearTimeout(timer);this.controller=null;this.metrics.queued=0;}
   }
   snapshot(selectedFeedCount=0){
-    const feedStatus=this.catalog.feeds.map(feed=>{const s=this.state(feed.feedId);const iso=n=>n?new Date(n).toISOString():null;return {feedId:feed.feedId,sourceId:feed.sourceId,label:feed.label,url:feed.canonicalUrl,disabled:feed.disabled,status:feed.disabled?"skipped":s.status,healthStatus:s.healthStatus,count:s.articles.length,acquiredCount:s.acquiredCount ?? null,previewTruncated:s.previewTruncated || false,lastAttemptAt:iso(s.lastAttemptAt),lastSuccessAt:iso(s.lastSuccessAt),lastSuccessfulCheckAt:iso(s.lastSuccessAt),lastContentChangeAt:iso(s.lastContentChangeAt),lastCommittedAt:iso(s.lastCommittedAt),outcome:s.outcome || null,httpStatus:s.lastHttpStatus || null,nextEligibleAt:iso(s.nextEligibleAt),cooldownUntil:iso(s.cooldownUntil),consecutiveErrors:s.consecutiveErrors,error:feed.disabled?feed.reason:s.error||null,hasEtag:Boolean(s.etag),hasLastModified:Boolean(s.lastModified)};});
+    const feedStatus=this.catalog.feeds.map(feed=>{const s=this.state(feed.feedId);const iso=n=>n?new Date(n).toISOString():null;return {feedId:feed.feedId,sourceId:feed.sourceId,label:feed.label,url:feed.canonicalUrl,disabled:feed.disabled,status:feed.disabled?"skipped":s.status,healthStatus:s.healthStatus,count:s.articles.length,acquiredCount:s.acquiredCount ?? null,previewTruncated:s.previewTruncated || false,lastAttemptAt:iso(s.lastAttemptAt),eligibleDelayMs:s.eligibleDelayMs??null,lastSuccessAt:iso(s.lastSuccessAt),lastSuccessfulCheckAt:iso(s.lastSuccessAt),lastContentChangeAt:iso(s.lastContentChangeAt),lastCommittedAt:iso(s.lastCommittedAt),outcome:s.outcome || null,httpStatus:s.lastHttpStatus || null,nextEligibleAt:iso(s.nextEligibleAt),cooldownUntil:iso(s.cooldownUntil),consecutiveErrors:s.consecutiveErrors,error:feed.disabled?feed.reason:s.error||null,hasEtag:Boolean(s.etag),hasLastModified:Boolean(s.lastModified)};});
     const enabled=feedStatus.filter(f=>!f.disabled),checked=enabled.filter(f=>f.lastAttemptAt).length;
     return {generatedAt:this.generatedAt||null,items:this.corpus,meta:{provider:'rss-canonical',selectedFeedCount,feedStatus,acquisition:this.lastAcquisition || {attempted:0,successfulChecks:0,contentChanges:0},metrics:{...this.metrics,hostsLimited:[...this.hostCooldowns.values()].filter(t=>t>this.now()).length,persistence:{...this.writer?.metrics,error:this.writer?.lastError?.message||null}},catalogStats:this.catalog.stats,coverage:{enabled:enabled.length,checked,unqueried:enabled.length-checked},availability:this.corpus.length?(enabled.some(f=>f.healthStatus!=='healthy')?'degraded':'healthy'):'no-recoverable-data'}};
   }
   async pollFeed(feed,deadline,cycleSignal,timeoutMs=this.timeoutMs){
     const state=this.state(feed.feedId),host=new URL(feed.canonicalUrl).host,now=this.now();
+    const due=Math.max(state.nextEligibleAt||0,state.cooldownUntil||0,state.hostCooldownUntil||0,
+      this.hostCooldowns.get(host)||0,(state.lastAttemptAt||0)+feed.minPollIntervalMs);
+    state.eligibleDelayMs=state.lastAttemptAt?Math.max(0,Math.round(now-due)):null;
     state.lastAttemptAt=now;state.nextEligibleAt=now+feed.minPollIntervalMs*(1+this.random()*.05);
     const controller=new AbortController(),signal=AbortSignal.any([controller.signal,cycleSignal]);
     const timer=setTimeout(()=>controller.abort(new DOMException('RSS feed timeout','TimeoutError')),Math.min(timeoutMs,Math.max(1,deadline-now)));

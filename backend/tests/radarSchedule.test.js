@@ -59,3 +59,37 @@ test('direct publisher requires both a registered channel and its exact article 
     assert.equal(result.originChainId,null);
   }
 });
+
+test('drain a cold rotation without early retries or exceeding the shared batch',async()=>{
+  let now=Date.now(),state='normal',left=45;
+  const task=new RefreshOrchestratorService({
+    config:{news:{lightRadar:true,providers:['rss'],rssFeedsPerCycle:5}},
+    manager:{pressure:{status:()=>({state})},request:async(_,opts)=>{
+      left-=opts.maxFeedsPerCycle;
+      return {skipped:true,nextPollAt:now};
+    }}
+  });
+  const start=now;
+  while(left>0){await task.runCycle();now+=2000;if(left>0)now+=task.nextDelay(now);}
+  assert.equal(now-start,58000);
+  state='critical';
+  assert.equal(task.nextDelay(now),60000);
+  state='normal';
+  task.nextPollAt=now+12000;
+  assert.equal(task.nextDelay(now),12000);
+  task.nextPollAt=null;
+  assert.equal(task.nextDelay(now),60000);
+  task.monitor={run:(_name,fn)=>fn()};
+  task.awareness={dueCount:()=>15,collect:n=>assert.equal(n,2)};
+  await task.runCycle();
+  assert.equal(left,-3);
+});
+
+import {prioritizeArticles} from '../services/news/rssCanonicalPipeline.js';
+import {articleIdentity} from '../services/news/articleIdentity.js';
+test('backfill yields to recent items and corrections without inverting versions',()=>{
+  const now=Date.now();
+  const row=(id,age)=>({url:'https://example.test/'+id,publishedAt:new Date(now-age).toISOString()});
+  const old=row('old',90000000),a=row('a',90000000),b=row('b',90000000),c=row('c',1),a2=row('a',2);
+  assert.deepEqual(prioritizeArticles([old,a,b,c,a2],new Set([articleIdentity(b)]),now),[a,b,c,a2,old]);
+});

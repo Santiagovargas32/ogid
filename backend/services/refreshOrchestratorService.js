@@ -26,7 +26,7 @@ export default class RefreshOrchestratorService {
 
   async collect() {
     const {news}=this.config;
-    const reserve=this.awareness?.dueCount?.() ?? 0;
+    const reserve=Math.min(2,Math.max(0,(news.rssFeedsPerCycle||5)-1),this.awareness?.dueCount?.() ?? 0);
     let cut,rssError,failed=false;
     this.nextPollAt=null;
     try {
@@ -56,12 +56,16 @@ export default class RefreshOrchestratorService {
     return cut;
   }
 
-  nextDelay() {
+  nextDelay(now=Date.now()) {
     const {intervalMs,lightRadar}=this.config.news;
     if(!lightRadar)return intervalMs;
-    const until=this.nextPollAt-Date.now();
-    // Bound a cold backlog to one batch per minute, including retry storms.
-    return Math.min(intervalMs || 60000,60000,until>0 ? Math.max(1000,until) : Infinity);
+    const idle=Math.min(intervalMs || 60000,60000);
+    if((this.manager.pressure?.status().state??'normal')!=='normal')return idle;
+    const due=this.nextPollAt;
+    // Wake after a completed batch only. The canonical selector still owns
+    // jitter, per-publisher minima, host cooldowns and Retry-After.
+    if(Number.isFinite(due)&&due>0)return Math.min(idle,due<=now?5000:Math.max(1000,due-now));
+    return idle;
   }
 
   start() {
