@@ -402,6 +402,7 @@ export class StorageManager extends EventEmitter {
   handleMessage(message) {
     if (["failed", "closed"].includes(this.state)) return;
     if(message.type==='news-restricted'){this.emit('news-restricted',message.epoch);return;}
+    if(message.type==='rss-timing'){this.emit('rss-timing',message.entries);return;}
     if(message.type==="stage"){this.emit("stage",message.id,message.stage);return;}
     if(message.type==="telemetry"){this.workerDiagnostics=message.worker;this.checkpoint?.observe(message.worker.walBytes);return;}
     if(message.type==='command-phase'){

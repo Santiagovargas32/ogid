@@ -32,6 +32,7 @@ export function getHealth(req, res) {
   res.json({
     ok: true,
     data: {
+      ...(administrative && res.app.locals.radarLatency?{rssLatency:res.app.locals.radarLatency.snapshot()}:{}),
       status:diagnostics.operational.status==='ok'&&diagnostics.quality.status==='ok'?'ok':'degraded',diagnostics,
       demo:res.app.locals.demo===true,
       awareness:res.app.locals.radarAwareness?.reviews,

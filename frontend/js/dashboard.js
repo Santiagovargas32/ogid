@@ -594,7 +594,7 @@ function readArticle(id) {
   openNewsDrawer(id);
 }
 
-async function refresh() {
+async function refresh(newsRevision) {
   pending?.abort();
   const controller = pending = new AbortController();
   if (!lastCut) elements.refreshNewsStatus.textContent = "Refresh: loading";
@@ -616,6 +616,13 @@ async function refresh() {
     awareness.setNews(articles);
     renderCountryFilters();
     renderCut();
+    if(Number.isSafeInteger(newsRevision)&&!document.hidden){
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        if(controller.signal.aborted||document.hidden||socket.socket?.readyState!==WebSocket.OPEN)return;
+        const ids=Array.from(elements.newsFeed.querySelectorAll('[data-news-id]'),el=>el.dataset.newsId).slice(0,100);
+        socket.socket.send(JSON.stringify({type:'news:rendered:v1',revision:newsRevision,ids}));
+      }));
+    }
     showQuality();
     lastCut = new Date();
     elements.lastUpdateText.textContent = "Last update: " + formatDate(lastCut);
@@ -706,7 +713,7 @@ const socket = new RealtimeSocket({
       connected = true;
     } else if (type === "state:revision:v2" && !demo) {
       // State updates carry a cumulative manifest, even after coalescing.
-      if (["news","meta"].some(key=>versions[key] !== data.resources?.[key])) void refresh();
+      if (["news","meta"].some(key=>versions[key] !== data.resources?.[key])) void refresh(data.resources?.news);
       if (versions.awareness !== data.resources?.awareness) {
         void awareness.refresh();
         void refreshCases();

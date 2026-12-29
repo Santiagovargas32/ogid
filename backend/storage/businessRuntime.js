@@ -55,6 +55,13 @@ export class BusinessRuntime {
         if(this.newsPipeline)this.newsPipeline.supplementalDiagnostics={...this.newsPipeline.supplementalDiagnostics,stage:"archiving",persistedCount:count,collectedCount:articles.length};
       });
     }});
+    if(input.news?.lightRadar && this.reportTiming && !this.analysisOnly){
+      news.onFirstCommit=(rows,committed)=>this.reportTiming(rows.map(a=>({
+        id:a.id,source:a.sourceId,cohort:rss.canonicalPipeline.pollCohorts?.get(a.sourceId)??'initial',
+        published:a.provenance?.publishedAtQuality==='source'?Date.parse(a.publishedAt):null,
+        received:Date.parse(a.receivedAt),committed
+      })));
+    }
     const canonicalState=new SqlRssCanonicalState(this);
     const canonical=this.analysisOnly?null:canonicalState.load();if(canonical){rss.canonicalPipeline.states=new Map(Object.entries(canonical.states || {}));rss.canonicalPipeline.corpus=canonical.corpus || [];rss.canonicalPipeline.metrics={...rss.canonicalPipeline.metrics,...canonical.metrics};}
     rss.canonicalPipeline.persist=selectedIds=>canonicalState.save(rss.canonicalPipeline,selectedIds);

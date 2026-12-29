@@ -1,3 +1,4 @@
+import {RadarLatency} from './services/radarLatency.js';
 import {RadarSituationConsumer} from './services/radarSituationConsumer.js';
 import {RadarAwareness} from './services/awareness/radarAwareness.js';
 import {RadarMaintenance} from './storage/radarMaintenance.js';
@@ -48,7 +49,10 @@ export function createAppServer(options={}) {
   const enabled=manager.options.enabled && manager.options.businessEnabled;
   const app=express(),server=http.createServer(app);
   const stateManager=createStateManager();
-  const socketServer=createSocketServer({server,stateManager,heartbeatMs:options.wsHeartbeatMs});
+  const latency=config.news.lightRadar?new RadarLatency():null;
+  app.locals.radarLatency=latency;
+  if(latency)manager.on('rss-timing',entries=>latency.record(entries));
+  const socketServer=createSocketServer({server,latency,stateManager,heartbeatMs:options.wsHeartbeatMs});
   const lan=config.radarStartedAt && options.lan ? createDashboardLan(options.lan,app,socketServer.handleUpgrade) : null;
   const business=enabled?createBusinessAdapters(manager,{
     onCommit:()=>orchestrator.project()

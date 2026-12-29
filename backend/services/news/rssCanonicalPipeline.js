@@ -11,6 +11,7 @@ import {performance} from 'node:perf_hooks';
 import {shareOperation,operationContext,checkOperation} from '../shared/operationContext.js';
 import {stableHash} from '../../utils/stableHash.js';
 import {NEWS_CLASSIFICATION_VERSION} from './newsClassification.js';
+import {cohortOf} from '../radarLatency.js';
 function initialState(){return {etag:null,lastModified:null,lastAttemptAt:null,lastSuccessAt:null,nextEligibleAt:null,cooldownUntil:null,consecutiveErrors:0,healthStatus:'unknown',articles:[],status:'unqueried'};}
 export class RssCanonicalPipeline {
   constructor({catalog,fetchImpl,now=Date.now,random=Math.random,persistencePath=null,globalConcurrency=4,hostConcurrency=1,maxFeedsPerCycle=18,cycleDeadlineMs=25_000,timeoutMs=8_000,maxCorpusItems=900,maxResponseBytes=2_000_000,maxItemsPerFeed=200,onCollected=null}={}){
@@ -66,7 +67,11 @@ export class RssCanonicalPipeline {
       this.metrics.newArticles=new Set(incoming.map(articleIdentity).filter(id=>!known.has(id))).size;
       // Un callback por lote; 304/fallo/deferred no reingieren el corpus antiguo.
       const archiveStarted=performance.now();
-      if(incoming.length)await this.onCollected?.(incoming);
+      if(incoming.length){
+        this.pollCohorts=new Map(selected.map(feed=>[feed.sourceId,
+          cohortOf(before.states.get(feed.feedId),started,feed.minPollIntervalMs)]));
+        try{await this.onCollected?.(incoming);}finally{this.pollCohorts=null;}
+      }
       this.metrics.lastArchiveMs=performance.now()-archiveStarted;
       for(const result of results)if(['ok','empty','not-modified'].includes(result.status)){
         const state=this.state(result.feedId);state.lastCommittedAt=this.now();
@@ -96,7 +101,7 @@ export class RssCanonicalPipeline {
     }finally{clearTimeout(timer);this.controller=null;this.metrics.queued=0;}
   }
   snapshot(selectedFeedCount=0){
-    const feedStatus=this.catalog.feeds.map(feed=>{const s=this.state(feed.feedId);const iso=n=>n?new Date(n).toISOString():null;return {feedId:feed.feedId,label:feed.label,url:feed.canonicalUrl,disabled:feed.disabled,status:feed.disabled?"skipped":s.status,healthStatus:s.healthStatus,count:s.articles.length,acquiredCount:s.acquiredCount ?? null,previewTruncated:s.previewTruncated || false,lastAttemptAt:iso(s.lastAttemptAt),lastSuccessAt:iso(s.lastSuccessAt),lastSuccessfulCheckAt:iso(s.lastSuccessAt),lastContentChangeAt:iso(s.lastContentChangeAt),lastCommittedAt:iso(s.lastCommittedAt),outcome:s.outcome || null,httpStatus:s.lastHttpStatus || null,nextEligibleAt:iso(s.nextEligibleAt),cooldownUntil:iso(s.cooldownUntil),consecutiveErrors:s.consecutiveErrors,error:feed.disabled?feed.reason:s.error||null,hasEtag:Boolean(s.etag),hasLastModified:Boolean(s.lastModified)};});
+    const feedStatus=this.catalog.feeds.map(feed=>{const s=this.state(feed.feedId);const iso=n=>n?new Date(n).toISOString():null;return {feedId:feed.feedId,sourceId:feed.sourceId,label:feed.label,url:feed.canonicalUrl,disabled:feed.disabled,status:feed.disabled?"skipped":s.status,healthStatus:s.healthStatus,count:s.articles.length,acquiredCount:s.acquiredCount ?? null,previewTruncated:s.previewTruncated || false,lastAttemptAt:iso(s.lastAttemptAt),lastSuccessAt:iso(s.lastSuccessAt),lastSuccessfulCheckAt:iso(s.lastSuccessAt),lastContentChangeAt:iso(s.lastContentChangeAt),lastCommittedAt:iso(s.lastCommittedAt),outcome:s.outcome || null,httpStatus:s.lastHttpStatus || null,nextEligibleAt:iso(s.nextEligibleAt),cooldownUntil:iso(s.cooldownUntil),consecutiveErrors:s.consecutiveErrors,error:feed.disabled?feed.reason:s.error||null,hasEtag:Boolean(s.etag),hasLastModified:Boolean(s.lastModified)};});
     const enabled=feedStatus.filter(f=>!f.disabled),checked=enabled.filter(f=>f.lastAttemptAt).length;
     return {generatedAt:this.generatedAt||null,items:this.corpus,meta:{provider:'rss-canonical',selectedFeedCount,feedStatus,acquisition:this.lastAcquisition || {attempted:0,successfulChecks:0,contentChanges:0},metrics:{...this.metrics,hostsLimited:[...this.hostCooldowns.values()].filter(t=>t>this.now()).length,persistence:{...this.writer?.metrics,error:this.writer?.lastError?.message||null}},catalogStats:this.catalog.stats,coverage:{enabled:enabled.length,checked,unqueried:enabled.length-checked},availability:this.corpus.length?(enabled.some(f=>f.healthStatus!=='healthy')?'degraded':'healthy'):'no-recoverable-data'}};
   }

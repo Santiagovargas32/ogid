@@ -134,6 +134,19 @@ function renderSummaryCard(items = []) {
     .join("");
 }
 
+function percentiles(sample){
+  return sample?.n ? formatDurationMs(sample.p50)+' / '+formatDurationMs(sample.p95)+' · n='+sample.n : 'Sin muestra';
+}
+function latencyCards(stats){
+  if(!stats)return [];
+  return Object.entries({regular:'Ordinaria',initial:'Inicial',recovery:'Recuperación'}).map(([key,label])=>{
+    const row=stats[key];
+    return {label:label+' · sesión · '+row.n+' entradas',value:'<15 min '+row.under15+' · >24 h '+row.overDay+' · sin hora fiable '+row.invalid,
+      meta:'p50 / p95 · Publicación → recepción '+percentiles(row.publication)+' · Hasta commit '+percentiles(row.commit)+
+        ' · Hasta aviso '+percentiles(row.notice)+' · Hasta confirmación del panel '+percentiles(row.panel)+
+        ' · Commit → panel '+percentiles(row.total)};
+  });
+}
 function renderServerSummary(health = {}, pipeline = {}) {
   const news = pipeline?.news || {};
   const websocket = health?.websocket || {};
@@ -164,6 +177,7 @@ function renderServerSummary(health = {}, pipeline = {}) {
       meta: `Status ${String(news.lastStatus || "idle")}`
     },
 
+    ...latencyCards(health.rssLatency),
     ...(health.situations?.streams||[]).map(stream=>({
       label:'Situaciones · '+stream.stream,
       value:stream.errorCode || (stream.hasMore?'Pendiente':'Al día'),
@@ -389,7 +403,9 @@ function display(sample) {
   if(!demo && feeds?.length){
     const cards=feeds.filter(row=>row.enabled!==false).slice(0,64)
       .map(row=>({label:row.label,value:row.status,meta:row.lastSuccessfulCheckAt
-        ?'Last success '+formatDate(row.lastSuccessfulCheckAt)+' · '+row.count+' items':'No successful poll'}));
+        ?'Last success '+formatDate(row.lastSuccessfulCheckAt)+' · '+row.count+' items'+
+          (sample.rssLatency?.sources?.[row.sourceId]?' · Ordinaria p50 / p95 · '+['publication','commit','notice','panel'].map((k,i)=>
+            ['Recepción','Commit','Aviso','Panel'][i]+' '+percentiles(sample.rssLatency.sources[row.sourceId].regular[k])).join(' · '):''):'No successful poll'}));
     for(const row of sample.awareness??[]){
       const quality=row.attempts?Math.floor(row.successRate*100)+'%':'—';
       cards.push({label:'Awareness · '+row.name,value:row.status+' · '+row.reason,
