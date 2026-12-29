@@ -203,7 +203,8 @@ export function mountIntelligence({demo,awareness,detail}){
   for(const code of countries)by('rss-country').add(new Option(names.of(code),code));
   for(const [code,label] of Object.entries(categories))by('rss-category').add(new Option(label,code));
   let selected,pending,historic,current,timer,more;
-  const stack=[null],period=by('country-period');
+  let page=1,dirty=false;
+  const period=by('country-period');
   const scope=()=>({hours:by('intel-window').value,baseline:by('intel-baseline').value});
   function story(a){
     const title=a.headline||'Evento candidato · CAMEO '+a.eventCode;
@@ -268,42 +269,49 @@ export function mountIntelligence({demo,awareness,detail}){
     }while(cursor&&rows.length<480&&!controller.signal.aborted);
     if(!controller.signal.aborted)awareness.setClassified(cursor?null:rows);
   }
-  async function load(reset=true){
+  async function load(nextPage=page,updateCountry=true){
     clearTimeout(timer);
     pending?.abort();
-    if(reset)stack.splice(1);
-    const controller=pending=new AbortController(),cursor=stack.at(-1);
+    dirty=false;
+    const controller=pending=new AbortController();
     by('intel-prev').disabled=by('intel-next').disabled=true;
     by('intel-state').textContent='Actualizando el panorama…';
     try{
-      const data=await request('summary',{...scope(),limit:10,sort:by('intel-sort').value,...(cursor?{cursor}:{})},controller);
+      const data=await request('summary',{...scope(),limit:10,sort:by('intel-sort').value,page:nextPage},controller);
       if(controller.signal.aborted)return;
       more=data.nextCursor;
-      overview(data,(stack.length-1)*10,choose);
-      if(reset)void country();
+      page=nextPage;
+      overview(data,(page-1)*10,choose);
+      if(updateCountry)void country();
       await inbox(data,controller).catch(()=>{if(!controller.signal.aborted)awareness.setClassified(null);});
-    }catch(error){
+    }catch{
       if(controller.signal.aborted)return;
-      if(cursor&&error.message==='410')return load();
       by('intel-state').textContent='Datos sin actualizar. Pulsa Actualizar para reintentar.';
       awareness.setClassified(null);
-      by('intel-prev').disabled=!cursor;
+      by('intel-prev').disabled=page===1;by('intel-next').disabled=!more;
+    }finally{
+      if(pending===controller){
+        pending=null;
+        if(dirty)refresh();
+      }
     }
   }
   by('country-close').onclick=()=>choose(null);
   by('country-days').onchange=country;period.onchange=history;
-  by('intel-prev').onclick=()=>{stack.pop();void load(false);};
-  by('intel-next').onclick=()=>{if(more){stack.push(more);void load(false);}};
-  for(const id of ['intel-window','intel-baseline','intel-sort'])by(id).onchange=()=>load();
+  by('intel-prev').onclick=()=>{if(page>1)void load(page-1,false);};
+  by('intel-next').onclick=()=>{if(more)void load(page+1,false);};
+  for(const id of ['intel-window','intel-baseline','intel-sort'])by(id).onchange=()=>load(1);
   by('intel-update').onclick=()=>{void load();void history();};
   function refresh(){
     clearTimeout(timer);
+    if(pending){dirty=true;return;}
     if(!document.hidden)timer=setTimeout(()=>void load(),400);
   }
   document.addEventListener('visibilitychange',refresh);
   return {refresh,select:choose,clear(){
     clearTimeout(timer);pending?.abort();current?.abort();historic?.abort();
-    choose(null);more=null;stack.splice(1);
+    pending=null;dirty=false;
+    choose(null);more=null;page=1;
     for(const id of ['summary','brief','table','page','charts','signals'])by('intel-'+id).replaceChildren();
     by('intel-state').textContent='Esperando datos actualizados…';
     by('intel-prev').disabled=by('intel-next').disabled=true;

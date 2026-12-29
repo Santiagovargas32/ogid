@@ -62,7 +62,7 @@ test('only the configured peer can read Dashboard assets, feeds and live revisio
   assert.doesNotMatch(page.body,/href="\/admin"/);
   const paths=[...page.body.matchAll(/(?:src|href)="(\/[^"]*)"/g)].map(m=>m[1]);
   for(const path of new Set([...paths,'/js/api.js','/js/awareness.js','/js/map.js','/js/radarCountries.js',
-    '/js/websocket.js','/js/intelligence.js','/api/world/summary?hours=24&limit=10',
+    '/js/websocket.js','/js/intelligence.js','/api/world/summary?hours=24&limit=10&page=2',
     '/api/world/comparison?country=ES&year=2025','/vendor/ibm-plex-mono-400.woff2','/vendor/countries-110m.json','/assets/news-placeholder.svg',
     '/js/editorialProfiles.js','/api/situations?limit=50&maxBytes=196608&profile=crypto',
     '/api/situations?limit=50&maxBytes=196608','/api/intel/news','/api/intel/awareness-snapshot?domain=geopolitical,security&limit=100'])){

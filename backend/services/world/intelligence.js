@@ -10,7 +10,11 @@ import {localDays} from './rollup.js';
 export function page(items,query,revision,limit=30){
   const [cut,pos,extra]=(query.cursor||'').split('.');
   if(query.cursor&&(cut!==revision||extra!==undefined||!/^\d{1,7}$/.test(pos)))return {error:'CURSOR_EXPIRED'};
-  const start=Number(pos||0),slice=items.slice(start,start+(query.limit||limit)),next=start+slice.length;
+  // The live dashboard keeps its page number across revisions. Export
+  // clients still use a cursor pinned to the original evidence revision.
+  const size=query.limit||limit;
+  const start=query.page?(query.page-1)*size:Number(pos||0);
+  const slice=items.slice(start,start+size),next=start+slice.length;
   return {items:slice,total:items.length,revision,nextCursor:next<items.length?revision+'.'+next:null};
 }
 export function reviewQueue(db,q){
@@ -71,7 +75,7 @@ export function intelligence(db,op,q,now,root){
   const end=Math.floor(now/DAY)*DAY,hours=validHours(db,now);
   const signal=signals(hours,now,Number(q.baseline||7),q.country);
   const {items:anomalies,...reference}=signal;
-  const {cursor,limit,...filters}=q;
+  const {cursor,limit,page:livePage,...filters}=q;
   if(op==='signals.anomalies')return {...page(anomalies,q,digest([version,filters,signal])),reference,version};
   const n=Number(q.hours||24),start=now-n*HOUR;
   const comparable=comparableHours(hours,now,n);

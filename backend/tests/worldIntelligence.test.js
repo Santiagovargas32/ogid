@@ -52,6 +52,10 @@ test('the full measured corpus precedes paging, an attributed priority is not a 
   assert.equal(a.summary.anomalies,null);
   assert.ok(a.series.some(r=>r.missing));
   assert.deepEqual(summary(),a);
+  const live=()=>readWorld(db,'intelligence.summary',{page:2},null,now);
+  const second=live();
+  assert.equal(second.revision,a.revision);
+  assert.deepEqual(second.items,readWorld(db,'intelligence.summary',{cursor:a.nextCursor},null,now).items);
   const first=readWorld(db,'alerts.classified',{limit:60},null,now);
   assert.equal(first.total,105);
   assert.equal(readWorld(db,'alerts.classified',{cursor:first.nextCursor,limit:60},null,now).items.length,45);
@@ -60,6 +64,10 @@ test('the full measured corpus precedes paging, an attributed priority is not a 
   assert.doesNotMatch(JSON.stringify(projectOperation(getOperation('alerts.classified'),all)),/private words/);
   put('sample-0',{revision:2,publicationStatus:'withdrawn'});
   assert.equal(summary().summary.total,105);
+  assert.equal(readWorld(db,'intelligence.summary',{cursor:a.nextCursor},null,now).error,'CURSOR_EXPIRED');
+  assert.equal(live().items.length,10);
+  assert.notEqual(live().items[0].country,summary().items[0].country);
+  assert.throws(()=>parseOperationQuery({page:'0'},getOperation('intelligence.summary')));
   assert.equal(readWorld(db,'alerts.classified',{cursor:first.nextCursor},null,now).error,'CURSOR_EXPIRED');
 });
 
