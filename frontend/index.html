@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="es">
 
 <head>
   <meta charset="utf-8" />
@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/vendor/leaflet.css"
     integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
   <link rel="stylesheet" href="/css/styles.css" />
+  <link rel="stylesheet" href="/css/world.css" />
   <link rel="icon" type="image/svg+xml" href="/assets/ogid-logo.svg" />
 </head>
 
@@ -27,15 +28,16 @@
         </nav>
       </div>
       <div class="status-strip d-flex align-items-center gap-2">
-        <span id="source-mode-badge" class="badge text-bg-secondary">Source: initializing</span>
+        <span id="source-mode-badge" class="badge text-bg-secondary">Cargando fuentes</span>
         <button id="awareness-inbox-button" class="btn btn-sm btn-outline-light awareness-inbox-button" type="button"
           aria-controls="panel-awareness">
           Awareness
           <span id="awareness-unread-badge" class="badge text-bg-light d-none">0</span>
         </button>
+        <a href="#world-radar" class="btn btn-sm btn-outline-info" id="world-shortcut">Archivo</a>
         <!--lab-->
-        <span id="ws-status-badge" class="badge text-bg-warning">WS: connecting</span>
-        <span id="last-update-text" class="small text-light-emphasis">Last update: --</span>
+        <span id="ws-status-badge" class="badge text-bg-warning">Conectando</span>
+        <span id="last-update-text" class="small text-light-emphasis">Actualizado · —</span>
       </div>
     </div>
   </nav>
@@ -46,10 +48,10 @@
       <div class="col-12 col-xl-8">
         <section id="panel-hotspots" class="panel panel-vertical panel-map-shell h-100">
           <header class="panel-header d-flex justify-content-between align-items-center">
-            <h2 class="panel-title mb-0">Geopolitical Map</h2>
+            <h2 class="panel-title mb-0">Mapa mundial</h2>
             <div class="d-flex align-items-center gap-2">
-              <span id="quality-hotspots-badge" class="badge text-bg-secondary">Data: initializing</span>
-              <span class="small text-light-emphasis">Live WebSocket updates</span>
+              <span id="quality-hotspots-badge" class="badge text-bg-secondary">Cargando</span>
+              <span class="small text-light-emphasis">Menciones en el feed</span>
             </div>
           </header>
           <div id="hotspot-map" class="map-surface"></div>
@@ -60,12 +62,12 @@
         <section id="panel-news" class="panel panel-news panel-vertical h-100">
           <header class="panel-header">
             <div class="news-header-row d-flex justify-content-between align-items-center mb-2">
-              <h2 class="panel-title mb-0">Live News Feed</h2>
+              <h2 class="panel-title mb-0">Noticias en directo</h2>
               <div class="d-flex align-items-center gap-2">
-                <button id="refresh-news-btn" class="btn btn-sm btn-outline-info" type="button">Update</button>
-                <span id="refresh-news-status" role="status" class="small text-light-emphasis">Refresh: idle</span>
-                <span id="quality-news-badge" class="badge text-bg-secondary">Data: initializing</span>
-                <span id="news-count" class="small text-light-emphasis">0 items</span>
+                <button id="refresh-news-btn" class="btn btn-sm btn-outline-info" type="button">Actualizar</button>
+                <span id="refresh-news-status" role="status" class="small text-light-emphasis">En espera</span>
+                <span id="quality-news-badge" class="badge text-bg-secondary">Cargando</span>
+                <span id="news-count" class="small text-light-emphasis">0 noticias</span>
               </div>
             </div>
             <div id="country-filter-bar" class="filter-bar"></div>
@@ -75,13 +77,40 @@
       </div>
     </div>
 
+    <section class="panel world-panel mt-3" id="world-radar" aria-labelledby="world-title">
+      <header class="world-header">
+        <h2 class="panel-title mb-0" id="world-title">Observatorio mundial</h2>
+        <div class="world-modes" role="group" aria-label="Vista del observatorio">
+          <button type="button" data-view="archive" aria-pressed="true">Archivo</button>
+          <button type="button" data-view="instability" aria-pressed="false">Clasificación</button>
+          <button type="button" data-view="history" aria-pressed="false">Cronología</button>
+        </div>
+      </header>
+      <form class="world-form">
+        <label>País<select name="country"><option value="">Todos los países</option></select></label>
+        <label data-scope="region">Región<select name="region"><option value="">Todas</option><option value="EU">Europa</option><option value="LATAM">Latinoamérica y Caribe</option><option value="AFR">África</option><option value="ME">Oriente Medio</option><option value="ASIA">Asia</option><option value="NA">Norteamérica</option><option value="OC">Oceanía</option></select></label>
+        <label data-scope="archive">Tema<select name="topic"><option value="">Todos</option><option value="geo">Geopolítica</option><option value="economy">Economía</option><option value="other">Otros</option></select></label>
+        <label data-scope="archive">Contenido<select name="kind"><option value="">Todas las bases</option><option value="article">Noticias RSS</option><option value="headline">Titulares GDELT</option><option value="candidate">Eventos candidatos</option></select></label>
+        <label data-scope="archive">Idioma<select name="language"><option value="">Todos</option></select></label>
+        <label data-scope="archive">Desde<input type="date" name="from" min="2026-01-01"></label>
+        <label>Hasta<input type="date" name="to" min="2026-01-01"></label>
+        <label data-scope="archive">Buscar<input type="search" name="q" placeholder="Titular original" maxlength="100"></label>
+        <label data-scope="archive">Fuente<input type="search" name="source" placeholder="Medio o dominio" maxlength="100"></label>
+        <button class="btn btn-sm btn-outline-info">Consultar</button>
+        <button type="reset" class="btn btn-sm btn-outline-secondary">Limpiar</button>
+      </form>
+      <div class="world-months"></div>
+      <div id="world-status" role="status"></div>
+      <div id="world-results" tabindex="-1"></div>
+      <div class="world-nav"><button type="button" id="world-prev">Anterior</button><span id="world-page"></span><button type="button" id="world-next">Siguiente</button></div>
+    </section>
     <div class="row g-3 mt-1 dashboard-row dashboard-awareness-row">
       <div class="col-12">
         <section id="panel-awareness" class="panel panel-vertical awareness-panel">
           <header class="panel-header awareness-header">
             <div>
               <div class="d-flex flex-wrap align-items-center gap-2">
-                <h2 class="panel-title mb-0">Awareness Center</h2>
+                <h2 class="panel-title mb-0">Awareness · Alertas</h2>
                 <select class="filter-chip" aria-label="Perfil editorial" id="awareness-profile">
                   <option value="all">Todos</option><option value="geo">Geopolítica</option>
                   <option value="agenda">Agenda</option><option value="macro">Economía</option>
@@ -123,10 +152,10 @@
     aria-labelledby="news-detail-title">
     <div class="offcanvas-header">
       <div>
-        <div class="news-drawer-kicker">Live News Feed</div>
-        <h2 class="offcanvas-title" id="news-detail-title">Headline</h2>
+        <div class="news-drawer-kicker">Detalle editorial</div>
+        <h2 class="offcanvas-title" id="news-detail-title">Titular</h2>
       </div>
-      <button type="button" class="btn-close btn-close-white" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+      <button type="button" class="btn-close btn-close-white" data-bs-dismiss="offcanvas" aria-label="Cerrar"></button>
     </div>
     <div class="offcanvas-body">
       <div id="news-drawer-meta" class="news-drawer-meta"></div>
@@ -134,7 +163,7 @@
       <div id="news-drawer-body" class="news-drawer-body"></div>
       <a id="news-drawer-link" class="btn btn-sm btn-outline-info mt-3" href="#" target="_blank"
         rel="noopener noreferrer">
-        Open source
+        Abrir fuente
       </a>
     </div>
   </div>

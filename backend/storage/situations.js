@@ -489,7 +489,7 @@ export class SituationStore{
    if(action==='create-incident')this.db.prepare('INSERT INTO situation_entities VALUES(?,?,0,?)').run(incidentId,'incident',iso(this.now()));
    const old=action==='create-incident'?null:target;
    if(verification&&!['unverified','reviewed-supported','reviewed-disputed','retracted'].includes(verification))fail('SITUATION_INVALID_REVIEW');
-   const payload={...(old||{}),title:clean(title||old?.title),summary:clean(reason,1000),verification:verification||old?.verification||'unverified',
+   const payload={...(old||{}),...(input.impact?{impact:input.impact}:{}),title:clean(title||old?.title),summary:clean(reason,1000),verification:verification||old?.verification||'unverified',
     occurredAt:occurredAt?date(occurredAt):old?.occurredAt||null,occurrenceBasis:occurredAt?{method:'attributed-operator-review',precision:'operator-supplied',reference:references,explanation:clean(occurrenceBasis,500)}:old?.occurrenceBasis||{method:'unknown',precision:'unknown'},
     lastReview:{requestId,reviewer:clean(reviewer,120),reason:clean(reason,2000),references,action},meaning:'reviewed reported incident; operator attribution is explicit'};
    const domain=this.revise(incidentId,`operator:${requestId}`,payload,{changeKind:action,historical:false});

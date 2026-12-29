@@ -1,3 +1,4 @@
+import {artwork} from '../news/articleArtwork.js';
 import {editorialArticle,editorialContext,isGeneratedDraft} from '../news/editorialData.js';
 import { AtomicJsonWriter } from "../shared/atomicJsonWriter.js";
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
@@ -159,6 +160,7 @@ export class NewsArchive {
         // provenances; polling a known route is not another editorial revision.
         discoverySourceId: previous?.discoverySourceId || article.discoverySourceId || null,
         sourceRole: raw.sourceRole || raw.role || raw.source?.role || previous?.sourceRole || null,
+        artwork: artwork({...raw,sourceId:article.sourceId}),
         leadImageUrl: safeUrl(raw.leadImageUrl || raw.imageUrl || raw.urlToImage) || previous?.leadImageUrl || null,
         analysisFeatures: editorialArticle(raw).analysisFeatures || previous?.analysisFeatures || null,
         receivedAt: previous?.receivedAt || article.receivedAt, archiveFirstSeenAt: previous?.archiveFirstSeenAt || now, archiveLastSeenAt: now,

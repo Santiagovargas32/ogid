@@ -37,7 +37,7 @@ export async function getNews(req,res) {
   const now=Date.now();
   const radar=config.radarStartedAt && !archive;
   const freshness=radar?newsFreshness({...meta,lastSuccessfulCheckAt:current.corpus?.lastSuccessfulCheckAt},now):undefined;
-  const items=radar?news.map(row=>({...row,notice:publicationNotice(row,config.radarStartedAt,now)})):news;
+  const items=radar?news.map(({leadImageUrl,imageUrl,urlToImage,...row})=>({...row,notice:publicationNotice(row,config.radarStartedAt,now)})):news;
   const readMeta={newsRead:{...meta,freshness,displayLimit,limit:input.limit}};
   if(config.news.lightRadar){
     return res.json({ok:true,data:{news:items,meta:readMeta}});

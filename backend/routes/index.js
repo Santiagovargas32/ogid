@@ -1,3 +1,5 @@
+import {photo} from '../controllers/artwork.js';
+import {worldRead} from '../controllers/world.js';
 import {getCountryInstability,getHotspotsV2,getIntelAnomalies} from '../controllers/intelAdvancedController.js';
 import {Router} from 'express';
 import {getAwareness,getNews} from '../controllers/newsController.js';
@@ -8,6 +10,12 @@ import {AppError} from '../utils/error.js';
 
 const router=Router();
 router.use(healthRoutes);
+router.get('/world/photo/:id',photo);
+router.get('/world/archive',worldRead('world.archive'));
+router.get('/world/coverage',worldRead('coverage.status'));
+router.get('/world/instability',worldRead('countries.instability'));
+router.get('/world/history',worldRead('countries.history'));
+router.get('/world/evidence',worldRead('countries.evidence'));
 router.get('/country-instability',getCountryInstability);
 router.get('/intel/hotspots-v2',getHotspotsV2);
 router.get('/intel/anomalies',getIntelAnomalies);

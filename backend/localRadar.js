@@ -49,6 +49,7 @@ export function localRadar(env) {
     news:{providers:['rss'],allowSyntheticFallback:false,rssFeeds,directRssOnly:true,rssAggregateIntervalMs:0,rssFeedsPerCycle:5,
       rssGlobalConcurrency:2,rssHostConcurrency:1,rssMaxResponseBytes:4000000,
       rollingFeedHours:24,candidateWindowHours:24,lightRadar:true,intervalMs:120000},
+    worldHistory:env.OGID_RADAR_HISTORY==='1',
     backupRadar:env.OGID_RADAR_HDD==='1',archiveUUID:env.OGID_RADAR_HDD_UUID
   };
 }

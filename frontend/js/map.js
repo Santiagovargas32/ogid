@@ -151,7 +151,7 @@ export class HotspotMap {
     `;
 
     this.controlsElement.innerHTML = `
-      <div class="map-overlay-heading">Overlays</div>
+      <div class="map-overlay-heading">Capas</div>
       <div class="map-overlay-chip-row">
         ${this.demo ? toggleButton("hotspots","Hotspots") + toggleButton("newsSignals","News Signals")
           : toggleButton("mentions","Menciones") + toggleButton("points","Puntos verificados")}
@@ -169,7 +169,7 @@ export class HotspotMap {
         <div class="map-legend-heading">Pulsa un país para filtrar</div>
         <button class="filter-chip" type="button" data-unlocated hidden></button>
         <div class="map-legend-items">
-          <span class="map-legend-pill"><span class="map-legend-swatch mentions"></span>Mención</span>
+          <span class="map-legend-pill"><span class="map-legend-swatch mentions"></span>Menciones · 1 / 4 / 10+</span>
           <span class="map-legend-pill"><span class="map-legend-swatch selected"></span>Filtro activo</span>
           <span class="map-legend-pill"><span class="map-legend-swatch signal"></span>Ubicación verificada</span>
         </div>`;
@@ -251,7 +251,7 @@ export class HotspotMap {
       }
       const selected = this.selectedCountries.has(code);
       const label = regionNames.of(code) + " · " + count + (count===1 ? " noticia" : " noticias");
-      layer.setStyle({...LAND, fillColor:selected ? "#8ef3bb" : "#537f94", color:"#101517"});
+      layer.setStyle({...LAND, fillColor:selected ? "#8ef3bb" : count>=10 ? "#76b7d1" : count>=4 ? "#528ca8" : "#355b70", color:"#101517"});
       el.dataset.mention = code;
       el.setAttribute("role","button");
       el.setAttribute("tabindex","0");

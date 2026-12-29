@@ -51,6 +51,7 @@ export function createAppServer(options={}) {
   const stateManager=createStateManager();
   const latency=config.news.lightRadar?new RadarLatency():null;
   app.locals.radarLatency=latency;
+  app.locals.worldHistory=options.worldHistory===true&&options.backupRadar===true;
   if(latency)manager.on('rss-timing',entries=>latency.record(entries));
   const socketServer=createSocketServer({server,latency,stateManager,heartbeatMs:options.wsHeartbeatMs});
   const lan=config.radarStartedAt && options.lan ? createDashboardLan(options.lan,app,socketServer.handleUpgrade) : null;

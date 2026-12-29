@@ -37,7 +37,7 @@ const topicTags=text=>topicMatchers.filter(([,matches])=>matches(text)).map(([ta
 export function newsTopicTags(value) {return topicTags(` ${normalizeNewsText(value)} `);}
 const LANGUAGE_HINTS = {es:['el','la','los','las','un','una','con','misil','misiles','ataque','huelga','ucrania','sanciones','reanuda','convoca','aplaza','desmiente','suspende','tipos de interes'],fr:['le','les','des','une','frappe','guerre','greve'],de:['der','die','das','und','raketen','streik','krieg'],pt:['uma','dos','com','misseis','sancoes','lancamento'],en:['the','and','in','after','missile','strike','workers','war','sanctions','release','report','news','suspends','resumes','schedules','pauses','redemptions','denies','approves','airstrikes','meeting','raises','interest rates','charges','signs','unemployment','scheduled','revised','government','trading','export controls','closed','closure','delays','correction']};
 Object.assign(LANGUAGE_HINTS,{it:['gli','della','delle','nella','degli','dello','italia','attacco','aereo italiano','elezioni','tassi','governo italiano']});
-LANGUAGE_HINTS.en.push(...'is|are|has|was|were|as|on|to|what|how|says|with|for|by|from|into|over|its|hits|amid|out|new|at|why|first|lives|this|that|attack|attacks|made|but|sends|banking|sovereign|elections|prime minister|wins|default|rates|inflation rises|crisis in|resigns|cuts'.split('|'));
+LANGUAGE_HINTS.en.push(...'wants|asks|warns|strikes|clashes|against|after|support|calls|sends|is|are|has|was|were|as|on|to|what|how|says|with|for|by|from|into|over|its|hits|amid|out|new|at|why|first|lives|this|that|attack|attacks|made|but|sends|banking|sovereign|elections|prime minister|wins|default|rates|inflation rises|crisis in|resigns|cuts'.split('|'));
 LANGUAGE_HINTS.es.push(...'en|por|desde|como|entre|gobierno|espana|banco central|elecciones|deuda|economia|tasas|impago|inflacion|presidente|tras|que|del|para|sobre|su|sube|baja'.split('|'));
 LANGUAGE_HINTS.fr.push(...'dans|aux|avec|sur|pour|apres|france|contre|gouvernement|du|au'.split('|'));
 LANGUAGE_HINTS.de.push(...'auf|aus|fur|mit|nach|von|dem|den|ist|im|zu|gegen'.split('|'));
@@ -61,6 +61,7 @@ export function classifyNews({text = '', language = null, textScope = 'headline'
   for(const tag of rule?.tags||[])if(!tags.includes(tag))tags.push(tag);
   if(regional&&!tags.includes('conflict'))tags.push('conflict');
   const status = !normalized ? 'insufficient-text' : (declared && !NEWS_LANGUAGES.includes(declared)) || (!regional && (nonLatin||regionalLanguages.includes(declared))) ? 'unsupported-language' : detected ? 'evaluated' : 'unknown-language';
+  if(/\b(?:air raids?|military strikes?|air strikes?|missile attacks?|bombings?|ataques aereos)\b/.test(normalized)&&!tags.includes('conflict'))tags.push('conflict');
   const modalities = Object.entries(MODAL).filter(([,rule])=>rule.test(normalized)).map(([name])=>name);
   if(regional?.uncertain || /[?？]/.test(text))modalities.push('prospective');
   const modality = modalities.length > 1 ? 'mixed' : modalities[0] || (status === 'evaluated' ? 'reported' : 'unknown');

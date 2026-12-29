@@ -1,0 +1,172 @@
+import {countryNumbers} from './radarCountries.js';
+
+const names=new Intl.DisplayNames('es',{type:'region'});
+const languages=new Intl.DisplayNames('es',{type:'language'});
+const format=n=>new Intl.NumberFormat('es-ES').format(n);
+const byId=id=>document.getElementById(id);
+const stamp=value=>value?new Date(value).toLocaleString('es-ES',{dateStyle:'medium',timeStyle:'short'}):'Sin fecha';
+const kinds={candidate:'Evento candidato',headline:'Titular',article:'Noticia'};
+const topics={geo:'Geopolítica',economy:'Economía',other:'Otros'};
+const factors={conflict:'Conflicto',politics:'Política',unrest:'Disturbios',sanctions:'Sanciones',infrastructure:'Infraestructura',humanitarian:'Crisis humanitaria',debt:'Deuda',banks:'Banca',prices:'Precios',employment:'Empleo',trade:'Comercio',energy:'Energía'};
+const levels={critical:'Crítica',elevated:'Alta',monitoring:'Seguimiento',low:'Baja',unknown:'Sin clasificar'};
+const make=(tag,text,cls)=>{
+  const el=document.createElement(tag);
+  if(text!=null)el.textContent=text;
+  if(cls)el.className=cls;
+  return el;
+};
+export function illustration(a){
+  const tags=a.topicTags||[];
+  const topic=a.topic==='economy'||tags.some(t=>['macro','energy','trade','economics','banking'].includes(t))?'economy':
+    tags.includes('government')?'politics':tags.includes('conflict')||a.kind==='candidate'?'conflict':'geo';
+  return '/assets/world-'+topic+'.svg';
+}
+export function photo(a){
+  return a.artwork&&/^article-[a-f0-9]{32}$/.test(a.id)?'/api/world/photo/'+a.id:illustration(a);
+}
+export function mountWorld({demo,detail}){
+  const root=byId('world-radar'),shortcut=byId('world-shortcut');
+  if(demo){root.hidden=shortcut.hidden=true;return {};}
+  const form=root.querySelector('form'),fields=form.elements;
+  const status=byId('world-status'),results=byId('world-results'),months=root.querySelector('.world-months');
+  const next=byId('world-next'),prev=byId('world-prev'),nav=next.parentNode;
+  const controls=[...root.querySelectorAll('[data-view]')];
+  let view='archive',pending,stack=[],cursor=null,more,visible=false,selection={};
+  for(const code of Object.keys(countryNumbers).sort((a,b)=>names.of(a).localeCompare(names.of(b),'es'))){
+    fields.country.add(new Option(names.of(code)+' · '+code,code));
+  }
+  for(const code of ['es','en','fr','pt','it','de','ar','zh','ja','tr','ru','uk'])fields.language.add(new Option(languages.of(code),code));
+  const open=(row)=>{
+    const candidate=row.kind==='candidate';
+    const title=row.title||'Evento candidato · CAMEO '+row.eventCode;
+    const notes=[
+      row.countries.map(c=>names.of(c)).join(' · ')||'Sin país identificado',
+      row.origin?'GDELT · '+(candidate?'Ubicación de la acción codificada. No se ha verificado el suceso.':'País más mencionado. No acredita el lugar del suceso.'):'RSS · '+(levels[row.level]||levels.unknown)+' · V'+row.revision,
+      row.detectedAt?'Detección · '+(row.detectedAt.length===10?row.detectedAt:stamp(row.detectedAt)):null,
+      'Publicación · '+stamp(row.publishedAt),
+      row.updatedAt?'Actualización del editor · '+stamp(row.updatedAt):null,
+      'Recepción en OGID · '+stamp(row.receivedAt),
+      row.observedAt?'Versión observada · '+stamp(row.observedAt):null,
+      row.excerpt||null
+    ].filter(Boolean);
+    detail({...row,title},[row.source,topics[row.topic],row.language?.toUpperCase()||'Idioma sin identificar'],notes);
+  };
+  function publication(row){
+    const button=make('button',null,'world-story');
+    button.type='button';
+    const image=make('img');
+    image.loading='lazy';image.alt='';image.src=photo(row);
+    image.onerror=()=>{image.onerror=null;image.src=illustration(row);};
+    const copy=make('span');
+    const label=row.kind==='article'?'RSS':'GDELT';
+    const source=[row.date,label,kinds[row.kind],topics[row.topic],row.countries.join(' · '),row.language?.toUpperCase(),row.source].filter(Boolean);
+    copy.append(make('small',source.join('  ·  ')));
+    const heading=make('strong',row.title||'CAMEO '+row.eventCode+' · '+names.of(row.countries[0])+' · '+row.source);
+    heading.dir='auto';copy.append(heading);
+    if(row.artwork)copy.append(make('small',row.artwork.credit+' · '+row.artwork.license));
+    button.append(image,copy,make('span','›','world-arrow'));
+    button.onclick=()=>open(row);
+    return button;
+  }
+  function showCountry(row,data){
+    const notes=[data.explanation,'Ventanas comparables · '+row.comparable+' de 28. Canales con lecturas en los cuatro tramos del día · '+Math.floor(row.coverage*100)+' %.'];
+    for(const [key,value] of Object.entries(row.factors))notes.push(factors[key]+' · '+format(value.contribution)+' de '+value.weight+' puntos · '+value.events+' eventos');
+    if(!row.events)notes.push('Sin incidentes revisados con respaldo suficiente para este día.');
+    const buttons=[['Consultar noticias',()=>{fields.country.value=row.country;fields.region.value='';switchTo('archive');}],
+      ['Ver 28 días',()=>{fields.country.value=row.country;switchTo('history');}]];
+    detail({title:names.of(row.country)+' · '+row.date},['Geopolítica '+(row.geopolitical??'—'),'Economía '+(row.economic??'—'),'Conjunto '+(row.combined??'—')],notes,buttons);
+  }
+  function table(data){
+    const history=view==='history';
+    const table=make('table',null,'world-table');
+    const header=table.createTHead().insertRow();
+    for(const text of [history?'Día UTC':'País','Geopolítica','Economía','Conjunto',history?'Eventos':'Menciones 24 h','Cobertura'])header.append(make('th',text));
+    const body=table.createTBody();
+    for(const row of data.items){
+      const tr=body.insertRow(),button=make('button',history?row.date:(row.rank?'#'+row.rank+'  ':'')+names.of(row.country));
+      button.onclick=()=>showCountry(row,data);
+      tr.insertCell().append(button);
+      for(const field of ['geopolitical','economic','combined',history?'events':'mentions24h']){
+        tr.insertCell().textContent=row[field]===null?'—':format(row[field]);
+      }
+      tr.insertCell().textContent=row.reason?'Insuficiente · '+row.comparable+'/14':'Suficiente';
+    }
+    return table;
+  }
+  function showMonths(info){
+    months.replaceChildren();
+    for(const row of info.months.slice().reverse()){
+      const button=make('button');
+      const month=new Date(row.month+'-01T12:00Z');
+      button.append(make('small',month.toLocaleDateString('es-ES',{month:'short',timeZone:'UTC'})),make('strong',format(row.records)));
+      button.title=row.month+' · '+row.days+' días · '+row.headlines+' titulares · '+(row.records-row.headlines)+' candidatos';
+      button.onclick=()=>{
+        fields.from.value=row.month+'-01';
+        fields.to.value=new Date(Date.UTC(month.getUTCFullYear(),month.getUTCMonth()+1,0)).toISOString().slice(0,10);
+        refresh();
+      };
+      months.append(button);
+    }
+  }
+  async function load(){
+    pending?.abort();
+    const controller=pending=new AbortController();
+    const query=new URLSearchParams({...selection,limit:view==='history'?28:20});
+    if(cursor)query.set('cursor',cursor);
+    nav.hidden=true;status.textContent='Consultando el observatorio…';
+    results.replaceChildren();months.replaceChildren();
+    try{
+      const response=await fetch('/api/world/'+view+'?'+query,{signal:controller.signal});
+      if(response.status===410&&cursor){stack=[];cursor=null;return load();}
+      if(!response.ok)throw Error();
+      const {data}=await response.json();
+      if(controller.signal.aborted)return;
+      if(view==='archive'){
+        const {coverage:c}=data;
+        showMonths(c);
+        const label=!c.historyEnabled?'HDD no disponible. Solo datos activos.':c.missing.length?'Faltan meses del archivo.':'Recuentos mensuales del HDD sin filtrar · '+c.months.reduce((sum,m)=>sum+m.days,0)+' días muestreados (UTC).';
+        status.textContent=format(data.total)+' resultados · '+label+' La fecha de GDELT es la de detección. Los candidatos no puntúan.'+(c.truncated?' Lectura parcial por límite de volumen.':'');
+        results.append(...data.items.map(publication));
+      }else{
+        status.textContent=(view==='history'?names.of(selection.country)+' · ':'')+data.asOf+' · '+data.explanation+' El guion indica cobertura o evidencia insuficiente.';
+        results.append(table(data));
+      }
+      if(!data.items.length)results.append(make('p','Sin resultados para estos filtros. Prueba otro intervalo o limpia la selección.'));
+      more=data.nextCursor;
+      byId('world-page').textContent='Página '+(stack.length+1);
+      nav.hidden=!more&&!stack.length;
+      next.disabled=!more;prev.disabled=!stack.length;
+      results.scrollTop=0;
+    }catch{
+      if(!controller.signal.aborted)status.textContent='No se pudo completar la consulta. Revisa las fechas o vuelve a consultar.';
+    }
+  }
+  function refresh(){
+    visible=true;cursor=null;stack=[];
+    selection={};
+    for(const [k,v] of new FormData(form))if(v&&!fields[k].closest('label').hidden)selection[k]=v;
+    if(view==='history'&&!selection.country)selection.country=fields.country.value='ES';
+    return load();
+  }
+  function switchTo(value){
+    view=value;
+    controls.forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.view===view)));
+    for(const node of form.querySelectorAll('[data-scope]'))node.hidden=node.dataset.scope==='region'?view==='history':view!=='archive';
+    refresh();
+  }
+  form.onsubmit=e=>{e.preventDefault();refresh();};
+  form.onreset=()=>queueMicrotask(refresh);
+  next.onclick=()=>{stack.push(cursor);cursor=more;load();};
+  prev.onclick=()=>{cursor=stack.pop();load();};
+  controls.forEach(button=>button.onclick=()=>switchTo(button.dataset.view));
+  shortcut.onclick=()=>switchTo('archive');
+  const observer=new IntersectionObserver(entries=>{
+    if(entries.some(entry=>entry.isIntersecting)&&!visible)refresh();
+  });
+  observer.observe(root);
+  return {
+    select(code){fields.country.value=code||'';fields.region.value='';if(visible)refresh();},
+    clear(){pending?.abort();results.replaceChildren();months.replaceChildren();nav.hidden=true;
+      status.textContent='Cobertura actualizada. Pulsa Consultar para recargar.';visible=false;}
+  };
+}

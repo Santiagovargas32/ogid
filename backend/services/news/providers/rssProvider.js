@@ -46,7 +46,12 @@ export function parseFeedArticles(xml = "", feedLabel = "RSS Feed", sourceDefini
       extractTag(item, "summary") ||
       extractTag(item, "content:encoded");
     const content = extractTag(item, "content:encoded") || description;
-    const imageUrl = elements(item,'media:content')[0]?.attribs.url || elements(item,'enclosure')[0]?.attribs.url || null;
+    const media=elements(item,'media:content').find(n=>!n.attribs.medium||n.attribs.medium==='image')
+      ||elements(item,'media:thumbnail')[0]||elements(item,'enclosure')[0];
+    const imageUrl=media?.attribs.url||null;
+    const license=media&&(elements(media,'media:license')[0]?.attribs.href||extractTag(media,'media:license'));
+    const credit=media&&extractTag(media,'media:credit');
+    const artwork=imageUrl&&license&&credit?{url:imageUrl,license,credit}:null;
     const sanitized = sanitizeArticleContent({
       title,
       description,
@@ -98,6 +103,7 @@ export function parseFeedArticles(xml = "", feedLabel = "RSS Feed", sourceDefini
       excerpt: sanitized.excerpt,
       fullText: sanitized.fullText,
       url: link,
+      ...(artwork?{artwork}:{}),
       urlToImage: sanitized.leadImageUrl,
       leadImageUrl: sanitized.leadImageUrl,
       publishedAt: publishedAt.publishedAt,

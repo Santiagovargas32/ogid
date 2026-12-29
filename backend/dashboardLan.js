@@ -15,6 +15,12 @@ export function dashboardLanOptions(env) {
 }
 
 // Match the exact read requests made by the dashboard, including query strings.
+const worldRead=url=>{
+  if(/^\/api\/world\/photo\/article-[a-f0-9]{32}$/.test(url))return true;
+  if(url.length>1200||!/^\/api\/world\/(?:archive|instability|coverage|history|evidence)(?:\?|$)/.test(url))return false;
+  const query=new URLSearchParams(url.split('?')[1]);
+  return [...query.keys()].every(k=>/^(country|region|topic|language|kind|from|to|q|source|limit|cursor)$/.test(k)&&query.getAll(k).length===1);
+};
 const profiles=/^\/api\/situations\?limit=50&maxBytes=196608&profile=(?:geo|agenda|macro|regulation|crypto)$/;
 const revisions=/^\/api\/situations\/situation-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\/revisions\?limit=20$/;
 const reads=new Set(['/','/api/situations?limit=50&maxBytes=196608','/api/intel/news','/api/intel/awareness-snapshot?domain=geopolitical,security&limit=100']);
@@ -34,7 +40,7 @@ export function createDashboardLan({host,client,admin=false},app,handleUpgrade) 
   const lan=http.createServer((req,res)=>{
     const adminRead=admin && (adminReads.has(req.url) || rawPage.test(req.url));
     if (!permitted(req) || !['GET','HEAD'].includes(req.method) ||
-        !(reads.has(req.url) || profiles.test(req.url) || revisions.test(req.url) || isDashboardAsset(req.url) || adminRead)) {
+        !(reads.has(req.url) || worldRead(req.url) || profiles.test(req.url) || revisions.test(req.url) || isDashboardAsset(req.url) || adminRead)) {
       res.writeHead(403,{'Connection':'close'}).end();
       return;
     }

@@ -1,3 +1,4 @@
+import {recordCoverage} from '../services/world/indices.js';
 import {pipelineIds,pipelines,stages,providers,restoreEditorialQuotas,editorialSnapshot} from './editorialScope.js';
 import {readMeta,writeMeta,sourceRow} from './sqlRepositories.js';
 
@@ -231,6 +232,7 @@ export class BusinessRuntime {
       const feedStatus=snapshot.meta.feedStatus || [];
       this.updateRssDiagnostics(snapshot);
       const catalogStatus=this.rssDiagnostics.catalogStatus;
+      if(snapshot.meta.acquisition?.attempted&&this.newsCorpus?.config.lightRadar)recordCoverage(this.db,catalogStatus);
       if(snapshot.meta.acquisition?.attempted)this.save('rss-feeds',{nextFeedOffset:catalogStatus.filter(feed=>feed.lastAttemptAt && feed.enabled).length%Math.max(1,catalogStatus.filter(feed=>feed.enabled).length),feeds:Object.fromEntries(catalogStatus.filter(feed=>feed.lastAttemptAt).map(feed=>[feed.url,feed]))});
       const healthy=snapshot.meta.acquisition?.successfulChecks>0 && feedStatus.every(feed=>['ok','empty','not-modified'].includes(feed.status));
       this.db.prepare("UPDATE pipeline_runs SET completed_at=?,status=?,counts_json=? WHERE run_id=?").run(new Date().toISOString(),healthy?'healthy':'degraded',JSON.stringify({queriedFeeds:feedStatus.length}),runId);

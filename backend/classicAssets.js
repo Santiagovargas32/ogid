@@ -6,6 +6,7 @@ const frontend = fileURLToPath(new URL('../frontend/', import.meta.url));
 const dependencies = fileURLToPath(new URL('./node_modules/', import.meta.url));
 const dashboardFiles = [
   'assets/ogid-logo.svg', 'assets/news-placeholder.svg', 'css/styles.css',
+  'js/world.js','css/world.css','assets/world-geo.svg','assets/world-economy.svg','assets/world-politics.svg','assets/world-conflict.svg',
   'js/dashboard.js', 'js/map.js', 'js/api.js',
   'js/awareness.js', 'js/editorialProfiles.js',
   'js/websocket.js'

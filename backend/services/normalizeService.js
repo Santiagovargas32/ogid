@@ -81,6 +81,7 @@ function normalizeArticle(rawArticle, index, provider) {
     excerpt: sanitized.excerpt,
     fullText: sanitized.fullText,
     url: rawArticle?.url || null,
+    ...(rawArticle.artwork?{artwork:rawArticle.artwork}:{}),
     imageUrl: sanitized.leadImageUrl,
     leadImageUrl: sanitized.leadImageUrl,
     publishedAt,

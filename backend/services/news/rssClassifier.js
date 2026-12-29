@@ -43,7 +43,11 @@ export function classifyRssArticle(article = {}) {
   const sourceName = article.sourceName || article.source?.name || article.provider || "rss";
   const {text,scope,excerpt}=editorialText(article);
   const editorial = resolveEditorialIdentity(article);
-  const threat = classifyNews({text,language:article.language || article.classification?.language,textScope:scope});
+  const prior=article.classification;
+  const legacy=prior?.methodVersion&&prior.methodVersion!==NEWS_CLASSIFICATION_VERSION;
+  const threat=classifyNews({text,language:article.language || (legacy?null:prior?.language),textScope:scope});
+  if(legacy&&!threat.classification.language&&prior.language)
+    return classifyRssArticle({...article,language:prior.language});
   const {countryMentions,topicTags} = threat;
   const location = enrichLocation(countryMentions);
 
