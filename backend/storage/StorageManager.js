@@ -402,6 +402,7 @@ export class StorageManager extends EventEmitter {
   handleMessage(message) {
     if (["failed", "closed"].includes(this.state)) return;
     if(message.type==='news-restricted'){this.emit('news-restricted',message.epoch);return;}
+    if(message.type==='rss-timing'){this.emit('rss-timing',message.entries);return;}
     if(message.type==="stage"){this.emit("stage",message.id,message.stage);return;}
     if(message.type==="telemetry"){this.workerDiagnostics=message.worker;this.checkpoint?.observe(message.worker.walBytes);return;}
     if(message.type==='command-phase'){
@@ -493,7 +494,12 @@ export class StorageManager extends EventEmitter {
       const code=typeof message.error.code==='string'?message.error.code:
         entry.signal?.aborted?'STORAGE_READ_CANCELLED':'STORAGE_READ_FAILED';
       if(code==='STORAGE_RESOURCE_PRESSURE'){
-        this.metrics.rejected++;entry.reject(message.error.details?.reason?diskError(message.error.details.reason,message.error.notExecuted===true):pressureError(this.pressure.status(),message.error.notExecuted===true));this.pump();return;
+        const {details,notExecuted}=message.error;
+        this.metrics.rejected++;
+        entry.reject(details?.reason && details.critical===undefined
+          ?diskError(details.reason,notExecuted===true)
+          :pressureError(details||this.pressure.status(),notExecuted===true));
+        this.pump();return;
       }
       const category=/^(SIGNAL_ITEM_TOO_LARGE|NEWS_ITEM_TOO_LARGE|OUTPUT_TOO_LARGE)$/.test(code)?'transport':this.options.analysisWorker?'calculation':/^(SQLITE_|STORAGE_IDEMPOTENCY)/.test(code)?'write':'query';
       this.metrics.failuresByCategory[category]++;this.metrics.lastErrorCategory=category;this.metrics.lastErrorAt=new Date().toISOString();
@@ -503,7 +509,14 @@ export class StorageManager extends EventEmitter {
     else {
       if(this.volumes && entry.diagnostic.operation==='domain.configure')this.readConfiguration=JSON.parse(entry.encoded).input;
       this.metrics.lastSuccessAt=new Date().toISOString();this.metrics.lastOutputBytes=message.outputBytes ?? null;
-      this.activeErrors.delete(operationKey);
+      const poll=message.result?.sourceMeta?.rssAcquisition?.acquisition;
+      if(operationDiagnostic.operation!=='news.collect')this.activeErrors.delete(operationKey);
+      else if(poll?.successfulChecks>0&&poll.successfulChecks===poll.attempted){
+        for(const [key,failure] of this.activeErrors){
+          if(key===operationKey || (failure.operation==='news.collect' && failure.code==='STORAGE_WORKFLOW_STALLED'))
+            this.activeErrors.delete(key);
+        }
+      }
       if(['domain.call'].includes(entry.diagnostic.operation))this.emit('productive');
       this.metrics.lastQueueMs = (entry.startedAt || Date.now()) - entry.queuedAt; this.metrics.lastExecutionMs=message.durationMs;this.metrics.lastTotalMs=Date.now()-entry.queuedAt;this.metrics.lastCpuMs=message.cpuMs ?? null; this.metadata = message.status; this.metrics.completed++; this.metrics.lastDurationMs = message.durationMs; entry.resolve(message.result); }
     this.checkpoint?.observe(message.status?.walBytes);

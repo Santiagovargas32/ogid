@@ -200,3 +200,20 @@ test('incremental recovery waits for a verified restore, keeps live pointers and
   assert.deepEqual(f.db.pragma('foreign_key_check'),[]);
  }finally{f.close();}
 });
+
+test('a clock-only poll commits without touching the public descriptor and reopens atomically',async()=>{
+ const f=fixture();try{
+  const before=snapshot(articles(40));await f.runtime.saveRssSnapshot(before);
+  const next={...before,generatedAt:'2026-11-04T17:00:00.000Z',meta:{status:'not-modified'}};
+  f.db.exec("CREATE TRIGGER forbid_descriptor BEFORE INSERT ON runtime_snapshots WHEN NEW.kind='rss' BEGIN SELECT RAISE(ABORT,'write'); END");
+  await f.runtime.saveRssSnapshot(next);
+  const reopen=()=>new BusinessRuntime(f.db,()=>{}).load('rss');
+  assert.deepEqual(reopen(),next);
+  const newer=snapshot(articles(41));await assert.rejects(f.runtime.saveRssSnapshot(newer));
+  assert.deepEqual(reopen(),next);
+  f.db.exec('DROP TRIGGER forbid_descriptor');
+  await f.runtime.saveRssSnapshot(newer);
+  assert.deepEqual(reopen(),newer);
+  assert.equal(f.db.prepare("SELECT 1 FROM runtime_meta WHERE key='rss.check'").get(),undefined);
+ }finally{f.close();}
+});

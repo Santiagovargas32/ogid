@@ -1,3 +1,4 @@
+import {isMacroShadow} from '../services/awareness/macroShadow.js';
 import {hasValidCoordinates} from '../services/awareness/awarenessStore.js';
 import {randomUUID} from 'node:crypto';
 import {CycleContinuations} from './cycleContinuations.js';
@@ -7,7 +8,7 @@ import {AppError} from '../utils/error.js';
 
 export function supportsPollAdmission(sourceId) {
   return sourceId === 'awareness-centcom-dvids' || sourceId === 'awareness-us-defense-releases' ||
-    sourceId === 'awareness-bls-empsit' || sourceId === 'awareness-usgs-significant';
+    isMacroShadow(sourceId) || sourceId === 'awareness-usgs-significant';
 }
 
 function mismatch() {

@@ -6,7 +6,7 @@ export function shareSamples(storage,sockets) {
     sockets.broadcast('storage:sample:v1',{volumes,generation,resourcePressure,walCheckpoint,queue,oldestReader,
       recentCommands:recentCommands.map(({commitMs})=>({commitMs})),
       rssFeeds:storage.options?.localRadar?worker?.rss?.catalogStatus?.slice(0,64).map(
-        ({label,status,lastSuccessfulCheckAt,count})=>({label,status,lastSuccessfulCheckAt,count})):undefined,
+        ({sourceId,label,status,lastSuccessfulCheckAt,count})=>({sourceId,label,status,lastSuccessfulCheckAt,count})):undefined,
       worker:worker&&{pageSize:worker.pageSize,reusablePages:worker.reusablePages,lastCommitMs:worker.lastCommitMs}});
   };
   storage.volumes?.on('sample',publish);

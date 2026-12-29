@@ -1,3 +1,4 @@
+import {sourceDate} from '../news/articleIdentity.js';
 import { createHash } from "node:crypto";
 import { officialReleaseKind } from "./awarenessClassification.js";
 import { parse as parseHtml } from "parse5";
@@ -10,7 +11,8 @@ import { parseFeedArticles } from "../news/providers/rssProvider.js";
 
 const EVENT_SCHEMA_VERSION = "awareness-event-v1";
 const TIME_ZONE_ALIASES = Object.freeze({
-  "US-Eastern": "America/New_York"
+  "US-Eastern": "America/New_York",
+  "Eastern Standard Time": "America/New_York"
 });
 const MONTHS = Object.freeze({
   january: 1, february: 2, march: 3, april: 4, may: 5, june: 6,
@@ -327,10 +329,12 @@ export function parseIcsEvents(ics = "", source, { observedAt = new Date().toISO
       properties[name.toUpperCase()] = { value, params };
     }
     const scheduledAt = parseIcsTimestamp(properties.DTSTART?.value, properties.DTSTART?.params, source.timezone);
+    if(source.macroShadow&&(!properties.UID?.value||!scheduledAt||!properties.DTSTART?.value.includes('T')))return null;
     const status = String(properties.STATUS?.value || "").toUpperCase() === "CANCELLED" ? "cancelled" : "scheduled";
     return createAwarenessEvent({
       source,
-      rawId: properties.UID?.value || null,
+      rawId: properties.UID?.value&&properties['RECURRENCE-ID']?.value
+        ? JSON.stringify([properties.UID.value,properties['RECURRENCE-ID'].value]) : properties.UID?.value || null,
       title: unescapeIcsText(properties.SUMMARY?.value),
       summary: unescapeIcsText(properties.DESCRIPTION?.value),
       canonicalUrl: unescapeIcsText(properties.URL?.value) || source.url,
@@ -364,7 +368,7 @@ function parseRssEvents(body, source, observedAt) {
   });
   return articles.map((article) => createAwarenessEvent({
     source,
-    rawId: article.url || article.title,
+    rawId: source.macroShadow ? JSON.stringify([article.url,article.publishedAt]) : article.url || article.title,
     title: article.title,
     summary: article.excerpt || article.description,
     canonicalUrl: article.url,
@@ -525,6 +529,29 @@ function parseReleaseLinks(body, source, observedAt, { hrefPattern, titlePattern
   return events.filter(Boolean);
 }
 
+function parseRegulator(body,source,observedAt){
+  const events=new Map();
+  for(const row of descendants(loadSafeHtml(body),node=>node.name==='tr')){
+    const time=descendants(row,node=>node.name==='time')[0];
+    const date=sourceDate(time?.attribs.datetime||elementText(time));
+    if(!date?.instant||Date.parse(date.instant)>Date.parse(observedAt))continue;
+    for(const a of descendants(row,link)){
+      if(!closest(a,node=>node.name==='td'))continue;
+      const url=new URL(canonicalUrl(a.attribs.href,source.url));
+      if(url.origin!==new URL(source.url).origin||!url.pathname.startsWith(source.articlePath)||
+          url.pathname===source.articlePath)continue;
+      const title=elementText(a,false);
+      if(!title)continue;
+      const item=createAwarenessEvent({source,rawId:url.href,canonicalUrl:url.href,title,observedAt,
+        publishedAt:date.precision==='day'||!date.zone?null:date.instant});
+      if(!item)continue;
+      item.provenance.sourceDate={raw:date.raw,precision:date.precision,zone:date.zone};
+      events.set(url.href,item);
+    }
+  }
+  return [...events.values()];
+}
+
 function parseCentcomHtml(body, source, observedAt) {
   const document = loadSafeHtml(body);
   const events = [];
@@ -610,6 +637,7 @@ function parseUsgsGeoJson(body, source, observedAt) {
 
 export function parseAwarenessSource(body = "", source, { observedAt = new Date().toISOString() } = {}) {
   switch (source.adapter) {
+    case 'regulator-html': return parseRegulator(body,source,observedAt);
     case "ics": return parseIcsEvents(body, source, { observedAt });
     case "rss": return parseRssEvents(body, source, observedAt);
     case "fed-calendar-html": return parseFedCalendarHtml(body, source, observedAt);

@@ -232,6 +232,20 @@ function latestSelectedArticleAgeMin(selectedArticles = [], nowMs = Date.now()) 
   return Math.max(0, Math.round((nowMs - latestPublishedMs) / 60_000));
 }
 
+// Only change selection order. Keep the scoring corpus, per-source and
+// similar-headline limits, and the separate priority/notice rules intact.
+function preferArrivals(scored,now){
+  const first=[],rest=[];
+  for(const row of scored){
+    const seen=Date.parse(row.archiveFirstSeenAt),published=Date.parse(row.publishedAt);
+    const fresh=row.provider==='rss'&&row.dataMode==='observed'&&!row.synthetic&&
+      row.publicationStatus!=='withdrawn'&&row.publishedAtQuality==='source'&&
+      published<=seen&&seen<=now&&now-seen<900000&&now-published<=3600000;
+    (fresh?first:rest).push(row);
+  }
+  return first.sort((a,b)=>compareNews(a,b,'recent')).concat(rest);
+}
+
 export function buildIntelNewsSelection({
   articles = [],
   previousArticles = [],
@@ -240,6 +254,7 @@ export function buildIntelNewsSelection({
   analyzeLimit = 80,
   displayLimit = analyzeLimit,
   ensureCountryCoverage = false,
+  liveRadar = false,
   fillAvailable = false,
   candidateWindowHours = 36,
   noveltyWindowHours = 12,
@@ -261,7 +276,7 @@ export function buildIntelNewsSelection({
     .sort(compareNews);
 
   const signalCorpus = scored.slice(0, selectionCap(analyzeLimit));
-  const displaySelection = selectWithDiversity(scored, {
+  const displaySelection = selectWithDiversity(liveRadar?preferArrivals(scored,nowMs):scored, {
     limit: selectionCap(displayLimit),
     maxPerSource: Math.max(1, maxPerSource),
     maxSimilarHeadline: Math.max(1, maxSimilarHeadline),

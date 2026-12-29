@@ -67,6 +67,7 @@ export class SqlNewsArchive extends NewsArchive {
       }
       for(const alias of article.originalIds || [])this.db.prepare("INSERT OR IGNORE INTO article_aliases VALUES(?,?)").run(alias,article.id);this.saveSources(article);saveEditorialFacet(this.db,article);this.comparisonStore.index(article);return;
     }
+    if(!previous && this.firstRows)this.firstRows.push(article);
     const policy=typeof article.usagePolicy==="string"?article.usagePolicy:article.usagePolicy?.contentPolicy || "headline-only-link-out";
     this.db.prepare("INSERT INTO articles VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(article_id) DO UPDATE SET title=excluded.title,excerpt=excluded.excerpt,canonical_url=excluded.canonical_url,published_at=excluded.published_at,last_seen_at=excluded.last_seen_at,revision=excluded.revision,usage_policy=excluded.usage_policy,payload_json=excluded.payload_json").run(article.id,article.title,article.excerpt || null,article.url || null,article.publishedAt || null,article.receivedAt,article.archiveLastSeenAt,article.revision || 1,policy,JSON.stringify(article));
     if(witness)this.db.prepare('INSERT OR IGNORE INTO article_aliases VALUES(?,?)').run(witness,article.id);
@@ -144,6 +145,7 @@ export class SqlNewsArchive extends NewsArchive {
     }catch(error){Object.assign(this,readMeta(this.db,"news.meta",before));throw error;}finally{this.pendingExcerpts=null;}
   }
   ingestPage(values,options,{budgetMs=100}={}){
+    this.firstRows=this.onFirstCommit && !this.db.inTransaction ? [] : null;
     const before=Object.fromEntries(["revision","rightsEpoch","startedAt","lastIngestAt","capacityPrunedAt"].map(k=>[k,this[k]]));
     try{
       const result=this.db.transaction(()=>{
@@ -151,9 +153,11 @@ export class SqlNewsArchive extends NewsArchive {
       for(const article of values){accepted+=this.ingest([article],options).accepted||0;processed++;if(performance.now()-started>=budgetMs)break;}
       return {processed,accepted,revision:this.revision};
       }).immediate();
+      if(this.firstRows?.length)this.onFirstCommit(this.firstRows,Date.now());
       if(!this.db.inTransaction && before.rightsEpoch!==this.rightsEpoch)this.onRestriction?.(this.rightsEpoch);
       return result;
     }catch(error){Object.assign(this,readMeta(this.db,'news.meta',before));throw error;}
+    finally {this.firstRows=null;}
   }
   enrichEditorialPage({limit=100,budgetMs=50}={}) {
     const key=EDITORIAL_BACKFILL_KEY, before=this.revision;

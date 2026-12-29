@@ -637,6 +637,8 @@ export async function fetchAggregatedNews({
 
       aggregatedArticles.push(...filteredArticles);
     } catch (error) {
+      // Local storage backpressure is not an upstream provider failure.
+      if(providerName==='rss'&&/^STORAGE_|^SQLITE_/.test(error.code))throw error;
       if (error.skipProvider) {
         dynamicProvidersSkipped.push({
           provider: providerName,

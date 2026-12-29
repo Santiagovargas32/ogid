@@ -5,6 +5,19 @@ import { readFileSync, statSync } from "node:fs";
 
 export const VERSION = "0.4.5";
 export const ADAPTER_BUILD = captureBuildIdentity("adapter", VERSION);
+// Compare the two startup snapshots. A matching checkout is not attestation.
+export function compareBuilds(backend,adapter=ADAPTER_BUILD) {
+  function same(a,b){return a&&b?a===b:null;}
+  const revision=same(adapter.checkoutCommitAtStart,backend?.checkoutCommitAtStart);
+  const contract=same(adapter.release?.contractHash,backend?.release?.contractHash);
+  const status=revision===false||contract===false?'mismatch':
+    revision&&contract&&adapter.dirty===false&&backend.dirty===false?'aligned':'unknown';
+  return {status,revision,contract};
+}
+export function buildWarnings(backend){
+  return compareBuilds(backend).status==='mismatch'
+    ?['El adaptador MCP y OGID cargaron revisiones o contratos distintos. Revisa los filtros y reinicia el componente desactualizado.']:[];
+}
 export const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 export const allowsResearchOperation = config => config.researchScope === "all";
 

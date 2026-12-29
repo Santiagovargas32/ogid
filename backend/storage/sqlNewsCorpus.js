@@ -101,7 +101,7 @@ export class SqlNewsCorpus {
         ?new Date(now-Math.min(this.config.rollingFeedHours,hours)*HOUR).toISOString():dayStart;
       const from = new Date(Math.min(now-hours*HOUR, Date.parse(dayStart))).toISOString();
       const analyzeLimit = positive(this.config.analyzeLimit, 3000), displayLimit = positive(this.config.displayLimit, 40, 200);
-      const selectionOptions = { now:new Date(now), watchlistCountries:countries, candidateWindowHours:hours, analyzeLimit, displayLimit, maxPerSource:this.config.maxPerSource || 3, maxSimilarHeadline:this.config.maxSimilarHeadline || 1, ensureCountryCoverage:true, fillAvailable:true,memo:new WeakMap() };
+      const selectionOptions = { liveRadar:light, now:new Date(now), watchlistCountries:countries, candidateWindowHours:hours, analyzeLimit, displayLimit, maxPerSource:this.config.maxPerSource || 3, maxSimilarHeadline:this.config.maxSimilarHeadline || 1, ensureCountryCoverage:true, fillAvailable:true,memo:new WeakMap() };
       const risk = light?null:new CountryRiskAccumulator(asOf), seen = new Set(), recent = new Map(), countryLeaders = new Map();
       let geo = [], daily = [], diverseDay = [], batch = [], scanned = 0, eligible = 0, dailyCount = 0, displayCandidateCount = 0, geoCount = 0, duplicateCount = 0, latestGeopoliticalPublishedAt = null;
       const providerCounts = {}, sources = new Set();
@@ -306,7 +306,7 @@ export class SqlNewsCorpus {
     if(includeOlder || q || page>1 || windowHours)return this.getArchiveFeed({countries,sources,limit,page,order,q,windowHours});
     const corpus=await this.read({countries,sources,awarenessMode:this.config.awarenessMode || "off"});
     const articles=filterNewsBySources(corpus.displayCandidates.filter(article=>!countries.length || article.countryMentions.some(country=>countries.includes(country))),sources);
-    const selection=buildIntelNewsSelection({articles,watchlistCountries:countries,now:new Date(corpus.meta.asOf),candidateWindowHours:this.config.candidateWindowHours || 36,analyzeLimit:this.config.analyzeLimit || 3000,displayLimit:positive(limit,40,200),maxPerSource:this.config.maxPerSource || 3,maxSimilarHeadline:this.config.maxSimilarHeadline || 1,ensureCountryCoverage:true,fillAvailable:true});
+    const selection=buildIntelNewsSelection({liveRadar:this.config.lightRadar,articles,watchlistCountries:countries,now:new Date(corpus.meta.asOf),candidateWindowHours:this.config.candidateWindowHours || 36,analyzeLimit:this.config.analyzeLimit || 3000,displayLimit:positive(limit,40,200),maxPerSource:this.config.maxPerSource || 3,maxSimilarHeadline:this.config.maxSimilarHeadline || 1,ensureCountryCoverage:true,fillAvailable:true});
     const news=this.config.lightRadar ? radarSelection(articles,selection.displaySelection,positive(limit,40,200)) : selection.displaySelection;
     return {news:news.sort((a,b)=>compareNews(a,b,order)),meta:{...corpus.meta,filteredDailyCandidateCount:corpus.meta.displayCandidateCount,displayCount:news.length}};
   }

@@ -59,3 +59,79 @@ test('direct publisher requires both a registered channel and its exact article 
     assert.equal(result.originChainId,null);
   }
 });
+
+test('drain a cold rotation without early retries or exceeding the shared batch',async()=>{
+  let now=Date.now(),state='normal',left=45;
+  const task=new RefreshOrchestratorService({
+    config:{news:{lightRadar:true,providers:['rss'],rssFeedsPerCycle:5}},
+    manager:{pressure:{status:()=>({state})},request:async(_,opts)=>{
+      left-=opts.maxFeedsPerCycle;
+      return {skipped:true,nextPollAt:now};
+    }}
+  });
+  const start=now;
+  while(left>0){await task.runCycle();now+=2000;if(left>0)now+=task.nextDelay(now);}
+  assert.equal(now-start,58000);
+  state='critical';
+  assert.equal(task.nextDelay(now),60000);
+  state='normal';
+  task.nextPollAt=now+12000;
+  assert.equal(task.nextDelay(now),12000);
+  task.nextPollAt=null;
+  assert.equal(task.nextDelay(now),60000);
+  task.monitor={run:(_name,fn)=>fn()};
+  task.awareness={dueCount:()=>15,collect:n=>assert.equal(n,2)};
+  await task.runCycle();
+  assert.equal(left,-3);
+});
+
+import {prioritizeArticles} from '../services/news/rssCanonicalPipeline.js';
+import {articleIdentity} from '../services/news/articleIdentity.js';
+test('backfill yields to recent items and corrections without inverting versions',()=>{
+  const now=Date.now();
+  const row=(id,age)=>({url:'https://example.test/'+id,publishedAt:new Date(now-age).toISOString()});
+  const old=row('old',90000000),a=row('a',90000000),b=row('b',90000000),c=row('c',1),a2=row('a',2);
+  assert.deepEqual(prioritizeArticles([old,a,b,c,a2],new Set([articleIdentity(b)]),now),[a,b,c,a2,old]);
+});
+
+import {PipelineMonitor} from '../services/pipelineMonitor.js';
+test('only a projected, successful poll clears the collection error',async()=>{
+ const monitor=new PipelineMonitor();
+ monitor.update('news',{status:'degraded',errorCode:'STORAGE_RESOURCE_PRESSURE'});
+ let response={skipped:true},projected;
+ const task=new RefreshOrchestratorService({monitor,config:{news:{providers:['rss'],lightRadar:true}},manager:{request:async()=>response}});
+ task.project=async()=>projected;
+ await task.runCycle();
+ assert.equal(monitor.snapshot().news.status,'degraded');
+ response={sourceMeta:{rssAcquisition:{acquisition:{attempted:1,successfulChecks:1}}}};
+ await task.runCycle();
+ assert.equal(monitor.snapshot().news.status,'degraded');
+ projected={meta:{revision:1}};
+ await task.runCycle();
+ assert.equal(monitor.snapshot().news.errorCode,null);
+});
+
+import {ResourceAdmission} from '../storage/resourceAdmission.js';
+test('host IO at the page threshold defers before dispatch without consuming a poll or recording recovery',async()=>{
+  let t=100000;
+  const pressure=new ResourceAdmission({now:()=>t});
+  const sample=ioFull=>pressure.observe({ioFull,memoryFull:0,availableBytes:4*1024**3});
+  sample(0);
+  const calls=[];
+  const task=new RefreshOrchestratorService({
+    config:{news:{lightRadar:true,providers:['rss'],rssFeedsPerCycle:5}},
+    manager:{pressure,request:async()=>{calls.push('rss');return {skipped:true};}}
+  });
+  task.awareness={dueCount:()=>1,collect:async()=>{calls.push('official')}};
+  task.monitor={run:(_name,fn)=>fn()};
+  t+=1000;sample(8);
+  assert.equal(pressure.status().state,'normal');
+  await task.runCycle();
+  assert.deepEqual(calls,[]);
+  assert.equal(task.nextDelay(),5000);
+  assert.equal(pressure.status().radarGate.reason,'io-pressure');
+  for(let i=0;i<5;i++){t+=1000;sample(i===4?0:8);}
+  await task.runCycle();
+  assert.deepEqual(calls,['rss','official']);
+  assert.deepEqual(pressure.status().radarGate,{deferrals:1,reason:null,waitingSince:null,lastReason:'io-pressure',waitMs:5000});
+});

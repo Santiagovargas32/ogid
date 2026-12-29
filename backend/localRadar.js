@@ -41,7 +41,8 @@ export function localRadar(env) {
   return {
     lan:dashboardLanOptions(env),
     watchlistCountries:[],
-    awareness:{mode:env.OGID_RADAR_AWARENESS==='1'?'shadow':'off'},
+    awareness:{mode:env.OGID_RADAR_AWARENESS==='1'?'shadow':'off',
+      macroShadow:env.OGID_RADAR_MACRO_SHADOW==='1'},
     storage:{databasePath:radarDatabase,localRadar:true},
     news:{providers:['rss'],allowSyntheticFallback:false,rssFeeds,directRssOnly:true,rssAggregateIntervalMs:0,rssFeedsPerCycle:5,
       rssGlobalConcurrency:2,rssHostConcurrency:1,rssMaxResponseBytes:4000000,

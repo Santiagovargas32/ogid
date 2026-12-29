@@ -69,3 +69,12 @@ test('resource waits preserve workflow cancellation and bypass disabled sampling
  await assert.rejects(waitForAcquisitionResources({},controller.signal,{read:()=>({...healthy,state:'degraded'}),wait:async()=>{controller.abort(reason);throw Error('timer aborted');}}),error=>error===reason);
  await waitForAcquisitionResources(null,undefined,{read:()=>assert.fail('disabled sampler must not be read')});
 });
+
+test('sustained IO defers between commits without confusing the watchdog or a full volume',async()=>{
+ let time=0;
+ await assert.rejects(waitForAcquisitionResources({},undefined,{
+   now:()=>time,read:()=>({...healthy,state:'normal',critical:false,ioFull:6}),
+   wait:async ms=>{time+=ms;}
+ }),e=>e.code==='STORAGE_RESOURCE_PRESSURE'&&!e.notExecuted&&e.details.reason==='io-pressure'&&e.details.ioFull===6);
+ assert.equal(time,10000);
+});

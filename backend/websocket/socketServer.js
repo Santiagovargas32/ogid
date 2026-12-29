@@ -175,7 +175,7 @@ function trackEvent(events, type, connection = {}, extra = {}) {
   }
 }
 
-export function createSocketServer({ server, requiredHost, path = "/ws", heartbeatMs = 15_000, stateManager, transportLimits = {}, trustedProxyIps = [], allowedOrigins = [] }) {
+export function createSocketServer({ server, latency, requiredHost, path = "/ws", heartbeatMs = 15_000, stateManager, transportLimits = {}, trustedProxyIps = [], allowedOrigins = [] }) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   const clients = new Set();
   const sync = new StateSync(stateManager);
@@ -185,6 +185,9 @@ export function createSocketServer({ server, requiredHost, path = "/ws", heartbe
     const manifest=sync.manifest();
     const latest={...change,resources:manifest.resources,profiles:manifest.profiles};
     for(const client of clients)send(client,'state:revision:v2',latest,{},'state');
+    if(resources.includes('news') && clients.size && latency){
+      latency.published(stateManager.getSnapshot().news||[],manifest.resources.news);
+    }
     if(resources.includes('pipelineStatus')){
       const stages=operationalSummary(stateManager.getSyncResource?stateManager.getSyncResource('pipelineStatus'):stateManager.getSnapshot().pipelineStatus);
       let summary={epoch:sync.epoch,sequence:++operationalSequence,stages};
@@ -283,6 +286,8 @@ export function createSocketServer({ server, requiredHost, path = "/ws", heartbe
     client.on("message", (raw) => {
       try {
         const payload = JSON.parse(raw.toString());
+        if(latency && payload?.type==='news:rendered:v1' && raw.length<=16384 &&
+          payload.revision===sync.versions.news)latency.rendered(payload.revision,payload.ids);
         if (payload?.type === "pong") {
           client.isAlive = true;
           client.missedPongs = 0;

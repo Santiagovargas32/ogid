@@ -104,6 +104,9 @@ test('isolated full RSS pipeline persists, restores eligibility and reopens with
       await runtime.orchestrator.runCycle();
       const {news}=await page();
       assert.equal(news.length,2);
+      const timing=runtime.app.locals.radarLatency.snapshot();
+      assert.equal(timing.initial.n,i?0:2);
+      assert.equal(timing.initial.publication.n,i?0:2);
       assert.equal(news[0].notice,i?null:'priority');
       assert.equal(news[1].notice,null);
       assert.equal(runtime.config.news.directRssOnly,true);

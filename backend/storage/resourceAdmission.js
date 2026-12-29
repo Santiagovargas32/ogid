@@ -55,17 +55,30 @@ export class PressurePolicy {
 export const pressureAllows=(status,kind)=>kind==='control'||kind==='commit'||kind==='bounded-read'||status.state==='normal'||kind==='journal'&&status.state!=='unknown'&&!status.critical;
 export function pressureError(status,notExecuted=true){return Object.assign(Error('Work deferred until host resources recover'),{code:'STORAGE_RESOURCE_PRESSURE',statusCode:503,retryAfterMs:1000,notExecuted,details:resourcePressureDetails({...status,notExecuted,retryAfterMs:1000})});}
 
+function acquisitionHold(s,policy){
+  if(s.state!=='normal')return s.reason||'recovery-window';
+  if(!(s.availableBytes>=policy.resumeAvailableBytes))return 'low-memory';
+  if(!(s.memoryFull<policy.resumeMemoryFull))return 'memory-pressure';
+  if(!(s.ioFull<policy.resumeIoFull))return 'io-pressure';
+  return null;
+}
+
 // Long acquisitions yield only between committed pages. Admission at dispatch
 // cannot stop a running producer from creating more I/O than the host drains.
 // Use the existing recovery values proactively, without weakening admission or
-// holding a SQLite transaction while waiting. The workflow watchdog still owns
-// the deadline and cancellation reason.
-export async function waitForAcquisitionResources(buffer,signal,{policy=RUNTIME_POLICY.storage.resourcePressure,read=readPressure,wait=pause}={}){
+// holding a SQLite transaction while waiting. Sustained resource pressure
+// defers the workflow well before its independent no-progress watchdog.
+export async function waitForAcquisitionResources(buffer,signal,{policy=RUNTIME_POLICY.storage.resourcePressure,read=readPressure,wait=pause,now=performance.now.bind(performance),budgetMs=10000}={}){
   if(!buffer)return;
+  const start=now();
   for(;;){
     signal?.throwIfAborted();
     const s=read(buffer);
-    if(s.state==='normal'&&s.availableBytes>=policy.resumeAvailableBytes&&s.memoryFull<policy.resumeMemoryFull&&s.ioFull<policy.resumeIoFull)return;
+    const reason=acquisitionHold(s,policy);
+    if(!reason)return;
+    if(now()-start>=budgetMs){
+      throw pressureError({...s,reason},false);
+    }
     try{await wait(policy.sampleIntervalMs,undefined,{signal});}
     catch(error){signal?.throwIfAborted();throw error;}
   }
@@ -75,11 +88,34 @@ export async function waitForAcquisitionResources(buffer,signal,{policy=RUNTIME_
 // The sampler writes its buffer without depending on HTTP or a SQLite thread.
 export class ResourceAdmission extends EventEmitter {
   constructor({enabled=true,now=Date.now,policy=RUNTIME_POLICY.storage.resourcePressure,workerFactory=data=>new Worker(new URL('./resourcePressureWorker.js',import.meta.url),{workerData:data,execArgv:[]})}={}){
-    super();Object.assign(this,{enabled,now,policy,workerFactory});this.buffer=createPressureBuffer();this.evaluator=new PressurePolicy(policy);this.rejected=0;this.waiters=new Map();
+    super();Object.assign(this,{enabled,now,policy,workerFactory});this.buffer=createPressureBuffer();this.evaluator=new PressurePolicy(policy);this.transitions=[];this.rejected=0;
+    this.radarGate={deferrals:0,waitingSince:null,waitMs:0,reason:null,lastReason:null};
+    this.waiters=new Map();
   }
-  status(){return {...(this.enabled?readPressure(this.buffer,{now:this.now(),staleMs:this.policy.staleMs}):{state:'normal',critical:false,reason:null}),enabled:this.enabled,heavyActive:this.owner?1:0,deferred:this.rejected};}
+  status(){return {...(this.enabled?readPressure(this.buffer,{now:this.now(),staleMs:this.policy.staleMs}):{state:'normal',critical:false,reason:null}),enabled:this.enabled,heavyActive:this.owner?1:0,deferred:this.rejected,transitions:this.transitions.slice(),radarGate:{...this.radarGate}};}
+  // Use exactly the page boundary thresholds before spending an upstream
+  // request. Rechecking an in-memory sample consumes no queue or SQL slot.
+  allowRadarTick(){
+    if(!this.enabled)return true;
+    const gate=this.radarGate,now=this.now();
+    gate.reason=acquisitionHold(this.status(),this.policy);
+    if(gate.reason){
+      gate.waitingSince??=now;
+      gate.deferrals++;
+      gate.lastReason=gate.reason;
+      return false;
+    }
+    if(gate.waitingSince!==null)gate.waitMs+=Math.max(0,now-gate.waitingSince);
+    gate.waitingSince=null;
+    return true;
+  }
   observe(sample){const previous=this.status();writePressure(this.buffer,this.evaluator.observe(sample,this.now()));this.changed(previous);}
   changed(previous){const current=this.status();
+    if(previous.state!==current.state||previous.critical!==current.critical||previous.reason!==current.reason){
+      const {sampledAt,state,critical,reason,ioFull,memoryFull,availableBytes}=current;
+      this.transitions.push({sampledAt,state,critical,reason,ioFull,memoryFull,availableBytes});
+      if(this.transitions.length>32)this.transitions.shift();
+    }
     if(current.state==='normal' && previous.state==='recovering')this.rampUntil=this.now()+3*this.policy.sampleIntervalMs;
     const nextStage=this.rampDeferred&&this.now()>=this.nextAdmission&&current.state==='normal';
     if(nextStage)this.rampDeferred=false;

@@ -23,7 +23,7 @@ export class BusinessRuntime {
   progress(id,status,details={}) {
     const now=new Date().toISOString(),previous=this.stageStates.get(id) || {};
     if(status==="running")this.stageTimes.set(id,performance.now());
-    const stage={enabled:true,queue:0,processed:0,discarded:0,errorCode:null,reason:null,revision:null,...previous,...details,status,
+    const stage={enabled:true,queue:0,processed:0,discarded:0,revision:null,...previous,errorCode:null,reason:null,...details,status,
       lastRunAt:status==="running"?now:previous.lastRunAt || now,lastSuccessAt:status==="completed"?now:previous.lastSuccessAt || null,
       durationMs:status==="running"?null:performance.now()-(this.stageTimes.get(id) || performance.now())};
     this.stageStates.set(id,stage);this.emitStage(id,stage);
@@ -55,8 +55,25 @@ export class BusinessRuntime {
         if(this.newsPipeline)this.newsPipeline.supplementalDiagnostics={...this.newsPipeline.supplementalDiagnostics,stage:"archiving",persistedCount:count,collectedCount:articles.length};
       });
     }});
+    if(input.news?.lightRadar && this.reportTiming && !this.analysisOnly){
+      news.onFirstCommit=(rows,committed)=>this.reportTiming(rows.map(a=>({
+        id:a.id,source:a.sourceId,cohort:rss.canonicalPipeline.pollCohorts?.get(a.sourceId)??'initial',
+        published:a.provenance?.publishedAtQuality==='source'?Date.parse(a.publishedAt):null,
+        received:Date.parse(a.receivedAt),committed
+      })));
+    }
     const canonicalState=new SqlRssCanonicalState(this);
     const canonical=this.analysisOnly?null:canonicalState.load();if(canonical){rss.canonicalPipeline.states=new Map(Object.entries(canonical.states || {}));rss.canonicalPipeline.corpus=canonical.corpus || [];rss.canonicalPipeline.metrics={...rss.canonicalPipeline.metrics,...canonical.metrics};}
+    if(input.news?.lightRadar&&!this.analysisOnly){
+      // A tiny reservation survives a process exit between a network attempt
+      // and the archive commit. Never acknowledge content or validators here.
+      for(const {feedId} of rss.canonicalCatalog.feeds){
+        const lease=readMeta(this.db,'rss.attempt:'+feedId,null);
+        const state=rss.canonicalPipeline.state(feedId);
+        if(lease?.lastAttemptAt>(state.lastAttemptAt||0))Object.assign(state,lease);
+      }
+      rss.canonicalPipeline.reserveAttempt=(id,clocks)=>writeMeta(this.db,'rss.attempt:'+id,clocks);
+    }
     rss.canonicalPipeline.persist=selectedIds=>canonicalState.save(rss.canonicalPipeline,selectedIds);
     const savedRss=this.analysisOnly?null:this.load("rss");if(savedRss){rss.lastSnapshot=savedRss;rss.corpus=savedRss.items || [];}
     this.persistedRssSnapshot=savedRss || null;
@@ -77,7 +94,21 @@ export class BusinessRuntime {
       throw new AppError("Unknown editorial snapshot",400,"STORAGE_INVALID_COMMAND");
     const at=new Date().toISOString();
     return this.db.transaction(()=>{
-      this.rssArticles.recordReferences(kind,payload);
+      // Keep the material descriptor and its reference counts stable on a
+      // pure revalidation. Both halves share the same transaction and reader.
+      let metadataOnly=false;
+      if(kind==='rss'){
+        const items=payload?.items;
+        if(items?.sha256){
+          const row=this.db.prepare("SELECT payload_json FROM runtime_snapshots WHERE kind='rss'").get();
+          if(row && JSON.stringify(JSON.parse(row.payload_json).items)===JSON.stringify(items)){
+            writeMeta(this.db,'rss.check',{sha256:items.sha256,snapshot:{...payload,items:null}});
+            metadataOnly=true;
+          }
+        }
+        if(!metadataOnly)this.db.prepare("DELETE FROM runtime_meta WHERE key='rss.check'").run();
+      }
+      if(!metadataOnly)this.rssArticles.recordReferences(kind,payload);
       if(kind === "pipeline-stage"){
         this.db.prepare("INSERT INTO pipeline_stage_state VALUES(?,?,?,?) ON CONFLICT(stage_id) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at,state_json=excluded.state_json").run(payload.id,payload.stage.status,at,JSON.stringify(payload.stage));
       } else if(kind === "awareness"){
@@ -89,7 +120,7 @@ export class BusinessRuntime {
         if(kind==="awareness-poll"){sourceRow(this.db,payload.sourceId);this.db.prepare("INSERT OR IGNORE INTO source_polls VALUES(?,?,?,?,?)").run(`poll-${stableHash(payload).slice(0,40)}`,payload.sourceId,payload.recordedAt,payload.poll.outcome,JSON.stringify(payload.poll));}
       } else if(kind==='provider-quota'){
         (this.quotaSnapshot ||= new ProviderQuotaSnapshot(this.db)).save(payload,at);
-      } else {
+      } else if(!metadataOnly) {
         const encoded=JSON.stringify(payload);
         this.db.prepare("INSERT INTO runtime_snapshots VALUES(?,?,?) ON CONFLICT(kind) DO UPDATE SET updated_at=excluded.updated_at,payload_json=excluded.payload_json WHERE runtime_snapshots.payload_json!=excluded.payload_json").run(kind,at,encoded);
       }
@@ -111,7 +142,11 @@ export class BusinessRuntime {
     if (!editorialSnapshot(kind)) throw new AppError("Unknown editorial snapshot",400,"STORAGE_INVALID_COMMAND");
     const read=()=>{
       const row=this.db.prepare("SELECT payload_json FROM runtime_snapshots WHERE kind=?").get(kind),value=row?JSON.parse(row.payload_json):null;
-      if(kind==='rss'&&value?.items&&!Array.isArray(value.items))value.items=this.rssArticles.load(value.items);
+      if(kind==='rss'&&value?.items&&!Array.isArray(value.items)){
+        const check=readMeta(this.db,'rss.check',null);
+        const snapshot=check?.sha256===value.items.sha256 && check?.snapshot || value;
+        return {...snapshot,items:this.rssArticles.load(value.items)};
+      }
       return value;
     };
     return kind==='rss'?this.db.transaction(read).deferred():read();

@@ -26,7 +26,10 @@ export default class RefreshOrchestratorService {
 
   async collect() {
     const {news}=this.config;
-    const reserve=this.awareness?.dueCount?.() ?? 0;
+    this.hostDeferred=news.lightRadar&&this.manager.pressure?.allowRadarTick?.()===false;
+    if(this.hostDeferred)return;
+    this.awareness?.observeRotation?.(news.rssFeeds,this.config.radarStartedAt);
+    const reserve=Math.min(2,Math.max(0,(news.rssFeedsPerCycle||5)-1),this.awareness?.dueCount?.() ?? 0);
     let cut,rssError,failed=false;
     this.nextPollAt=null;
     try {
@@ -34,6 +37,13 @@ export default class RefreshOrchestratorService {
       const result=news.providers.length ? await this.manager.request('news.collect',options) : null;
       this.nextPollAt=result?.nextPollAt;
       if(!result?.skipped || !news.lightRadar)cut=await this.project();
+      const poll=result?.sourceMeta?.rssAcquisition?.acquisition;
+      if(cut && poll?.successfulChecks>0 && poll.successfulChecks===poll.attempted && this.monitor?.stages?.get('news')?.errorCode)
+        this.monitor.update('news',{status:'completed',errorCode:null,reason:null,lastSuccessAt:new Date().toISOString()});
+      if(news.lightRadar&&Number.isFinite(this.nextPollAt)){
+        for(const id of ['news.acquire','news.persist','news.projection','news.normalize','news.classify','news.select'])
+          this.monitor?.schedule?.(id,{nextRunAt:new Date(this.nextPollAt).toISOString(),intervalMs:60000});
+      }
     } catch (error) {
       // Finish the independent official turn before reporting RSS failure.
       rssError=error;
@@ -56,12 +66,17 @@ export default class RefreshOrchestratorService {
     return cut;
   }
 
-  nextDelay() {
+  nextDelay(now=Date.now()) {
     const {intervalMs,lightRadar}=this.config.news;
     if(!lightRadar)return intervalMs;
-    const until=this.nextPollAt-Date.now();
-    // Bound a cold backlog to one batch per minute, including retry storms.
-    return Math.min(intervalMs || 60000,60000,until>0 ? Math.max(1000,until) : Infinity);
+    const idle=Math.min(intervalMs || 60000,60000);
+    if((this.manager.pressure?.status().state??'normal')!=='normal')return idle;
+    if(this.hostDeferred || (this.awareness?.macroStartedAt && this.awareness.dueCount()>0))return Math.min(idle,5000);
+    const due=this.nextPollAt;
+    // Wake after a completed batch only. The canonical selector still owns
+    // jitter, per-publisher minima, host cooldowns and Retry-After.
+    if(Number.isFinite(due)&&due>0)return Math.min(idle,due<=now?5000:Math.max(1000,due-now));
+    return idle;
   }
 
   start() {

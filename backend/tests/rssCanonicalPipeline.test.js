@@ -129,3 +129,17 @@ test('failed archival or checkpoint persistence never acknowledges an acquisitio
   now+=20000;fail=false;await pipeline.runCycle();assert.equal(calls,2);assert.match(pipeline.state(failure).committedAcquisitionHash,/^[a-f0-9]{64}$/);
  }
 });
+
+test('resource deferral keeps only the attempted clocks until the next permitted fetch',async()=>{
+ let now=1000,lease;
+ const pipeline=new RssCanonicalPipeline({catalog:buildCanonicalRssCatalog({primaryFeeds:[feed('wait','feeds.test',{minPollIntervalMs:900000})]}),
+  now:()=>now,random:()=>0,fetchImpl:async()=>response(xml(),200,{ETag:'"not-committed"'}),
+  onCollected:async()=>{throw Object.assign(Error('host'),{code:'STORAGE_RESOURCE_PRESSURE'});}});
+ pipeline.reserveAttempt=(id,value)=>{lease=value;};
+ await assert.rejects(pipeline.runCycle(),{code:'STORAGE_RESOURCE_PRESSURE'});
+ assert.equal(pipeline.state('wait').etag,null);
+ assert.equal(lease.nextEligibleAt,901000);
+ assert.equal(pipeline.selectEligible().length,0);
+ now+=900000;
+ assert.equal(pipeline.selectEligible().length,1);
+});

@@ -5,6 +5,8 @@ import {PipelinePersistence} from '../../storage/pipelinePersistence.js';
 import {stableHash} from '../../utils/stableHash.js';
 import {canonicalizeArticleUrl} from '../news/articleUrl.js';
 
+import {macroChannels,macroSummary,rotationProgress} from './macroShadow.js';
+
 const DAY=86400000;
 export const officialChannels=['awareness-centcom-dvids','awareness-us-defense-releases'].map(getAwarenessSource);
 
@@ -63,6 +65,23 @@ export class RadarAwareness {
     this.service.admission=this.manager.pressure;
     await this.persistence.flush();
     this.project();
+  }
+
+  observeRotation(feeds,since){
+    if(!this.options.macroShadow||this.macroStartedAt)return;
+    const health=this.manager.getStatus();
+    this.confirmed=rotationProgress(feeds,health.worker?.rss?.catalogStatus,since);
+    if(this.confirmed!==45||health.state!=='ready'||health.resourcePressure?.state!=='normal'||
+       health.walCheckpoint?.backpressure||health.volumes?.SSD?.paused)return;
+    this.store.registerSources(macroChannels);
+    this.service.sources=[...officialChannels,...macroChannels];
+    this.macroStartedAt=new Date().toISOString();
+  }
+
+  macroStatus(){
+    if(!this.options.macroShadow)return null;
+    return {mode:'shadow',rssConfirmed:this.confirmed??0,startedAt:this.macroStartedAt??null,
+      ...(this.macroStartedAt?macroSummary(this.store):{})};
   }
 
   dueCount() {
