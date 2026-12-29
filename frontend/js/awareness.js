@@ -22,7 +22,8 @@ export function rssAlerts(articles, now = Date.now()) {
       row.publicationStatus !== "withdrawn" && row.publishedAtQuality === "source" &&
       published <= now && now - published <= DAY && ["critical","elevated"].includes(row.threatLevel);
   }).map(row=>({
-    articleId:row.id,topicTags:row.topicTags,key: "rss/" + row.id + "/" + row.contentRevision, title:row.title, url:row.url,
+    articleId:row.id,countries:row.countryMentions,level:row.threatLevel,evidence:row.evidence||'attributed',category:row.category,
+    language:row.language,topicTags:row.topicTags,key: "rss/" + row.id + "/" + row.contentRevision, title:row.title, url:row.url,
     source:row.sourceName, publishedAt:row.publishedAt, notify:row.notice === "priority",
     label:row.threatLevel === "critical" ? "Crítica" : "Alta"
   }));
@@ -48,9 +49,13 @@ export function situationCards(items,now=Date.now()) {
       title:row.title,source:row.officialSourceId||row.publisherId||'Origen sin resolver',
       url:row.sourceUrl,publishedAt:row.publishedAt,label:claim.stage,editorial:claim,
       memberCount:row.memberCount,change:transition,
-      recent,notify:recent && row.editorialChange!=='none' && age<=1800000 && now-available<=1800000
+      recent,severity:row.severity,notify:recent && row.editorialChange!=='none' && age<=1800000 && now-available<=1800000
     };
   });
+}
+
+export function interrupts(item){
+  return item.notify&&(!item.key.startsWith('case/')||item.change==='correction'||['critical','elevated'].includes(item.severity));
 }
 
 function officialAlerts(data, now = Date.now()) {
@@ -89,6 +94,10 @@ export function mountAwarenessCenter({api,demo}) {
   const markAll = byId("mark-all-read");
   const seen = new Set();
   let rss = [], official = [], review = [], pending, cases=[], casesLoaded=false, coverage='', filter='all';
+  let complete=false,fallback=[];
+  const controls=['country','category','level','evidence'].map(k=>document.getElementById('rss-'+k));
+  for(const control of controls)control.onchange=()=>render();
+  document.getElementById('rss-reset').onclick=()=>{for(const control of controls)control.value='';render();};
   const selector=byId('profile');
   if(selector)selector.onchange=()=>{filter=selector.value;render();};
   let mode = demo ? "demo" : "loading", newsLoaded = false, officialLoaded = false;
@@ -118,7 +127,10 @@ export function mountAwarenessCenter({api,demo}) {
 
   function announce(items, loaded) {
     for (const item of [...items].reverse()) {
-      if (loaded && item.notify && !seen.has(item.key) && !read.has(item.key)) toast(item);
+      const source=item.articleId||(item.sourceChange?.stream==='news'&&item.sourceChange.sourceId);
+      const identity=source&&(!item.change||item.change==='first')?'publication/'+source:item.key;
+      if (loaded && interrupts(item) && !seen.has(identity) && !seen.has(item.key) && !read.has(item.key)) toast(item);
+      seen.add(identity);
       seen.add(item.key);
     }
     while (seen.size > 1000) seen.delete(seen.values().next().value);
@@ -145,7 +157,7 @@ export function mountAwarenessCenter({api,demo}) {
       button.onclick = () => mark([item]);
       actions.append(button);
     }
-    el.append(heading,node("div","awareness-event-source",item.source + " · " + stamp(item.publishedAt)),actions);
+    el.append(heading,node("div","awareness-event-source",[item.source,item.language?.toUpperCase(),stamp(item.publishedAt),item.evidence?(item.evidence==='reviewed'?'Revisada':'Atribuida'):null].filter(Boolean).join(" · ")),actions);
     return el;
   }
 
@@ -161,11 +173,16 @@ export function mountAwarenessCenter({api,demo}) {
       "Todos los países · La prioridad indica relevancia del titular. El suceso puede estar sin confirmar.";
     if(coverage)byId('meta').textContent+=' '+coverage+'.';
     const filtered=officialItems.filter(item=>matchesProfile(item,filter));
-    const matching=visibleRss(rss,cases,filter);
+    const [country,category,level,evidence]=controls.map(el=>el.value);
+    const matches=item=>(!country||item.countries?.includes(country))&&(!category||category===item.category)&&
+      (!level||level===item.level)&&(!evidence||evidence===item.evidence);
+    const matching=visibleRss(rss,cases,filter).filter(matches);
+    if(!complete&&newsLoaded)byId('meta').textContent+=' RSS limitado al feed visible.';
+    else if(complete)byId('meta').textContent+=' RSS · '+matching.length+' visibles de '+rss.length+' prioritarias en la base.';
     const empty = text => node("div","awareness-empty-state",text);
     const rssState = demo ? "Sin alertas reales en la demo." : !newsLoaded ? "Esperando noticias…" :
-      rss.some(item=>matchesProfile(item,filter)) ? "Los titulares prioritarios están en Comunicados y expedientes." :
-      filter!=='all' ? "Sin alertas RSS de este perfil en las últimas 24 h." :
+      rss.some(item=>matches(item)&&matchesProfile(item,filter)) ? "Los titulares prioritarios están en Comunicados y expedientes." :
+      controls.some(el=>el.value)||filter!=='all' ? "Sin alertas RSS con estos filtros en las últimas 24 h." :
       "Sin titulares de prioridad alta o crítica en las últimas 24 h.";
     byId("rss-list").replaceChildren(...(matching.length ? matching.map(card) : [empty(rssState)]));
     const message = {
@@ -189,10 +206,17 @@ export function mountAwarenessCenter({api,demo}) {
     },
     setNews(articles) {
       if (demo) return;
-      rss = rssAlerts(articles);
-      // The durable case owns material alerts. RSS cards remain readable
-      // while a page is pending and never cause a second toast.
-      announce(rss,false);
+      fallback=rssAlerts(articles);
+      if(!complete)rss=fallback;
+      announce(visibleRss(fallback,cases,'all'),newsLoaded);
+      newsLoaded = true;
+      render();
+    },
+    setClassified(rows){
+      if(demo)return;
+      complete=!!rows;
+      rss=rows?rssAlerts(rows.map(a=>({...a,title:a.headline,sourceName:a.source,countryMentions:a.countries,
+        threatLevel:a.level,classification:{modality:a.modality},publishedAtQuality:'source',dataMode:'observed'}))):fallback;
       newsLoaded = true;
       render();
     },
@@ -220,7 +244,7 @@ export function mountAwarenessCenter({api,demo}) {
       pending?.abort();
       region.replaceChildren();
       cases=[];casesLoaded=false;coverage="";
-      rss = [];
+      rss = [];fallback=[];complete=false;
       official = [];
       review = [];
       mode = "loading";

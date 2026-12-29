@@ -62,14 +62,15 @@ test('only the configured peer can read Dashboard assets, feeds and live revisio
   assert.doesNotMatch(page.body,/href="\/admin"/);
   const paths=[...page.body.matchAll(/(?:src|href)="(\/[^"]*)"/g)].map(m=>m[1]);
   for(const path of new Set([...paths,'/js/api.js','/js/awareness.js','/js/map.js','/js/radarCountries.js',
-    '/js/websocket.js','/vendor/ibm-plex-mono-400.woff2','/vendor/countries-110m.json','/assets/news-placeholder.svg',
+    '/js/websocket.js','/js/intelligence.js','/api/world/summary?hours=24&limit=10',
+    '/api/world/comparison?country=ES&year=2025','/vendor/ibm-plex-mono-400.woff2','/vendor/countries-110m.json','/assets/news-placeholder.svg',
     '/js/editorialProfiles.js','/api/situations?limit=50&maxBytes=196608&profile=crypto',
     '/api/situations?limit=50&maxBytes=196608','/api/intel/news','/api/intel/awareness-snapshot?domain=geopolitical,security&limit=100'])){
     const response=await request(port,path,{headers:{origin}});
     assert.equal(response.status,200,path);
     if(path.startsWith('/api/')) assert.equal(JSON.parse(response.body).ok,true);
   }
-  for(const path of ['/admin','/js/admin.js','/js/resourceView.js','/api/health','/api/admin/history',
+  for(const path of ['/admin','/api/admin/review-queue?limit=10','/api/world/summary?force=1','/js/admin.js','/js/resourceView.js','/api/health','/api/admin/history',
     '/api/situations?limit=50&maxBytes=196608&profile=crypto&force=1',
     '/api/situations','/api/situations/status','/api/situations?limit=50&maxBytes=196608&force=1',
     '/api/situations/incident-12121212-1234-1234-1234-123456789012/revisions?limit=20','/api/intel/news?force=1','/api/intel/awareness-snapshot?force=1','/api/intel/sync','/vendor/../admin'])
@@ -114,7 +115,7 @@ test('opt-in LAN Admin serves the actual read views and metrics to the same peer
   assert.equal(admin.status,200);
   assert.match(admin.body,/server-summary-body/);
   for(const path of ['/js/admin.js','/js/resourceView.js','/api/health','/api/admin/api-limits',
-    '/api/admin/news-raw?dataset=intel&page=1&pageSize=100',
+    '/api/admin/review-queue?limit=10','/api/admin/news-raw?dataset=intel&page=1&pageSize=100',
     '/api/admin/news-raw?dataset=rss-aggregate&page=2&pageSize=100']){
     const response=await request(port,path,{headers:{origin}});
     assert.equal(response.status,200,path);
@@ -124,7 +125,7 @@ test('opt-in LAN Admin serves the actual read views and metrics to the same peer
   for(const path of ['/api/admin/history','/api/admin/pipeline-status','/api/health?force=1',
     '/api/admin/news-raw?dataset=intel&page=1&pageSize=100&force=1','/api/admin/news-raw?dataset=intel&page=0&pageSize=100'])
     assert.equal((await request(port,path)).status,403,path);
-  for(const path of ['/admin','/api/health','/api/admin/api-limits','/api/intel/refresh']){
+  for(const path of ['/admin','/api/health','/api/admin/api-limits','/api/intel/refresh','/api/admin/review-queue?limit=10','/api/admin/situations/review']){
     assert.equal((await request(port,path,{method:'POST'})).status,403);
     await assert.rejects(request(port,path,{localAddress:other}),{code:'ECONNRESET'});
   }

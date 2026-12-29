@@ -1,3 +1,4 @@
+import {saveHours} from '../services/world/hours.js';
 import {recordCoverage} from '../services/world/indices.js';
 import {pipelineIds,pipelines,stages,providers,restoreEditorialQuotas,editorialSnapshot} from './editorialScope.js';
 import {readMeta,writeMeta,sourceRow} from './sqlRepositories.js';
@@ -188,6 +189,7 @@ export class BusinessRuntime {
     return this.contextStorage.run(captured,()=>this.services[service][method](...args));
   }
   persistDerived({type,checkpoint,record}){
+    if(type==='world-hours'&&this.newsCorpus?.config.lightRadar)return saveHours(this.db,record);
     if(type!=="news-projection")throw new AppError("Invalid projection",400,"STORAGE_INVALID_COMMAND");
     return this.db.transaction(()=>{
       this.save(type,checkpoint);

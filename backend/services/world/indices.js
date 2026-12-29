@@ -1,3 +1,4 @@
+import {observeHour} from './hours.js';
 import {compareWindows} from '../situations/coverage.js';
 import {countryNumbers} from '../../utils/radarCountries.js';
 import {readMeta,writeMeta} from '../../storage/sqlRepositories.js';
@@ -18,6 +19,7 @@ export function recordCoverage(db,statuses,now=Date.now()){
   const enabled=statuses.filter(s=>s.enabled&&s.sourceId);
   if(!enabled.length)return;
   const cohort=createHash('sha256').update(enabled.map(f=>f.sourceId).sort().join('|')).digest('hex');
+  observeHour(db,enabled,cohort,now);
   const key=prefix+day(now);
   const old=readMeta(db,key,null);
   const row=old||{cohort,size:enabled.length,masks:{}};
@@ -46,8 +48,9 @@ export function evidence(db,end){
     if(r.verification!=='reviewed-supported'||!a||!Object.hasOwn(countryNumbers,a.country))continue;
     const valid=refs.all(r.id).map(v=>visibleSituation(db,JSON.parse(v.payload_json)))
       .filter(v=>v.eligible&&!v.synthetic&&!v.stale&&v.modality==='reported'&&v.publicationStatus!=='withdrawn');
-    const origins=new Set(valid.map(v=>v.originChainId).filter(Boolean));
-    const publishers=new Set(valid.map(v=>v.publisherId).filter(Boolean));
+    const identified=valid.filter(v=>v.originChainId&&v.publisherId);
+    const origins=new Set(identified.map(v=>v.originChainId));
+    const publishers=new Set(identified.map(v=>v.publisherId));
     const authority=a.authority && valid.some(v=>v.officialSourceId===a.authority&&v.stream==='awareness');
     if(!authority&&(origins.size<2||publishers.size<2))continue;
     events.push({id:r.id,revision:r.revision,at:Date.parse(r.occurredAt),supported:true,
@@ -83,6 +86,8 @@ export function assess(country,end,windows,events){
     scores[index]=observed&&result.comparable>=14&&!now.gap&&now.coverage>=.8?score:null;
   }
   const combined=Object.values(scores).every(Number.isFinite)?Math.round((scores.geopolitical+scores.economic)*5)/10:null;
-  return {country,date:day(end-1),...scores,combined,factors,events:now.events.length,direction:result.direction,
+  const band=n=>n===null?null:n<=20?'low':n<=40?'moderate':n<=70?'elevated':'critical';
+  const bands={geopolitical:band(scores.geopolitical),economic:band(scores.economic),combined:band(combined)};
+  return {country,date:day(end-1),...scores,combined,bands,factors,events:now.events.length,direction:result.direction,
     comparable:result.comparable,coverage:now.coverage,reason:result.comparable<14?'insufficient-history':combined===null?'insufficient-evidence':null};
 }

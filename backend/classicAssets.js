@@ -6,7 +6,7 @@ const frontend = fileURLToPath(new URL('../frontend/', import.meta.url));
 const dependencies = fileURLToPath(new URL('./node_modules/', import.meta.url));
 const dashboardFiles = [
   'assets/ogid-logo.svg', 'assets/news-placeholder.svg', 'css/styles.css',
-  'js/world.js','css/world.css','assets/world-geo.svg','assets/world-economy.svg','assets/world-politics.svg','assets/world-conflict.svg',
+  'js/intelligence.js','js/world.js','css/world.css','assets/world-geo.svg','assets/world-economy.svg','assets/world-politics.svg','assets/world-conflict.svg',
   'js/dashboard.js', 'js/map.js', 'js/api.js',
   'js/awareness.js', 'js/editorialProfiles.js',
   'js/websocket.js'
@@ -35,7 +35,7 @@ export function mountClassic(app, authorize, {demo=false}={}) {
   const template = file => readFileSync(join(frontend,file),'utf8').replace('<!--lab-->',
     demo ? '<span data-laboratory class="badge text-bg-secondary">Demostración local</span>' : '');
   const dashboard = template('index.html'), admin = template('admin.html');
-  const lanDashboard=dashboard.replace('<a class="view-nav-link" href="/admin">Admin</a>','');
+  const lanDashboard=dashboard.replace(/<a [^>]+id="country-archive"[^>]+>[^<]+<\/a>/,'').replace('<a class="view-nav-link" href="/admin">Admin</a>','');
   app.get('/',  (req,res)=>{
     const keys = Object.keys(req.query);
     if (keys.length && !(demo && keys.length===1 && req.query.escenario==='mapa')) return res.sendStatus(400);

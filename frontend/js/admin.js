@@ -1,3 +1,4 @@
+import {mountAdminWorld} from './world.js';
 import { api, demo } from "./api.js";
 import { resourceCards, generationCards } from "./resourceView.js";
 import { RealtimeSocket } from "./websocket.js";
@@ -369,6 +370,7 @@ function applyRawNewsPayload(datasetKey, payload = {}) {
 
 let generation=0;
 function invalidateNews() {
+  observatory.clear?.();
   generation++;
   for (const body of [elements.intelNewsBody,elements.aggregateNewsBody,elements.intelNewsRawBody,elements.aggregateNewsRawBody]) body.replaceChildren();
 }
@@ -469,6 +471,7 @@ async function refreshNews() {
 }
 
 cacheElements();
+const observatory=mountAdminWorld(demo);
 for (const el of [elements.mediaStreamSummaryBody, elements.pipelineDiagnosticsBody,
   elements.rssFeedStatusBody, elements.recentCycleErrorsBody]) el.textContent = "No data available.";
 for (const el of [elements.intelNewsRawBody,elements.aggregateNewsRawBody,elements.apiLimitsBody,elements.mediaStreamsBody]) {
@@ -503,7 +506,7 @@ const socket = new RealtimeSocket({
       void refreshAll();
       refreshNews().catch(()=>{elements.intelNewsCount.textContent='News unavailable';});
     }
-    if (type==="state:revision:v2" && !demo)void refreshAll();
+    if (type==="state:revision:v2" && !demo){void refreshAll();observatory.refresh?.();}
     if (type==="state:revision:v2") refreshNews().catch(()=>{ elements.intelNewsCount.textContent="News unavailable"; });
   }
 });

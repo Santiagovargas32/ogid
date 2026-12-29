@@ -34,7 +34,7 @@
           Awareness
           <span id="awareness-unread-badge" class="badge text-bg-light d-none">0</span>
         </button>
-        <a href="#world-radar" class="btn btn-sm btn-outline-info" id="world-shortcut">Archivo</a>
+        <a href="#intelligence" class="btn btn-sm btn-outline-info" id="analysis-shortcut">Análisis</a>
         <!--lab-->
         <span id="ws-status-badge" class="badge text-bg-warning">Conectando</span>
         <span id="last-update-text" class="small text-light-emphasis">Actualizado · —</span>
@@ -77,34 +77,37 @@
       </div>
     </div>
 
-    <section class="panel world-panel mt-3" id="world-radar" aria-labelledby="world-title">
-      <header class="world-header">
-        <h2 class="panel-title mb-0" id="world-title">Observatorio mundial</h2>
-        <div class="world-modes" role="group" aria-label="Vista del observatorio">
-          <button type="button" data-view="archive" aria-pressed="true">Archivo</button>
-          <button type="button" data-view="instability" aria-pressed="false">Clasificación</button>
-          <button type="button" data-view="history" aria-pressed="false">Cronología</button>
+    <section class="panel intel mt-3" id="intelligence" aria-labelledby="intel-title">
+      <header class="intel-bar">
+        <div><h2 class="panel-title mb-0" id="intel-title">Panorama mundial</h2>
+          <div class="intel-meta" id="intel-state" role="status">Calculando la actividad reciente…</div>
+        </div>
+        <div class="intel-controls">
+          <label>Actividad<select id="intel-window"><option value="1">1 hora</option><option value="6">6 horas</option><option selected value="24">24 horas</option><option value="168">7 días</option><option value="720">30 días</option></select></label>
+          <label>Referencia<select id="intel-baseline"><option value="7">7 días</option><option value="30">30 días</option></select></label>
+          <button type="button" class="btn btn-sm btn-outline-light" id="intel-update">Actualizar</button>
         </div>
       </header>
-      <form class="world-form">
-        <label>País<select name="country"><option value="">Todos los países</option></select></label>
-        <label data-scope="region">Región<select name="region"><option value="">Todas</option><option value="EU">Europa</option><option value="LATAM">Latinoamérica y Caribe</option><option value="AFR">África</option><option value="ME">Oriente Medio</option><option value="ASIA">Asia</option><option value="NA">Norteamérica</option><option value="OC">Oceanía</option></select></label>
-        <label data-scope="archive">Tema<select name="topic"><option value="focus">Geopolítica y economía</option><option value="">Todos</option><option value="geo">Geopolítica</option><option value="economy">Economía</option><option value="other">Otros</option></select></label>
-        <label data-scope="archive">Contenido<select name="kind"><option value="">Todas las bases</option><option value="article">Noticias RSS</option><option value="headline">Titulares GDELT</option><option value="candidate">Eventos candidatos</option><option value="official">Documentos oficiales</option><option value="press">Prensa histórica</option></select></label>
-        <label data-scope="archive">Episodio histórico<select name="episode"><option value="">Todos</option><option value="september-11">11-S</option><option value="argentina">Argentina · 2001–02</option><option value="uruguay">Uruguay · 2002</option><option value="financial">Crisis de 2008</option><option value="sovereign">Deuda europea</option></select></label>
-        <label data-scope="archive">Idioma<select name="language"><option value="">Todos</option></select></label>
-        <label data-scope="archive">Año<select name="year"><option value="">Todos los años</option></select></label>
-        <label data-scope="archive">Desde<input type="date" name="from"></label>
-        <label>Hasta<input type="date" name="to"></label>
-        <label data-scope="archive">Buscar<input type="search" name="q" placeholder="Titular original" maxlength="100"></label>
-        <label data-scope="archive">Fuente<input type="search" name="source" placeholder="Medio o dominio" maxlength="100"></label>
-        <button class="btn btn-sm btn-outline-info">Consultar</button>
-        <button type="reset" class="btn btn-sm btn-outline-secondary">Limpiar</button>
-      </form>
-      <div class="world-months"></div>
-      <div id="world-status" role="status"></div>
-      <div id="world-results" tabindex="-1"></div>
-      <div class="world-nav"><button type="button" id="world-prev">Anterior</button><span id="world-page"></span><button type="button" id="world-next">Siguiente</button></div>
+      <div id="intel-summary" class="intel-numbers"></div>
+      <div id="intel-brief" class="intel-brief"></div>
+      <div class="intel-grid">
+        <section>
+          <div class="intel-bar">
+            <h3>Clasificación por país</h3>
+            <label>Ordenar por <select id="intel-sort"><option value="total">Actividad</option><option value="priority">Prioridad</option><option value="publishers">Editores</option><option value="delta">Variación</option><option value="geopolitical">Geopolítica</option><option value="economic">Economía</option><option value="combined">Índice conjunto</option></select></label>
+          </div>
+          <div class="intel-scroll" id="intel-table"></div>
+          <div class="world-nav"><button id="intel-prev" disabled>Anterior</button><span id="intel-page"></span><button id="intel-next" disabled>Siguiente</button></div>
+          <details class="intel-notes"><summary>Cómo se calcula la inestabilidad</summary>
+            Cada índice usa incidentes revisados del último día UTC cerrado, con dos orígenes y dos editores distintos o una autoridad acreditada. Cada factor aporta su peso por la gravedad neta de 0 a 5, dividida entre 5. Las resoluciones restan.
+            <p>Geopolítica · conflicto 30, política 20, disturbios 15, sanciones 15, infraestructura 10 y crisis humanitaria 10.</p>
+            <p>Economía · deuda 25, banca 20, precios 20, empleo 15, comercio 10 y energía 10.</p>
+            El conjunto promedia ambos índices. Bajo hasta 20, moderado hasta 40, elevado hasta 70 y crítico por encima de 70. Hace falta un 80 % de canales en los cuatro tramos del día y 14 días comparables de 28. El guion indica datos insuficientes. Las menciones no puntúan.
+          </details>
+        </section>
+        <section id="intel-charts"></section>
+      </div>
+      <div id="intel-signals" class="intel-signals"></div>
     </section>
     <div class="row g-3 mt-1 dashboard-row dashboard-awareness-row">
       <div class="col-12">
@@ -128,6 +131,14 @@
               Marcar todo leído
             </button>
           </header>
+          <div class="intel-controls inbox-filters" id="rss-filters">
+            <strong>Filtrar RSS</strong>
+            <label>País<select id="rss-country"><option value="">Todos</option></select></label>
+            <label>Categoría<select id="rss-category"><option value="">Todas</option></select></label>
+            <label>Prioridad<select id="rss-level"><option value="">Alta y crítica</option><option value="critical">Crítica</option><option value="elevated">Alta</option></select></label>
+            <label>Evidencia<select id="rss-evidence"><option value="">Toda</option><option value="attributed">Atribuida</option><option value="reviewed">Revisada</option></select></label>
+            <button type="button" id="rss-reset" class="btn btn-sm btn-outline-secondary">Limpiar</button>
+          </div>
           <div class="awareness-agenda">
             <section class="awareness-agenda-column" aria-labelledby="awareness-rss-title">
               <header>
@@ -147,6 +158,19 @@
         </section>
       </div>
     </div>
+    <section class="panel intel mt-3" id="intel-country" hidden aria-labelledby="country-title">
+      <header class="intel-bar">
+        <h2 class="panel-title mb-0" id="country-title">Análisis por país</h2>
+        <div class="intel-controls">
+          <label>Serie local<select id="country-days"><option value="90">90 días</option><option value="365">365 días</option></select></label>
+          <label>Archivo<select id="country-period"><option value="">Último año</option></select></label>
+          <a class="btn btn-sm btn-outline-info" id="country-archive" href="/admin#world-radar">Abrir en Admin</a>
+          <button class="btn btn-sm btn-outline-light" id="country-close">Cerrar</button>
+        </div>
+      </header>
+      <div id="country-now"></div>
+      <div id="country-history"></div>
+    </section>
   </main>
   <div id="awareness-toast-region" class="awareness-toast-region" aria-live="polite"></div>
 

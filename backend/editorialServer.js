@@ -1,3 +1,4 @@
+import {HourlySeries} from './services/world/rollup.js';
 import {RadarLatency} from './services/radarLatency.js';
 import {RadarSituationConsumer} from './services/radarSituationConsumer.js';
 import {RadarAwareness} from './services/awareness/radarAwareness.js';
@@ -124,6 +125,7 @@ export function createAppServer(options={}) {
         awarenessMode:config.awareness.mode,newsRetentionDays:news.retentionDays,apiLimits:RUNTIME_POLICY.apiLimits});
       await orchestrator.awareness?.init();
       if(manager.options.localRadar && news.lightRadar){
+        orchestrator.hourly=new HourlySeries(manager,app.locals.worldHistory);
         orchestrator.situations=new RadarSituationConsumer(orchestrator);
         await orchestrator.situations.sync(orchestrator.awareness?.visible.events.values());
       }
