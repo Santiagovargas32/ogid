@@ -2,7 +2,7 @@ import {OPERATIONS_HASH,OPERATIONS_VERSION} from '../../../backend/contracts/ogi
 import * as z from "zod/v4";
 import { countryNumbers } from "../../../backend/utils/radarCountries.js";
 import { AWARENESS_SOURCES, AWARENESS_SOURCE_CATALOG_VERSION } from "../../../backend/services/awareness/awarenessCatalog.js";
-import { VERSION, ADAPTER_BUILD } from "./config.js";
+import { VERSION, ADAPTER_BUILD, compareBuilds, buildWarnings } from "./config.js";
 import { ReadError } from "./client.js";
 import {resourcePressureDetails} from '../../../backend/utils/resourcePressureDetails.js';
 import { extendedToolDefinitions } from "./operations.js";
@@ -160,12 +160,12 @@ export function toolDefinitions(config, read) {
         const [health, awareness] = await Promise.all([read("/api/health"), read("/api/intel/awareness-snapshot", { limit: 1 })]);
         validateAwareness(awareness);
         return { data: {
-          adapterVersion: VERSION, adapterBuild: ADAPTER_BUILD, backendBuild: health.build || null, ogidCheckoutCommit: config.commit, runningCommitVerified: false,
+          adapterVersion: VERSION, adapterBuild: ADAPTER_BUILD, backendBuild: health.build || null, compatibility: compareBuilds(health.build), ogidCheckoutCommit: config.commit, runningCommitVerified: false,
           ...pick(health, ["status", "timestamp", "uptimeSeconds", "lastRefreshAt", "sourceMode", "effectiveSchemaVersion"]),
           dataQuality: Object.fromEntries(Object.entries(health.dataQuality || {}).map(([key,value]) => [key, pick(value, ["mode", "provider", "reason", "synthetic", "inputMode"])])),
           storage: publicStorageStatus(health.storage),
           awarenessMode: awareness?.mode ?? null
-        }, warnings: ["La salud del proceso no acredita la vigencia de los datos."] };
+        }, warnings: [...buildWarnings(health.build), "La salud del proceso no acredita la vigencia de los datos."] };
       }
     }
     , ...extendedToolDefinitions(config, read)
