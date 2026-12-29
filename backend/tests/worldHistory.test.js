@@ -5,12 +5,23 @@ import {mkdtempSync,rmSync,mkdirSync,symlinkSync,copyFileSync,writeFileSync} fro
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {migrate} from '../storage/migrate.js';
+import {archiveTopic} from '../services/world/topics.js';
 import {readWorld} from '../services/world/read.js';
 import {assess,recordCoverage} from '../services/world/indices.js';
 import {artwork} from '../services/news/articleArtwork.js';
 import {parseFeedArticles} from '../services/news/providers/rssProvider.js';
 import {projectOperation} from '../utils/researchProjection.js';
 import {getOperation} from '../contracts/ogidOperations.js';
+
+test('archive topics cover diplomacy and economic policy without asserting an alert',()=>{
+ for(const title of ['UN security council members condemn attack','El canciller pide una tregua','政府が発表','Governo em negociação','مجلس الأمن يجتمع'])
+   assert.equal(archiveTopic(title,[]),'geo',title);
+ for(const title of ['El banco central de Uruguay interviene','Federal Reserve announces policy','L’économie française','الصين وتوقعات التضخم'])
+   assert.equal(archiveTopic(title,[]),'economy',title);
+ assert.equal(archiveTopic('Allies condemn strikes against Cuba',[],['CU']),'geo');
+ for(const title of ['A new theatre opens','El delantero marca tres goles','A heart attack on the pitch'])
+   assert.equal(archiveTopic(title,[]),'other',title);
+});
 
 test('closed-day country scores need independently covered history and explicit evidence on each axis',()=>{
  const db=new Database(':memory:');migrate(db);
@@ -50,6 +61,7 @@ test('read active and historical data on one revision without resurrecting withd
  assert.equal(byLanguage.items[0].language,'es');assert.equal(byLanguage.total,1);
  assert.equal(byLanguage.coverage.activeRecords,1);
  assert.equal(read({from:'2025-12-01',to:'2026-01-31'}).coverage.missing.join(','),'2025-12,2026-01');
+ assert.equal(read({topic:'focus'}).total,3);
  const first=read();
  assert.equal(first.total,3);assert.equal(first.items[0].excerpt,null);
  // A fresh publication in March must not invalidate February's frozen page.

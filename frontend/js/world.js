@@ -182,7 +182,7 @@ export function mountWorld({demo,detail}){
     refresh();
   };
   fields.kind.onchange=()=>{if(!['','official','press'].includes(fields.kind.value))fields.episode.value='';};
-  form.onreset=()=>queueMicrotask(refresh);
+  form.onreset=()=>queueMicrotask(()=>{fields.topic.value='';refresh();});
   next.onclick=()=>{stack.push(cursor);cursor=more;load();};
   prev.onclick=()=>{cursor=stack.pop();load();};
   controls.forEach(button=>button.onclick=()=>switchTo(button.dataset.view));

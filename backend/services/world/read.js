@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import {archiveTopic} from './topics.js';
 import {historyRoot,library,readMonth} from './library.js';
 import {createHash} from 'node:crypto';
 import {parentPort,workerData} from 'node:worker_threads';
@@ -30,12 +31,12 @@ function active(db,op,from,to,q){
       if(date<from||date>to||q.episode||(q.kind&&q.kind!=='article'))continue;
     }else if(op!=='countries.instability')continue;
     const info=classifyNews({text:a.title,language:a.classification?.methodVersion===NEWS_CLASSIFICATION_VERSION?a.classification.language:null});
-    const topic=info.topicTags.some(t=>['economics','macro','banking','trade','debt','monetary_policy','energy'].includes(t))?'economy':
-      info.topicTags.some(t=>['conflict','government','diplomacy','sanctions','security','elections','civil_unrest','humanitarian','shipping'].includes(t))?'geo':'other';
+    const countries=radarMentions(a.title,a.countryMentions);
+    const topic=archiveTopic(a.title,info.topicTags,countries);
     articles.push({id:a.id,kind:'article',date,title:a.title,
       url:a.url,artwork:a.artwork,excerpt:a.excerpt,source:a.publisher||a.sourceName||a.sourceId,revision:raw.revision,
       receivedAt:a.receivedAt,publishedAt:a.publishedAt,updatedAt:a.updatedAt,observedAt:raw.archiveChangedAt,
-      countries:radarMentions(a.title,a.countryMentions),language:info.classification.language||a.classification?.language||null,topic,
+      countries,language:info.classification.language||a.classification?.language||null,topic,
       level:info.level,reason:info.classification.priorityReason,modality:info.classification.modality,
       usagePolicy:a.usagePolicy});
   }
@@ -48,13 +49,14 @@ function active(db,op,from,to,q){
 
 function select(r,q){
   return (!q.country||r.countries.includes(q.country))&&(!q.region||r.countries.some(c=>geography.get(c)===q.region))
-    &&(!q.language||r.language===q.language)&&(!q.topic||q.topic===r.topic)
+    &&(!q.language||r.language===q.language)&&(!q.topic||q.topic===r.topic||(q.topic==='focus'&&r.topic!=='other'))
     &&(!q.source||r.source?.toLowerCase().includes(q.source.toLowerCase()))
     &&(!q.q||r.title?.toLowerCase().includes(q.q.toLowerCase()))&&(!q.kind||q.kind===r.kind);
 }
 function historic(db,month,links,output,q){
   const clauses=['r.date>=?','r.date<=?'],args=[month+'-01',month+'-31'];
   for(const field of ['country','region','topic']){
+    if(field==='topic'&&q.topic==='focus'){clauses.push("r.topic IN ('economy','geo')");continue;}
     if(q[field]){clauses.push('r.'+field+'=?');args.push(q[field]);}
   }
   if(q.from){clauses.push('r.date>=?');args.push(q.from);}

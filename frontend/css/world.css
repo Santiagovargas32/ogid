@@ -5,7 +5,9 @@
 .world-modes button,.world-nav button,.world-months button,.world-table button {background:transparent;color:#becad2; border:1px solid transparent; border-radius:.4rem;padding:.38rem .72rem;font-size:.86rem}
 .world-modes [aria-pressed=true],.world-modes button:hover,.world-nav button:hover:not(:disabled),.world-months button:hover {background:#1b3441;color:#c3edf9;border-color:#376277}
 .world-form {align-items:end;margin:1rem 0}
-.world-form label {min-width:0;display:grid;gap:.3rem;color:#afbdc5;font-size:.77rem;flex:1 1 113px}
+.world-form label {min-width:0;display:grid;gap:.3rem;color:#afbdc5;font-size:.77rem;flex:1 1 150px}
+.world-form label:has([name="topic"]){flex-basis:190px}
+.world-form label:has([name="q"],[name="source"]){flex-grow:2}
 .world-form :is(select,input){color:var(--text-main);font-size:.84rem;background:#0a0e12;border:1px solid #313d46;border-radius:.35rem;padding:0 .45rem;height:2.2rem;width:100%;color-scheme:dark;min-width:0}
 .world-form button {height:2.2rem}
 .world-panel [hidden]{display:none}
