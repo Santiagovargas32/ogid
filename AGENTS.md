@@ -14,10 +14,14 @@ Flujo autorizado para tareas de desarrollo, salvo alcance explícito distinto:
    que el cambio está implementado y funciona, con pruebas proporcionales.
 2. Si la validación es correcta, crear y publicar el commit en la rama actual
    de trabajo mediante el conector GitHub. Este commit forma parte del flujo
-   autorizado; no implica merge ni despliegue.
+   autorizado.
 3. Esperar el CI del SHA publicado y comprobar el contenido y los checks remotos.
-   Sólo después de que pasen, actualizar mediante Atlassian MCP el comentario
-   y el estado de la tarea, incluyendo SHA, evidencia local y enlace al CI.
+4. Tras superar el CI y resolver los hallazgos de revisión, integrar en main
+   mediante GitHub. Verificar el árbol y el CI del SHA de main.
+5. Sincronizar la copia local con main sin perder cambios, reiniciar OGID por
+   el arranque indicado y verificar Dashboard, Admin y MCP con esa versión.
+6. Sólo después de las comprobaciones, actualizar mediante Atlassian MCP el
+   comentario y el estado de la tarea con SHA, evidencia local y enlace al CI.
 
 Si falla una comprobación, corregirla y repetir lo necesario antes del cierre.
 No completar una tarea sólo por pruebas locales ni antes de comprobar su CI.

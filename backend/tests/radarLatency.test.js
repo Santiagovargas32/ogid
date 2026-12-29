@@ -29,3 +29,23 @@ test('latency uses the first confirmed revision and a real dashboard receipt',()
   assert.equal(cohortOf({lastSuccessAt:now-1810000},now,900000),'recovery');
   assert.equal(cohortOf({lastSuccessAt:now-960000},now,900000),'regular');
 });
+
+test('a later cut can acknowledge a delayed render while preserving the original notice',()=>{
+  let now=100;
+  const stats=new RadarLatency(()=>now);
+  stats.record([{id:'delayed',source:'rss',received:50,committed:80,cohort:'regular'}]);
+  stats.published([{id:'delayed'}],3);
+  now=160;
+  stats.published([],4);
+  stats.rendered(4,['delayed']);
+  assert.equal(stats.snapshot().regular.panel.n,0);
+  stats.published([{id:'delayed'}],5);
+  stats.rendered(3,['delayed']);
+  assert.equal(stats.snapshot().regular.panel.n,0);
+  now=210;
+  stats.rendered(5,['delayed']);
+  now=300;
+  stats.rendered(5,['delayed']);
+  const {panel,notice,total}=stats.snapshot().regular;
+  assert.deepEqual([notice.p95,panel.p95,total.p95],[20,110,130]);
+});

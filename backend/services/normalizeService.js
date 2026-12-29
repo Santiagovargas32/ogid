@@ -87,10 +87,10 @@ function normalizeArticle(rawArticle, index, provider) {
     receivedAt,
     firstSeenAt: rawArticle.firstSeenAt || receivedAt,
     updatedAt: rawArticle.updatedAt || null,
-    threatLevel: classified.classification.status==='unsupported-language' ? 'unknown' : rawArticle.threatLevel || classified.threatLevel,
+    threatLevel: classified.classification.status==='unsupported-language' ? 'unknown' : rawArticle.classification?.methodVersion && rawArticle.classification.methodVersion!==classified.classification.methodVersion ? classified.threatLevel : rawArticle.threatLevel || classified.threatLevel,
     classification: classified.classification,
     severityOrigin: rawArticle.severityOrigin || "rss-classifier-rules",
-    topicTags: rawArticle.topicTags || classified.topicTags,
+    topicTags: [...new Set([...(rawArticle.topicTags || []),...classified.topicTags])],
     countryMentions,
     synthetic: Boolean(rawArticle?.synthetic),
     dataMode: normalizeDataMode(

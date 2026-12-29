@@ -34,6 +34,7 @@ export function parseFeedArticles(xml = "", feedLabel = "RSS Feed", sourceDefini
   const root=parseDocument(String(xml),{xmlMode:true,decodeEntities:true}).children.find(node=>node.type==='tag');
   if(!root || !['rss','rdf','feed','channel'].includes(localName(root)))return [];
   const channel=elements(root,'channel')[0] || root;
+  const channelLanguage=extractTag(channel,'language') || channel.attribs?.['xml:lang'] || root.attribs?.['xml:lang'];
   const sourceName=extractTag(channel,'title') || feedLabel;
   const sourceType=sourceDefinition.type || 'rss';
   const items=localName(root)==='feed' ? elements(root,'entry') :
@@ -90,7 +91,7 @@ export function parseFeedArticles(xml = "", feedLabel = "RSS Feed", sourceDefini
       ...identity,
       publisherCandidate,
       // Catalog languages describe expected coverage, not the item's language.
-      language: extractTag(item,'dc:language') || extractTag(item,'language') || item.attribs['xml:lang'] || null,
+      language: extractTag(item,'dc:language') || extractTag(item,'language') || item.attribs['xml:lang'] || channelLanguage || null,
       title: sanitized.title,
       description: sanitized.description,
       content: sanitized.content,
