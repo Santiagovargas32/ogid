@@ -33,6 +33,17 @@ import {readPressure,pressureAllows,pressureError,waitForAcquisitionResources} f
 const nativeId=nativeThreadId();
 let lastCommitMs=null;
 let database, migrations, version, runtime,walAcquisitionBudget,activity;
+const boundaryWaits={};
+async function measureBoundary(name,fn){
+  const stats=boundaryWaits[name]??={checks:0,totalMs:0,maxMs:0,errors:0};
+  const started=performance.now();
+  try{return await fn();}
+  catch(e){stats.errors++;throw e;}
+  finally{
+    const ms=performance.now()-started;
+    stats.checks++;stats.totalMs+=ms;stats.maxMs=Math.max(stats.maxMs,ms);
+  }
+}
 let diagnostics,lastDiagnosticsCompletedAt=0,lastCompletedCommand,lastFailedCommand;
 const activeCommands=new Map();
 let commandEpoch=0;
@@ -70,7 +81,7 @@ function rpc(operation,input){
 const fail = code => { throw Object.assign(new Error(code), { code }); };
 function size(file) { try { return statSync(file).size; } catch (error) { if (error.code === "ENOENT") return 0; throw error; } }
 function status() {
-  return { nativeThreadId:nativeId,readOnlyConnection:database.readonly,queryOnly:database.pragma("query_only",{simple:true}) === 1,sqliteVersion: version, synchronous:database.pragma("synchronous",{simple:true}),autoCheckpoint:database.pragma("wal_autocheckpoint",{simple:true}),migrations, databaseBytes: size(workerData.databasePath), walBytes: size(`${workerData.databasePath}-wal`),walAcquisitionBudget:walAcquisitionBudget?.status()||null,committedWrites:activity?.writeMetrics.status()||null, businessStorage: readMeta(database,"businessStorage",workerData.businessEnabled ? "sqlite" : "legacy-json"), storagePhase: readMeta(database,"businessStorage",workerData.businessEnabled ? "sqlite" : "legacy-json") === "sqlite" ? "repositories" : "infrastructure" };
+  return { nativeThreadId:nativeId,readOnlyConnection:database.readonly,queryOnly:database.pragma("query_only",{simple:true}) === 1,sqliteVersion: version, synchronous:database.pragma("synchronous",{simple:true}),autoCheckpoint:database.pragma("wal_autocheckpoint",{simple:true}),migrations, databaseBytes: size(workerData.databasePath), walBytes: size(`${workerData.databasePath}-wal`),boundaryWaits,walAcquisitionBudget:walAcquisitionBudget?.status()||null,committedWrites:activity?.writeMetrics.status()||null, businessStorage: readMeta(database,"businessStorage",workerData.businessEnabled ? "sqlite" : "legacy-json"), storagePhase: readMeta(database,"businessStorage",workerData.businessEnabled ? "sqlite" : "legacy-json") === "sqlite" ? "repositories" : "infrastructure" };
 }
 function pipelineRecord(input) {
   if (!input || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.runId || "") || !/^[a-z-]{1,64}$/.test(input.pipelineId || "")) fail("STORAGE_INVALID_COMMAND");
@@ -215,13 +226,14 @@ try {
         try{
         result=await operationContext.run({signal:controller.signal,waitForResources:async()=>{
           if(database.inTransaction)fail('STORAGE_WAL_BUDGET_IN_TRANSACTION');
-          await waitForAcquisitionResources(workerData.resourcePressureBuffer,controller.signal);
-          await walAcquisitionBudget.wait(controller.signal);
+          const host=()=>waitForAcquisitionResources(workerData.resourcePressureBuffer,controller.signal);
+          await measureBoundary('host',host);
+          await measureBoundary('wal',()=>walAcquisitionBudget.wait(controller.signal));
           if(workerData.volumeFence){
             if(database.inTransaction)fail('STORAGE_WAL_BUDGET_IN_TRANSACTION');
-            await rpc('storage.volumeBoundary',{id:message.id});
+            await measureBoundary('volume',()=>rpc('storage.volumeBoundary',{id:message.id}));
           }
-          await waitForAcquisitionResources(workerData.resourcePressureBuffer,controller.signal);
+          await measureBoundary('host',host);
         },committed:count=>{
           completed+=count;parentPort.postMessage({type:"command-progress",id:message.id,completed,at:Date.now()});
         }},async()=>{const value=await execute(message.operation,message.input,message.requestId,message.id);checkOperation();return value;});

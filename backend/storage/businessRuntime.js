@@ -84,7 +84,21 @@ export class BusinessRuntime {
       throw new AppError("Unknown editorial snapshot",400,"STORAGE_INVALID_COMMAND");
     const at=new Date().toISOString();
     return this.db.transaction(()=>{
-      this.rssArticles.recordReferences(kind,payload);
+      // Keep the material descriptor and its reference counts stable on a
+      // pure revalidation. Both halves share the same transaction and reader.
+      let metadataOnly=false;
+      if(kind==='rss'){
+        const items=payload?.items;
+        if(items?.sha256){
+          const row=this.db.prepare("SELECT payload_json FROM runtime_snapshots WHERE kind='rss'").get();
+          if(row && JSON.stringify(JSON.parse(row.payload_json).items)===JSON.stringify(items)){
+            writeMeta(this.db,'rss.check',{sha256:items.sha256,snapshot:{...payload,items:null}});
+            metadataOnly=true;
+          }
+        }
+        if(!metadataOnly)this.db.prepare("DELETE FROM runtime_meta WHERE key='rss.check'").run();
+      }
+      if(!metadataOnly)this.rssArticles.recordReferences(kind,payload);
       if(kind === "pipeline-stage"){
         this.db.prepare("INSERT INTO pipeline_stage_state VALUES(?,?,?,?) ON CONFLICT(stage_id) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at,state_json=excluded.state_json").run(payload.id,payload.stage.status,at,JSON.stringify(payload.stage));
       } else if(kind === "awareness"){
@@ -96,7 +110,7 @@ export class BusinessRuntime {
         if(kind==="awareness-poll"){sourceRow(this.db,payload.sourceId);this.db.prepare("INSERT OR IGNORE INTO source_polls VALUES(?,?,?,?,?)").run(`poll-${stableHash(payload).slice(0,40)}`,payload.sourceId,payload.recordedAt,payload.poll.outcome,JSON.stringify(payload.poll));}
       } else if(kind==='provider-quota'){
         (this.quotaSnapshot ||= new ProviderQuotaSnapshot(this.db)).save(payload,at);
-      } else {
+      } else if(!metadataOnly) {
         const encoded=JSON.stringify(payload);
         this.db.prepare("INSERT INTO runtime_snapshots VALUES(?,?,?) ON CONFLICT(kind) DO UPDATE SET updated_at=excluded.updated_at,payload_json=excluded.payload_json WHERE runtime_snapshots.payload_json!=excluded.payload_json").run(kind,at,encoded);
       }
@@ -118,7 +132,11 @@ export class BusinessRuntime {
     if (!editorialSnapshot(kind)) throw new AppError("Unknown editorial snapshot",400,"STORAGE_INVALID_COMMAND");
     const read=()=>{
       const row=this.db.prepare("SELECT payload_json FROM runtime_snapshots WHERE kind=?").get(kind),value=row?JSON.parse(row.payload_json):null;
-      if(kind==='rss'&&value?.items&&!Array.isArray(value.items))value.items=this.rssArticles.load(value.items);
+      if(kind==='rss'&&value?.items&&!Array.isArray(value.items)){
+        const check=readMeta(this.db,'rss.check',null);
+        const snapshot=check?.sha256===value.items.sha256 && check?.snapshot || value;
+        return {...snapshot,items:this.rssArticles.load(value.items)};
+      }
       return value;
     };
     return kind==='rss'?this.db.transaction(read).deferred():read();

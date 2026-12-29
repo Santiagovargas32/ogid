@@ -75,11 +75,16 @@ export async function waitForAcquisitionResources(buffer,signal,{policy=RUNTIME_
 // The sampler writes its buffer without depending on HTTP or a SQLite thread.
 export class ResourceAdmission extends EventEmitter {
   constructor({enabled=true,now=Date.now,policy=RUNTIME_POLICY.storage.resourcePressure,workerFactory=data=>new Worker(new URL('./resourcePressureWorker.js',import.meta.url),{workerData:data,execArgv:[]})}={}){
-    super();Object.assign(this,{enabled,now,policy,workerFactory});this.buffer=createPressureBuffer();this.evaluator=new PressurePolicy(policy);this.rejected=0;this.waiters=new Map();
+    super();Object.assign(this,{enabled,now,policy,workerFactory});this.buffer=createPressureBuffer();this.evaluator=new PressurePolicy(policy);this.transitions=[];this.rejected=0;this.waiters=new Map();
   }
-  status(){return {...(this.enabled?readPressure(this.buffer,{now:this.now(),staleMs:this.policy.staleMs}):{state:'normal',critical:false,reason:null}),enabled:this.enabled,heavyActive:this.owner?1:0,deferred:this.rejected};}
+  status(){return {...(this.enabled?readPressure(this.buffer,{now:this.now(),staleMs:this.policy.staleMs}):{state:'normal',critical:false,reason:null}),enabled:this.enabled,heavyActive:this.owner?1:0,deferred:this.rejected,transitions:this.transitions.slice()};}
   observe(sample){const previous=this.status();writePressure(this.buffer,this.evaluator.observe(sample,this.now()));this.changed(previous);}
   changed(previous){const current=this.status();
+    if(previous.state!==current.state||previous.critical!==current.critical||previous.reason!==current.reason){
+      const {sampledAt,state,critical,reason,ioFull,memoryFull,availableBytes}=current;
+      this.transitions.push({sampledAt,state,critical,reason,ioFull,memoryFull,availableBytes});
+      if(this.transitions.length>32)this.transitions.shift();
+    }
     if(current.state==='normal' && previous.state==='recovering')this.rampUntil=this.now()+3*this.policy.sampleIntervalMs;
     const nextStage=this.rampDeferred&&this.now()>=this.nextAdmission&&current.state==='normal';
     if(nextStage)this.rampDeferred=false;
