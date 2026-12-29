@@ -104,3 +104,21 @@ test("news selection preserves a wider signal corpus than the visible curated fe
   assert.equal(reuters.filtered, 2);
   assert.equal(reuters.selected, 2);
 });
+
+test('live display gives a new arrival its first turn without changing severity, diversity or the analysis corpus',()=>{
+  const now=Date.parse('2026-12-29T13:42:50Z');
+  const current={id:'fresh',sourceName:'Office',url:'https://example.test/a',provider:'rss',title:'New diplomatic report from Kyiv',
+    publishedAt:'2026-12-29T13:11:16Z',archiveFirstSeenAt:'2026-12-29T13:42:49Z',dataMode:'observed',
+    publishedAtQuality:'source',threatLevel:'monitoring'};
+  const older={...current,id:'old',url:'https://example.test/b',title:'Conflict in a different country',conflict:{totalWeight:9},
+    archiveFirstSeenAt:'2026-12-29T13:02:00Z',publishedAt:'2026-12-29T13:00:00Z'};
+  const choose=(row,liveRadar=true)=>buildIntelNewsSelection({articles:[older,row],now,displayLimit:2,maxPerSource:1,liveRadar});
+  const ordinary=choose(current,false),live=choose(current);
+  assert.deepEqual(ordinary.displaySelection.map(x=>x.id),['old']);
+  assert.deepEqual(live.displaySelection.map(x=>x.id),['fresh']);
+  assert.deepEqual(live.signalCorpus,ordinary.signalCorpus);
+  assert.equal(live.displaySelection[0].threatLevel,'monitoring');
+  for(const patch of [{publishedAt:'2026-12-29T10:00:00Z'},{dataMode:'stale'},{publishedAtQuality:'fallback'},
+    {publicationStatus:'withdrawn'},{synthetic:true},{archiveFirstSeenAt:'2026-12-29T13:15:00Z'}])
+    assert.equal(choose({...current,...patch}).displaySelection[0].id,'old');
+});
