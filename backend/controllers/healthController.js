@@ -36,6 +36,7 @@ export function getHealth(req, res) {
       status:diagnostics.operational.status==='ok'&&diagnostics.quality.status==='ok'?'ok':'degraded',diagnostics,
       demo:res.app.locals.demo===true,
       awareness:res.app.locals.radarAwareness?.reviews,
+      ...(administrative?{macroShadow:res.app.locals.radarAwareness?.macroStatus?.()}:{}),
       storage: administrative ? adminStorage(storage) : storage && {state:storage.state,businessStorage:storage.businessStorage,lastErrorCode:storage.lastErrorCode,resourcePressure:storage.resourcePressure&&{state:storage.resourcePressure.state,critical:storage.resourcePressure.critical,reason:storage.resourcePressure.reason,ageMs:storage.resourcePressure.ageMs},queue:storage.queue,queries:storage.queries&&{state:storage.queries.state,queue:storage.queries.queue,lastErrorCode:storage.queries.lastErrorCode},analysis:storage.analysis&&{state:storage.analysis.state,queue:storage.analysis.queue,lastErrorCode:storage.analysis.lastErrorCode}},
       pipeline: res.app.locals.pipelineMonitor?.snapshot() || {},
       server:administrative?{pid:process.pid,nodeVersion:process.version,startedAt:SERVER_STARTED_AT,memory:process.memoryUsage()}:{startedAt:SERVER_STARTED_AT},

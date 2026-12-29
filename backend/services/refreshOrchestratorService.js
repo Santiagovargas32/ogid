@@ -26,6 +26,7 @@ export default class RefreshOrchestratorService {
 
   async collect() {
     const {news}=this.config;
+    this.awareness?.observeRotation?.(news.rssFeeds,this.config.radarStartedAt);
     const reserve=Math.min(2,Math.max(0,(news.rssFeedsPerCycle||5)-1),this.awareness?.dueCount?.() ?? 0);
     let cut,rssError,failed=false;
     this.nextPollAt=null;
@@ -38,7 +39,7 @@ export default class RefreshOrchestratorService {
       if(cut && poll?.successfulChecks>0 && poll.successfulChecks===poll.attempted && this.monitor?.stages?.get('news')?.errorCode)
         this.monitor.update('news',{status:'completed',errorCode:null,reason:null,lastSuccessAt:new Date().toISOString()});
       if(news.lightRadar&&Number.isFinite(this.nextPollAt)){
-        for(const id of ['news.acquire','news.persist','news.projection'])
+        for(const id of ['news.acquire','news.persist','news.projection','news.normalize','news.classify','news.select'])
           this.monitor?.schedule?.(id,{nextRunAt:new Date(this.nextPollAt).toISOString(),intervalMs:60000});
       }
     } catch (error) {
@@ -68,6 +69,7 @@ export default class RefreshOrchestratorService {
     if(!lightRadar)return intervalMs;
     const idle=Math.min(intervalMs || 60000,60000);
     if((this.manager.pressure?.status().state??'normal')!=='normal')return idle;
+    if(this.awareness?.macroStartedAt && this.awareness.dueCount()>0)return Math.min(idle,5000);
     const due=this.nextPollAt;
     // Wake after a completed batch only. The canonical selector still owns
     // jitter, per-publisher minima, host cooldowns and Retry-After.

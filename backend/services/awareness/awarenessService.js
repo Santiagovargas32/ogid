@@ -504,9 +504,12 @@ export class AwarenessService {
             throw error;
           }
         }
-        if (previous.etag) headers['If-None-Match']=previous.etag;
-        if (previous.lastModified) headers['If-Modified-Since']=previous.lastModified;
-        return this.request(source,resolveSourceRequestUrl(source,startedAt),headers);
+        const url=resolveSourceRequestUrl(source,startedAt);
+        if(source.urlStrategy!=='fed-month'||previous.validatorUrl===url){
+          if (previous.etag) headers['If-None-Match']=previous.etag;
+          if (previous.lastModified) headers['If-Modified-Since']=previous.lastModified;
+        }
+        return this.request(source,url,headers);
       }};
       if (ineligible) return ineligible;
       const latencyMs = Math.max(0, this.now() - startedAt);
@@ -560,6 +563,7 @@ export class AwarenessService {
       const body = (yield {phase:'source-body',kind:'commit',work:()=>readLimitedText(response)});
       const observedAt = new Date(this.now()).toISOString();
       const events = (yield {phase:'source-parse',work:()=>(this.parseSource || parseAwarenessSource)(body,source,{observedAt})});
+      if(source.macroShadow&&!events.length)throw Error('awareness-macro-empty');
       const emptyResultAllowed = source.emptyResultPolicy === "healthy";
       if (!events.length && Number(previous.eventCount || 0) > 0 && !emptyResultAllowed) {
         throw new Error("awareness-parser-empty-after-data");
@@ -584,8 +588,9 @@ export class AwarenessService {
         lastSuccessAt: observedAt,
         httpStatus: response.status,
         latencyMs,
-        etag: response.headers?.get?.("etag") || previous.etag || null,
-        lastModified: response.headers?.get?.("last-modified") || previous.lastModified || null,
+        etag: response.headers?.get?.("etag") || null,
+        lastModified: response.headers?.get?.("last-modified") || null,
+        ...(source.urlStrategy==='fed-month'?{validatorUrl:resolveSourceRequestUrl(source,startedAt)}:{}),
         ...timing,
         stale: false,
         error: events.length || emptyResultAllowed ? null : "no-events-parsed",
@@ -672,7 +677,7 @@ export class AwarenessService {
         this.lastResourceReason=error.details?.reason;
         const coordinator=this.store.pollAdmissions;
         if (coordinator) {
-          for (const source of this.eligibleSources().filter(item=>coordinator.supports(item.sourceId))) {
+          for (const source of this.eligibleSources().slice(0,maxSources).filter(item=>coordinator.supports(item.sourceId))) {
             await coordinator.reserve(source,this.store.sourceStatuses.get(source.sourceId) || {},trigger,new Date(this.now()).toISOString());
           }
         }

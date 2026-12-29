@@ -117,3 +117,64 @@ test('overlapping reads after different poll commits cannot share the earlier SQ
   assert.equal(store.events.size,2);
   assert.deepEqual([...store.pollHistories.values()].map(rows=>rows.length),[1,1]);
 });
+
+import {macroChannels,rotationProgress} from '../services/awareness/macroShadow.js';
+import {parseAwarenessSource} from '../services/awareness/awarenessParsers.js';
+
+test('regulator rows require a dated same-origin official link, date-only is not an instant',()=>{
+  for(const src of macroChannels.filter(s=>s.adapter==='regulator-html')){
+    const row=(url,date)=>'<tr><td><time datetime="'+date+'"></time></td><td><a href="'+url+'">Bitcoin filing</a></td></tr>';
+    const html='<table>'+row(src.articlePath+'123','2026-03-19')+row('https://example.test'+src.articlePath+'124','2026-03-20')+
+      row(src.articlePath+'125','2026-02-31')+row('/other','2026-04-04')+'</table>';
+    const records=parseAwarenessSource(html,src,{observedAt:'2026-04-05T00:00:00Z'});
+    assert.equal(records.length,1);
+    assert.equal(records[0].publishedAt,null);
+    assert.equal(records[0].provenance.sourceDate.precision,'day');
+  }
+});
+
+test('macro requires a full healthy rotation and active opt-in, shares the real writer and cannot enter public cuts',async t=>{
+  const env={OGID_RADAR_RSS:'1',OGID_RADAR_AWARENESS:'1'};
+  assert.equal(localRadar(env).awareness.macroShadow,false);
+  const options=localRadar({...env,OGID_RADAR_MACRO_SHADOW:'1'});
+  const dir=mkdtempSync(join(tmpdir(),'ogid-macro-')),calls=[];
+  const runtime=createAppServer({port:0,disableBackgroundRefresh:true,news:{...options.news,providers:[]},
+    storage:{enabled:true,businessEnabled:true,localRadar:true,databasePath:join(dir,'fixture.sqlite')},
+    awareness:{...options.awareness,fetchImpl:async url=>{
+      calls.push(url);
+      const host=new URL(url).hostname;
+      if(url.endsWith('.ics'))return new Response('BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:1\nDTSTART;TZID=US-Eastern:20260701T083000\nSUMMARY:Labor report\nEND:VEVENT\nEND:VCALENDAR',{headers:{'Content-Type':'text/calendar'}});
+      const src=macroChannels.find(s=>s.url===url);
+      if(src?.articlePath)return new Response('<table><tr><td><time datetime="2026-04-01T10:00:00Z"></time><a href="'+src.articlePath+'1">Bitcoin filing</a></td></tr></table>',{headers:{'Content-Type':'text/html'}});
+      if(host==='www.federalreserve.gov' && url.endsWith('.htm'))return new Response('<div class="row"><a href="/news/item">FOMC Press Conference</a>July 29, 2026 2:30 p.m.</div>',{headers:{'Content-Type':'text/html'}});
+      return new Response('<rss><channel><item><title>Labor index</title><link>https://'+host+'/article</link><pubDate>Sat, 11 Jul 2026 12:00:00 GMT</pubDate></item></channel></rss>',{headers:{'Content-Type':'application/rss+xml'}});
+    }}});
+  t.after(async()=>{await runtime.stop();rmSync(dir,{recursive:true,force:true});});
+  await runtime.start();
+  const radar=runtime.orchestrator.awareness;
+  for(const source of officialChannels)radar.store.updateSourceStatus(source.sourceId,{nextEligibleAt:iso(Date.now()+DAY)});
+  const feeds=options.news.rssFeeds,since=Date.now()-1;
+  const rows=feeds.map(({sourceId})=>({sourceId,enabled:true,healthStatus:'healthy',lastSuccessfulCheckAt:iso(since),lastCommittedAt:iso(since)}));
+  assert.equal(rotationProgress(feeds,[...rows.slice(1),rows[1]],since),44);
+  assert.equal(rotationProgress(feeds,rows,since+1),0);
+  radar.observeRotation(feeds,since);
+  assert.equal(radar.dueCount(),0);
+  const manager=radar.manager;
+  radar.manager={getStatus:()=>({state:'ready',resourcePressure:{state:'normal'},worker:{rss:{catalogStatus:rows}}})};
+  radar.observeRotation(feeds,since);
+  radar.manager=manager;
+  assert.equal(radar.dueCount(),13);
+  for(let i=0;i<7;i++)await runtime.orchestrator.runCycle();
+  assert.equal(calls.length,13);
+  const saved=await runtime.storageManager.request('runtime.load',{kind:'awareness'});
+  const summary=radar.macroStatus();
+  assert.deepEqual(summary.sources.filter(s=>s.outcome!=='ok'),[]);
+  assert.equal(summary.bitcoinMentions,2);
+  assert.ok(summary.duplicates>=1);
+  assert.equal(saved.polls.length,13);
+  assert.ok(saved.sourceStatus.every(row=>row.admissionState==='shadow'));
+  await runtime.orchestrator.situations.task;
+  assert.deepEqual((await runtime.app.locals.business.situations.list({})).items,[]);
+  assert.deepEqual((await runtime.app.locals.business.situations.changes({})).items,[]);
+  assert.doesNotMatch(JSON.stringify(radar.snapshot({})),/Bitcoin filing|Labor report|FOMC Press|awareness-bls|awareness-sec/);
+});
