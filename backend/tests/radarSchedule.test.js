@@ -93,3 +93,20 @@ test('backfill yields to recent items and corrections without inverting versions
   const old=row('old',90000000),a=row('a',90000000),b=row('b',90000000),c=row('c',1),a2=row('a',2);
   assert.deepEqual(prioritizeArticles([old,a,b,c,a2],new Set([articleIdentity(b)]),now),[a,b,c,a2,old]);
 });
+
+import {PipelineMonitor} from '../services/pipelineMonitor.js';
+test('only a projected, successful poll clears the collection error',async()=>{
+ const monitor=new PipelineMonitor();
+ monitor.update('news',{status:'degraded',errorCode:'STORAGE_RESOURCE_PRESSURE'});
+ let response={skipped:true},projected;
+ const task=new RefreshOrchestratorService({monitor,config:{news:{providers:['rss'],lightRadar:true}},manager:{request:async()=>response}});
+ task.project=async()=>projected;
+ await task.runCycle();
+ assert.equal(monitor.snapshot().news.status,'degraded');
+ response={sourceMeta:{rssAcquisition:{acquisition:{attempted:1,successfulChecks:1}}}};
+ await task.runCycle();
+ assert.equal(monitor.snapshot().news.status,'degraded');
+ projected={meta:{revision:1}};
+ await task.runCycle();
+ assert.equal(monitor.snapshot().news.errorCode,null);
+});

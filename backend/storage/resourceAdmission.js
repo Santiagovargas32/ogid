@@ -58,14 +58,19 @@ export function pressureError(status,notExecuted=true){return Object.assign(Erro
 // Long acquisitions yield only between committed pages. Admission at dispatch
 // cannot stop a running producer from creating more I/O than the host drains.
 // Use the existing recovery values proactively, without weakening admission or
-// holding a SQLite transaction while waiting. The workflow watchdog still owns
-// the deadline and cancellation reason.
-export async function waitForAcquisitionResources(buffer,signal,{policy=RUNTIME_POLICY.storage.resourcePressure,read=readPressure,wait=pause}={}){
+// holding a SQLite transaction while waiting. Sustained resource pressure
+// defers the workflow well before its independent no-progress watchdog.
+export async function waitForAcquisitionResources(buffer,signal,{policy=RUNTIME_POLICY.storage.resourcePressure,read=readPressure,wait=pause,now=performance.now.bind(performance),budgetMs=10000}={}){
   if(!buffer)return;
+  const start=now();
   for(;;){
     signal?.throwIfAborted();
     const s=read(buffer);
     if(s.state==='normal'&&s.availableBytes>=policy.resumeAvailableBytes&&s.memoryFull<policy.resumeMemoryFull&&s.ioFull<policy.resumeIoFull)return;
+    if(now()-start>=budgetMs){
+      const reason=s.reason||(s.ioFull>=policy.resumeIoFull?'io-pressure':s.memoryFull>=policy.resumeMemoryFull?'memory-pressure':'low-memory');
+      throw pressureError({...s,reason},false);
+    }
     try{await wait(policy.sampleIntervalMs,undefined,{signal});}
     catch(error){signal?.throwIfAborted();throw error;}
   }

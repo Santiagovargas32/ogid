@@ -61,6 +61,10 @@ export function createAppServer(options={}) {
   const monitor=new PipelineMonitor({
     persist:enabled?(id,stage)=>manager.request('runtime.save',{kind:'pipeline-stage',payload:{id,stage}}):null
   });
+  if(config.news.lightRadar){
+    monitor.register('awareness',{kind:'event'});
+    monitor.register('news',{kind:'event'});
+  }
   const orchestrator=new RefreshOrchestratorService({stateManager,manager,business,socketServer,monitor,config});
   if(options.backupRadar && manager.options.localRadar && enabled)
     orchestrator.maintenance=new RadarMaintenance(manager,options.archiveUUID);

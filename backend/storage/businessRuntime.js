@@ -23,7 +23,7 @@ export class BusinessRuntime {
   progress(id,status,details={}) {
     const now=new Date().toISOString(),previous=this.stageStates.get(id) || {};
     if(status==="running")this.stageTimes.set(id,performance.now());
-    const stage={enabled:true,queue:0,processed:0,discarded:0,errorCode:null,reason:null,revision:null,...previous,...details,status,
+    const stage={enabled:true,queue:0,processed:0,discarded:0,revision:null,...previous,errorCode:null,reason:null,...details,status,
       lastRunAt:status==="running"?now:previous.lastRunAt || now,lastSuccessAt:status==="completed"?now:previous.lastSuccessAt || null,
       durationMs:status==="running"?null:performance.now()-(this.stageTimes.get(id) || performance.now())};
     this.stageStates.set(id,stage);this.emitStage(id,stage);
@@ -64,6 +64,16 @@ export class BusinessRuntime {
     }
     const canonicalState=new SqlRssCanonicalState(this);
     const canonical=this.analysisOnly?null:canonicalState.load();if(canonical){rss.canonicalPipeline.states=new Map(Object.entries(canonical.states || {}));rss.canonicalPipeline.corpus=canonical.corpus || [];rss.canonicalPipeline.metrics={...rss.canonicalPipeline.metrics,...canonical.metrics};}
+    if(input.news?.lightRadar&&!this.analysisOnly){
+      // A tiny reservation survives a process exit between a network attempt
+      // and the archive commit. Never acknowledge content or validators here.
+      for(const {feedId} of rss.canonicalCatalog.feeds){
+        const lease=readMeta(this.db,'rss.attempt:'+feedId,null);
+        const state=rss.canonicalPipeline.state(feedId);
+        if(lease?.lastAttemptAt>(state.lastAttemptAt||0))Object.assign(state,lease);
+      }
+      rss.canonicalPipeline.reserveAttempt=(id,clocks)=>writeMeta(this.db,'rss.attempt:'+id,clocks);
+    }
     rss.canonicalPipeline.persist=selectedIds=>canonicalState.save(rss.canonicalPipeline,selectedIds);
     const savedRss=this.analysisOnly?null:this.load("rss");if(savedRss){rss.lastSnapshot=savedRss;rss.corpus=savedRss.items || [];}
     this.persistedRssSnapshot=savedRss || null;

@@ -34,6 +34,13 @@ export default class RefreshOrchestratorService {
       const result=news.providers.length ? await this.manager.request('news.collect',options) : null;
       this.nextPollAt=result?.nextPollAt;
       if(!result?.skipped || !news.lightRadar)cut=await this.project();
+      const poll=result?.sourceMeta?.rssAcquisition?.acquisition;
+      if(cut && poll?.successfulChecks>0 && poll.successfulChecks===poll.attempted && this.monitor?.stages?.get('news')?.errorCode)
+        this.monitor.update('news',{status:'completed',errorCode:null,reason:null,lastSuccessAt:new Date().toISOString()});
+      if(news.lightRadar&&Number.isFinite(this.nextPollAt)){
+        for(const id of ['news.acquire','news.persist','news.projection'])
+          this.monitor?.schedule?.(id,{nextRunAt:new Date(this.nextPollAt).toISOString(),intervalMs:60000});
+      }
     } catch (error) {
       // Finish the independent official turn before reporting RSS failure.
       rssError=error;

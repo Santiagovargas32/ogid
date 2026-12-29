@@ -11,7 +11,11 @@ export class SqlNewsPipeline {
   constructor(runtime, archive, corpus, config) { Object.assign(this, {runtime, archive, corpus, config}); this.inFlight=null; this.diagnostics=runtime.load("news-collection"); }
   async collect(options = {}) {
     if (this.inFlight) return shareOperation(this.inFlight);
-    this.inFlight=this.runCollect(options).catch(error=>{this.runtime.progress(`news.${this.diagnostics.stage}`,"failed",{errorCode:error.code || "NEWS_COLLECTION_FAILED"});throw error;}).finally(() => { this.inFlight=null; });
+    this.inFlight=this.runCollect(options).catch(error=>{
+      const id=this.diagnostics?.stage==='fetching'?'news.acquire':'news.persist';
+      this.runtime.progress(id,error.code==='STORAGE_RESOURCE_PRESSURE'?'degraded':'failed',{errorCode:error.code || 'NEWS_COLLECTION_FAILED'});
+      throw error;
+    }).finally(() => { this.inFlight=null; });
     return shareOperation(this.inFlight);
   }
   async runCollect(options) {

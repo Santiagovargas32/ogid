@@ -65,7 +65,7 @@ export class RssCanonicalPipeline {
     const before={states:new Map(selected.map(feed=>[feed.feedId,structuredClone(this.state(feed.feedId))])),corpus:this.corpus,generatedAt:this.generatedAt};
     this.metrics.lastParseMs=0;this.metrics.lastClassifyMs=0;
     try {
-      const results=await Promise.all(selected.map(async feed=>{
+      const settled=await Promise.allSettled(selected.map(async feed=>{
         let startedFeed=false;const host=new URL(feed.canonicalUrl).host;
         try{return await this.hostSemaphore(host).use(()=>global.use(async()=>{
           signal.throwIfAborted();if(this.now()>=deadline||this.hostCooldowns.get(host)>this.now())return {feedId:feed.feedId,status:'deferred',articles:[]};
@@ -74,7 +74,11 @@ export class RssCanonicalPipeline {
         },signal),signal);}catch(error){if(!startedFeed)return {feedId:feed.feedId,status:'deferred',articles:[]};throw error;}
         finally{if(!startedFeed)this.metrics.queued--;}
       }));
+      // Wait for sibling polls to settle before restoring any failed batch.
       checkOperation();
+      const failure=settled.find(item=>item.status==='rejected');
+      if(failure)throw failure.reason;
+      const results=settled.map(item=>item.value);
       this.metrics.deferred=results.filter(r=>r.status==='deferred').length;
       const incoming=results.filter(r=>r.status==='ok'||r.status==='empty').flatMap(r=>r.acquiredArticles || r.articles || []);
       this.metrics.newArticles=new Set(incoming.map(articleIdentity).filter(id=>!known.has(id))).size;
@@ -109,7 +113,14 @@ export class RssCanonicalPipeline {
     }catch(error){
       // A 200 response must not leave a new ETag behind when its articles failed
       // to commit: a subsequent 304 would otherwise hide the unarchived change.
-      for(const [id,state]of before.states)this.states.set(id,state);
+      for(const [id,state]of before.states){
+        const attempt=this.state(id);
+        if(this.reserveAttempt||error.code==='STORAGE_RESOURCE_PRESSURE'){
+          for(const key of ['lastAttemptAt','nextEligibleAt','hostCooldownUntil','cooldownUntil'])
+            if(attempt[key]>0)state[key]=attempt[key];
+        }
+        this.states.set(id,state);
+      }
       this.corpus=before.corpus;this.generatedAt=before.generatedAt;throw error;
     }finally{clearTimeout(timer);this.controller=null;this.metrics.queued=0;}
   }
@@ -124,6 +135,9 @@ export class RssCanonicalPipeline {
       this.hostCooldowns.get(host)||0,(state.lastAttemptAt||0)+feed.minPollIntervalMs);
     state.eligibleDelayMs=state.lastAttemptAt?Math.max(0,Math.round(now-due)):null;
     state.lastAttemptAt=now;state.nextEligibleAt=now+feed.minPollIntervalMs*(1+this.random()*.05);
+    const reserve=()=>this.reserveAttempt?.(feed.feedId,{lastAttemptAt:now,nextEligibleAt:state.nextEligibleAt,
+      hostCooldownUntil:state.hostCooldownUntil||null,cooldownUntil:state.cooldownUntil||null});
+    reserve();
     const controller=new AbortController(),signal=AbortSignal.any([controller.signal,cycleSignal]);
     const timer=setTimeout(()=>controller.abort(new DOMException('RSS feed timeout','TimeoutError')),Math.min(timeoutMs,Math.max(1,deadline-now)));
     const headers={'User-Agent':'ogid/1.0',Accept:'application/rss+xml, application/atom+xml, application/xml, text/xml'};
@@ -173,6 +187,7 @@ export class RssCanonicalPipeline {
       state.outcome=/malformed/.test(error.message)?'contract-error':/circuit/.test(error.message)?'circuit-open':'transport-error';
       state.consecutiveErrors++;state.healthStatus=state.consecutiveErrors>=3?'unhealthy':'degraded';state.error=error.message;
       state.cooldownUntil=this.now()+Math.max(error.retryAfterMs||0,Math.min(6*3600_000,900_000*2**(state.consecutiveErrors-1)));this.metrics.errors++;
+      reserve();
       state.status=state.articles.length?'stale':'error';const articles=state.articles.map(a=>({...a,dataMode:'stale',provenance:{...a.provenance,stale:true}}));this.metrics.staleServed+=articles.length;
       return {feedId:feed.feedId,status:state.status,articles};
     }finally{clearTimeout(timer);}
