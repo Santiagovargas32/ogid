@@ -110,3 +110,28 @@ test('only a projected, successful poll clears the collection error',async()=>{
  await task.runCycle();
  assert.equal(monitor.snapshot().news.errorCode,null);
 });
+
+import {ResourceAdmission} from '../storage/resourceAdmission.js';
+test('host IO at the page threshold defers before dispatch without consuming a poll or recording recovery',async()=>{
+  let t=100000;
+  const pressure=new ResourceAdmission({now:()=>t});
+  const sample=ioFull=>pressure.observe({ioFull,memoryFull:0,availableBytes:4*1024**3});
+  sample(0);
+  const calls=[];
+  const task=new RefreshOrchestratorService({
+    config:{news:{lightRadar:true,providers:['rss'],rssFeedsPerCycle:5}},
+    manager:{pressure,request:async()=>{calls.push('rss');return {skipped:true};}}
+  });
+  task.awareness={dueCount:()=>1,collect:async()=>{calls.push('official')}};
+  task.monitor={run:(_name,fn)=>fn()};
+  t+=1000;sample(8);
+  assert.equal(pressure.status().state,'normal');
+  await task.runCycle();
+  assert.deepEqual(calls,[]);
+  assert.equal(task.nextDelay(),5000);
+  assert.equal(pressure.status().radarGate.reason,'io-pressure');
+  for(let i=0;i<5;i++){t+=1000;sample(i===4?0:8);}
+  await task.runCycle();
+  assert.deepEqual(calls,['rss','official']);
+  assert.deepEqual(pressure.status().radarGate,{deferrals:1,reason:null,waitingSince:null,lastReason:'io-pressure',waitMs:5000});
+});
