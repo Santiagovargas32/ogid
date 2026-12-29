@@ -28,7 +28,20 @@ function op(id, method, path, parameters = {}, options = {}) {
 const mutation = (scope) => ({ profile: "operator", scope, effects: "mutation", cost: "see runtime quotas" });
 const dateOnly={type:'string',pattern:'^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$'};
 const world={country,region:choice('LATAM','EU','ME','AFR','ASIA','NA','OC'),to:dateOnly,cursor:str(48),limit:int(1,60)};
+const analytics={country,hours:choice('1','6','24','168','720'),cursor:str(48),limit:int(1,60)};
+const ranking={...analytics,sort:choice('total','publishers','priority','delta','geopolitical','economic','combined'),baseline:choice('7','30')};
 export const OGID_OPERATIONS = Object.freeze([
+  op('intelligence.summary','GET','/api/world/summary',{...ranking,days:choice('90','365')},
+    {effects:'Unique observed publications and closed UTC scores. Hourly comparison requires measured coverage. Defaults to 24 hours.'}),
+  op('countries.activity','GET','/api/world/activity',ranking,{effects:'Rank by publication activity or supported score, null when insufficient.'}),
+  op('countries.comparison','GET','/api/world/comparison',{country,year:{type:'string',pattern:'^[1-9][0-9]{3}$'},episode:choice('september-11','argentina','uruguay','financial','sovereign')},
+    {required:['country'],effects:'Partial HDD samples by month and evidence type. Detection is not publication or occurrence.'}),
+  op('signals.anomalies','GET','/api/world/anomalies',{country,baseline:ranking.baseline,cursor:str(48),limit},{effects:'Silent last closed hour against comparable previous hours.'}),
+  op('signals.trends','GET','/api/world/trends',analytics,{effects:'Language-separated terms and publisher counts. Activity only.'}),
+  op('alerts.classified','GET','/api/world/alerts',{...analytics,scope:choice('priority','all'),level:choice('critical','elevated','monitoring','low','unknown'),
+    category:choice('security','humanitarian','diplomacy','banking','trade','economy','agenda','politics','other'),evidence:choice('attributed','reviewed')},
+    {effects:'Priority RSS by default, all classifications on request. Only reported publications can be priority.'}),
+  op('review.queue','GET','/api/admin/review-queue',{limit:int(1,20),cursor:str(48)},{profile:'operator',scope:'situations:write',effects:'Read pending situations and source revisions. No validation.'}),
   op('world.archive','GET','/api/world/archive',{...world,from:dateOnly,topic:choice('economy','geo','other','focus'),kind:choice('headline','candidate','article','official','press'),episode:choice('september-11','argentina','uruguay','financial','sovereign'),language:{type:'string',pattern:'^[a-z]{2,3}$'},source:str(100),q:str(100)},
     {projection:'world',retention:'Active metadata plus all compatible HDD segments across available years. UTC calendar dates by publication, reception fallback or GDELT detection. Candidate events unverified.'}),
   op('coverage.status','GET','/api/world/coverage',{from:dateOnly,to:dateOnly},{effects:'Discovered years, compatible databases, unavailable files, monthly coverage and active metadata count'}),

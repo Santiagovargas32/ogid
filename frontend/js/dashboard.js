@@ -1,4 +1,5 @@
-import {mountWorld,illustration,photo} from './world.js';
+import {mountIntelligence} from './intelligence.js';
+import {illustration,photo} from './world.js';
 import { api, demo } from "./api.js";
 import { RealtimeSocket } from "./websocket.js";
 import { matchesProfile, situationCards, mountAwarenessCenter } from "./awareness.js";
@@ -421,7 +422,6 @@ const hotspotMap = new HotspotMap("hotspot-map", selectPlace, ok => {
 }, {demo, selectCountry(iso) {
   const clear = selectedCountries.size === 1 && selectedCountries.has(iso);
   selectedCountries = new Set([clear ? "ALL" : iso]);
-  world.select?.(clear?null:iso);
   focusId = null;
   renderCountryFilters();
   requestFilteredSnapshot();
@@ -587,6 +587,8 @@ function renderCut() {
 }
 
 function requestFilteredSnapshot() {
+  const selection=activeCountryList();
+  world.select?.(selection.length===1?selection[0]:null);
   anchors.clear();
   pageLimit = 40;
   elements.newsFeed.scrollTop = 0;
@@ -633,6 +635,7 @@ async function refresh(newsRevision) {
       if (!selectedCountries.size) selectedCountries.add("ALL");
     }
     awareness.setNews(articles);
+    world.refresh?.();
     renderCountryFilters();
     renderCut();
     if(Number.isSafeInteger(newsRevision)&&!document.hidden){
@@ -651,6 +654,7 @@ async function refresh(newsRevision) {
     elements.sourceModeBadge.textContent = demo ? "Simulación" : "Fuente · "+({live:'En directo',stored:'Archivo',stale:'Demorada'}[sourceMode]||sourceMode);
   } catch {
     if (controller.signal.aborted) return;
+    world.refresh?.();
     elements.refreshNewsStatus.textContent = "Error de actualización";
     setQualityBadge(byId("quality-news-badge"),"Data",{mode:"unavailable"});
     if (!lastCut) elements.newsFeed.innerHTML = renderEmptyStateCard("Noticias no disponibles. Pulsa Actualizar para reintentar.");
@@ -664,7 +668,7 @@ elements.newsFeed.addEventListener('error',event=>{
   const img=event.target;
   if(img.dataset?.fallback){img.src=img.dataset.fallback;delete img.dataset.fallback;}
 },true);
-const world=mountWorld({demo,detail(article,tags,notes,buttons=[]){
+const world=mountIntelligence({demo,awareness,detail(article,tags,notes,buttons=[]){
   historyRequest?.abort();
   drawerId=null;
   elements.newsDrawerTitle.textContent=article.title;
@@ -763,6 +767,7 @@ const socket = new RealtimeSocket({
       if (["news","meta"].some(key=>versions[key] !== data.resources?.[key])) void refresh(data.resources?.news);
       if (versions.awareness !== data.resources?.awareness) {
         void awareness.refresh();
+        world.refresh?.();
         void refreshCases();
       }
     } else return;

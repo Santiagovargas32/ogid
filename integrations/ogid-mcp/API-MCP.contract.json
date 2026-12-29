@@ -1,7 +1,401 @@
 {
   "contractVersion": "3.0.0",
-  "routes": 35,
+  "routes": 42,
   "operations": [
+    {
+      "effects": "Unique observed publications and closed UTC scores. Hourly comparison requires measured coverage. Defaults to 24 hours.",
+      "id": "intelligence.summary",
+      "method": "GET",
+      "path": "/api/world/summary",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$"
+          },
+          "hours": {
+            "type": "string",
+            "enum": [
+              "1",
+              "6",
+              "24",
+              "168",
+              "720"
+            ]
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "total",
+              "publishers",
+              "priority",
+              "delta",
+              "geopolitical",
+              "economic",
+              "combined"
+            ]
+          },
+          "baseline": {
+            "type": "string",
+            "enum": [
+              "7",
+              "30"
+            ]
+          },
+          "days": {
+            "type": "string",
+            "enum": [
+              "90",
+              "365"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "cost": "no-provider",
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_query"
+    },
+    {
+      "effects": "Rank by publication activity or supported score, null when insufficient.",
+      "id": "countries.activity",
+      "method": "GET",
+      "path": "/api/world/activity",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$"
+          },
+          "hours": {
+            "type": "string",
+            "enum": [
+              "1",
+              "6",
+              "24",
+              "168",
+              "720"
+            ]
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "total",
+              "publishers",
+              "priority",
+              "delta",
+              "geopolitical",
+              "economic",
+              "combined"
+            ]
+          },
+          "baseline": {
+            "type": "string",
+            "enum": [
+              "7",
+              "30"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "cost": "no-provider",
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_query"
+    },
+    {
+      "required": [
+        "country"
+      ],
+      "effects": "Partial HDD samples by month and evidence type. Detection is not publication or occurrence.",
+      "id": "countries.comparison",
+      "method": "GET",
+      "path": "/api/world/comparison",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$"
+          },
+          "year": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{3}$"
+          },
+          "episode": {
+            "type": "string",
+            "enum": [
+              "september-11",
+              "argentina",
+              "uruguay",
+              "financial",
+              "sovereign"
+            ]
+          }
+        },
+        "required": [
+          "country"
+        ],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "cost": "no-provider",
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_query"
+    },
+    {
+      "effects": "Silent last closed hour against comparable previous hours.",
+      "id": "signals.anomalies",
+      "method": "GET",
+      "path": "/api/world/anomalies",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$"
+          },
+          "baseline": {
+            "type": "string",
+            "enum": [
+              "7",
+              "30"
+            ]
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "cost": "no-provider",
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_query"
+    },
+    {
+      "effects": "Language-separated terms and publisher counts. Activity only.",
+      "id": "signals.trends",
+      "method": "GET",
+      "path": "/api/world/trends",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$"
+          },
+          "hours": {
+            "type": "string",
+            "enum": [
+              "1",
+              "6",
+              "24",
+              "168",
+              "720"
+            ]
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "cost": "no-provider",
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_query"
+    },
+    {
+      "effects": "Priority RSS by default, all classifications on request. Only reported publications can be priority.",
+      "id": "alerts.classified",
+      "method": "GET",
+      "path": "/api/world/alerts",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$"
+          },
+          "hours": {
+            "type": "string",
+            "enum": [
+              "1",
+              "6",
+              "24",
+              "168",
+              "720"
+            ]
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "priority",
+              "all"
+            ]
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "elevated",
+              "monitoring",
+              "low",
+              "unknown"
+            ]
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "security",
+              "humanitarian",
+              "diplomacy",
+              "banking",
+              "trade",
+              "economy",
+              "agenda",
+              "politics",
+              "other"
+            ]
+          },
+          "evidence": {
+            "type": "string",
+            "enum": [
+              "attributed",
+              "reviewed"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "profile": "research",
+      "scope": "read:stored",
+      "cost": "no-provider",
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_query"
+    },
+    {
+      "profile": "operator",
+      "scope": "situations:write",
+      "effects": "Read pending situations and source revisions. No validation.",
+      "id": "review.queue",
+      "method": "GET",
+      "path": "/api/admin/review-queue",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": null,
+      "cost": "no-provider",
+      "fixed": {},
+      "retention": "current snapshot; consult response coverage",
+      "provenance": "OGID runtime; source metadata",
+      "quality": "preserve mode, dates, stale/synthetic and missing values",
+      "projection": "public",
+      "tool": "ogid_operator"
+    },
     {
       "projection": "world",
       "retention": "Active metadata plus all compatible HDD segments across available years. UTC calendar dates by publication, reception fallback or GDELT detection. Candidate events unverified.",

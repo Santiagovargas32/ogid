@@ -65,6 +65,7 @@ export default class RefreshOrchestratorService {
     if(!this.stopped && this.situations)
       await this.situations.sync(failed?[]:this.awareness?.visible.events.values());
     if(rssError)throw rssError;
+    if(!this.stopped&&cut)this.hourly?.schedule();
     if(!this.stopped && cut)this.maintenance?.schedule(cut.meta.revision);
     return cut;
   }
@@ -102,6 +103,7 @@ export default class RefreshOrchestratorService {
     await this.situations?.stop();
     await this.awareness?.stop();
     await this.maintenance?.stop();
+    await this.hourly?.stop();
     await this.collecting;
   }
 }

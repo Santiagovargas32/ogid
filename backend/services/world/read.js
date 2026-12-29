@@ -1,3 +1,5 @@
+import {intelligence} from './intelligence.js';
+import {compareCountry} from './comparison.js';
 import Database from 'better-sqlite3';
 import {archiveTopic} from './topics.js';
 import {historyRoot,library,readMonth} from './library.js';
@@ -139,6 +141,9 @@ function paginate(items,q,revision){
   return {items:page,total:items.length,revision,nextCursor:next<items.length?revision+'.'+next:null};
 }
 export function readWorld(db,op,q={},root=null,now=Date.now(),cache=null){
+  if(op==='countries.comparison')return compareCountry(db,q,root,now,cache);
+  if(['intelligence.summary','countries.activity','signals.anomalies','signals.trends','alerts.classified','review.queue'].includes(op))
+    return db.transaction(()=>intelligence(db,op,q,now,root))();
   const today=stamp(now),from=q.from||'',to=q.to||today;
   const {cursor,limit,...filters}=q;
   const snapshot=readMeta(db,'news.meta',{});

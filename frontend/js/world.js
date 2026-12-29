@@ -26,8 +26,8 @@ export function photo(a){
   return a.artwork&&/^article-[a-f0-9]{32}$/.test(a.id)?'/api/world/photo/'+a.id:illustration(a);
 }
 export function mountWorld({demo,detail}){
-  const root=byId('world-radar'),shortcut=byId('world-shortcut');
-  if(demo){root.hidden=shortcut.hidden=true;return {};}
+  const root=byId('world-radar');
+  if(demo){root.hidden=true;return {};}
   const form=root.querySelector('form'),fields=form.elements;
   const status=byId('world-status'),results=byId('world-results'),months=root.querySelector('.world-months');
   const next=byId('world-next'),prev=byId('world-prev'),nav=next.parentNode;
@@ -186,7 +186,16 @@ export function mountWorld({demo,detail}){
   next.onclick=()=>{stack.push(cursor);cursor=more;load();};
   prev.onclick=()=>{cursor=stack.pop();load();};
   controls.forEach(button=>button.onclick=()=>switchTo(button.dataset.view));
-  shortcut.onclick=()=>switchTo('archive');
+  function deepLink(){
+    if(!location.hash.startsWith('#world-radar'))return;
+    const search=new URLSearchParams(location.hash.split('?')[1]);
+    for(const field of ['country','episode','from','to','topic','kind'])fields[field].value=search.get(field)||'';
+    byId('observatory').open=true;
+    switchTo('archive');
+    root.scrollIntoView({block:'start'});
+  }
+  window.addEventListener('hashchange',deepLink);
+  deepLink();
   const observer=new IntersectionObserver(entries=>{
     if(entries.some(entry=>entry.isIntersecting)&&!visible)refresh();
   });
@@ -196,4 +205,69 @@ export function mountWorld({demo,detail}){
     clear(){pending?.abort();results.replaceChildren();months.replaceChildren();nav.hidden=true;
       status.textContent='Cobertura actualizada. Pulsa Consultar para recargar.';visible=false;}
   };
+}
+
+export function mountAdminWorld(demo){
+  const review=byId('review-inbox'),dialog=byId('world-detail'),body=dialog.querySelector('div');
+  if(demo){byId('observatory').hidden=review.hidden=true;return {};}
+  const world=mountWorld({demo,detail(article,tags,notes,buttons=[]){
+    body.replaceChildren(make('h2',article.title),make('strong',tags.join(' · ')),...notes.map(n=>make('p',n)));
+    if(article.url){
+      const link=make('a','Ver fuente','btn btn-sm btn-outline-info');
+      link.href=article.url;link.target='_blank';link.rel='noopener noreferrer';
+      body.append(link);
+    }
+    for(const [text,fn] of buttons){
+      const button=make('button',text,'btn btn-sm btn-outline-info me-2');
+      button.onclick=()=>{dialog.close();fn();};body.append(button);
+    }
+    dialog.showModal();
+  }});
+  const list=byId('queue-results'),status=byId('queue-status'),next=byId('queue-next');
+  let pending,cursor;
+  function candidate(row){
+    const block=make('details'),label=make('summary',row.headline);
+    const reasons=[row.correction?'Revisión pendiente':null,row.contradiction?'Posible contradicción':null,
+      row.priority?'Prioritaria':null,row.authority?'Comprobar autoridad':null,
+      row.independent?'Contrastar independencia':'Falta acreditar orígenes independientes'];
+    label.append(make('small',reasons.filter(Boolean).join(' · ')+' · '+row.publishers+' editores · '+row.origins+' orígenes'));
+    block.append(label,make('p',row.id+' · v'+row.revision+' · '+(row.group||row.context||'Sin agrupación')));
+    for(const v of row.sources){
+      const ref=make('p',[v.publisher||'Editor pendiente',stamp(v.publishedAt),v.sourceId+' · v'+v.sourceRevision,
+        v.origin||'Origen pendiente',v.modality].join(' · '));
+      if(v.url){
+        const link=make('a',' Ver fuente');link.href=v.url;link.target='_blank';link.rel='noopener noreferrer';
+        ref.append(link);
+      }
+      block.append(ref);
+    }
+    if(row.partial)block.append(make('p','Se muestran las diez referencias más recientes.'));
+    return block;
+  }
+  async function load(after){
+    pending?.abort();
+    const request=pending=new AbortController();
+    next.disabled=true;status.textContent='Consultando candidatos…';
+    try{
+      const response=await fetch('/api/admin/review-queue?limit=10'+(after?'&cursor='+after:''),{signal:request.signal});
+      if(response.status===410&&after)return load();
+      if(!response.ok)throw Error();
+      const {data}=await response.json();
+      if(request.signal.aborted)return;
+      const opened=new Set([...list.querySelectorAll('details[open]')].map(e=>e.dataset.id));
+      list.replaceChildren(...data.items.map(row=>{
+        const el=candidate(row);el.dataset.id=row.id;el.open=opened.has(row.id);return el;
+      }));
+      status.textContent=data.total+' candidatos en revisión'+(data.partial?' · Últimos 1.000 expedientes':'')+' · Sin puntuación automática';
+      cursor=data.nextCursor;next.disabled=!cursor;
+    }catch{if(!request.signal.aborted){list.replaceChildren();status.textContent='Cola temporalmente no disponible.';}}
+    finally{if(request===pending)pending=null;}
+  }
+  review.ontoggle=()=>{if(review.open)load();else pending?.abort();};
+  byId('queue-reload').onclick=()=>load();
+  next.onclick=()=>load(cursor);
+  return {clear(){
+    world.clear();pending?.abort();dialog.close();body.replaceChildren();list.replaceChildren();
+    status.textContent='';cursor=null;next.disabled=true;
+  },refresh(){if(review.open&&!pending&&!list.querySelector('[open]'))load();}};
 }
