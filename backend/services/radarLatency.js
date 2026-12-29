@@ -37,8 +37,9 @@ export class RadarLatency {
     const now=this.now();
     for(const item of news){
       const row=this.rows.get(item.id);
-      if(!row||row.notice!=null)continue;
-      row.notice=now-row.committed;
+      if(!row||row.total!=null)continue;
+      // A filtered article may first reach the panel on a later published cut.
+      row.notice??=now-row.committed;
       row.revision=revision;
       this.cached=null;
     }
