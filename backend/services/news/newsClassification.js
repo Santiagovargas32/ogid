@@ -51,12 +51,17 @@ const MODAL = {
   prospective: /\b(?:expected|fears|forecast|possible|potential|braces for|prepares for|likely|preve|posible|teme|estudia|espera que|potrebbe|may(?! \d)|might|could|will|plans?|planned|threatens?|tomorrow|podria|podrian|amenaza|manana|pourrait|demain|menace|konnte|morgen|droht|pode|podera|amanha)\b/,
   opinion: /\b(?:opinion|editorial|commentary|analysis|analisis|analyse|kommentar|opiniao)\b/
 };
+// Archive filters need the same language as the full classifier without
+// running every priority and topic rule on years of unrelated headlines.
+export function headlineLanguage(text,regional=regionalRule(text,null),padded=` ${normalizeNewsText(text)} `){
+  return regional?.language || inferLanguage(languageNeedles,padded);
+}
 export function classifyNews({text = '', language = null, textScope = 'headline'} = {}) {
   const normalized = normalizeNewsText(text), padded=` ${normalized} `, tags = editorialTopics(normalized,topicTags(padded));
   const declared = typeof language === 'string' ? language.toLowerCase().split(/[-_]/)[0] : null;
   const nonLatin = /[\p{Script=Cyrillic}\p{Script=Han}\p{Script=Arabic}\p{Script=Hebrew}]/u.test(text);
   const regional=regionalRule(text,declared);
-  const detected = declared || regional?.language || inferLanguage(languageNeedles,padded);
+  const detected = declared || headlineLanguage(text,regional,padded);
   const rule=priorityRule(normalized);
   for(const tag of rule?.tags||[])if(!tags.includes(tag))tags.push(tag);
   if(regional&&!tags.includes('conflict'))tags.push('conflict');

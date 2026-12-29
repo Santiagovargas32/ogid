@@ -90,10 +90,12 @@
         <label>País<select name="country"><option value="">Todos los países</option></select></label>
         <label data-scope="region">Región<select name="region"><option value="">Todas</option><option value="EU">Europa</option><option value="LATAM">Latinoamérica y Caribe</option><option value="AFR">África</option><option value="ME">Oriente Medio</option><option value="ASIA">Asia</option><option value="NA">Norteamérica</option><option value="OC">Oceanía</option></select></label>
         <label data-scope="archive">Tema<select name="topic"><option value="">Todos</option><option value="geo">Geopolítica</option><option value="economy">Economía</option><option value="other">Otros</option></select></label>
-        <label data-scope="archive">Contenido<select name="kind"><option value="">Todas las bases</option><option value="article">Noticias RSS</option><option value="headline">Titulares GDELT</option><option value="candidate">Eventos candidatos</option></select></label>
+        <label data-scope="archive">Contenido<select name="kind"><option value="">Todas las bases</option><option value="article">Noticias RSS</option><option value="headline">Titulares GDELT</option><option value="candidate">Eventos candidatos</option><option value="official">Documentos oficiales</option><option value="press">Prensa histórica</option></select></label>
+        <label data-scope="archive">Episodio histórico<select name="episode"><option value="">Todos</option><option value="september-11">11-S</option><option value="argentina">Argentina · 2001–02</option><option value="uruguay">Uruguay · 2002</option><option value="financial">Crisis de 2008</option><option value="sovereign">Deuda europea</option></select></label>
         <label data-scope="archive">Idioma<select name="language"><option value="">Todos</option></select></label>
-        <label data-scope="archive">Desde<input type="date" name="from" min="2026-01-01"></label>
-        <label>Hasta<input type="date" name="to" min="2026-01-01"></label>
+        <label data-scope="archive">Año<select name="year"><option value="">Todos los años</option></select></label>
+        <label data-scope="archive">Desde<input type="date" name="from"></label>
+        <label>Hasta<input type="date" name="to"></label>
         <label data-scope="archive">Buscar<input type="search" name="q" placeholder="Titular original" maxlength="100"></label>
         <label data-scope="archive">Fuente<input type="search" name="source" placeholder="Medio o dominio" maxlength="100"></label>
         <button class="btn btn-sm btn-outline-info">Consultar</button>

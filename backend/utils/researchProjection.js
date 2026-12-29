@@ -82,7 +82,7 @@ export function projectOperation(operation, data) {
   if(operation.projection==='world'){
     const {items,...meta}=data;
     return {...publicProjection(meta),items:(items||[]).map(row=>{
-      const {title,...other}=pick(row,['id','kind','title','url','source','date','revision','countries','language','topic','level','reason','modality','usagePolicy','publishedAt','updatedAt','receivedAt','detectedAt','observedAt','occurredAt','origin','batch','artwork','eventCode','locationBasis']);
+      const {title,...other}=pick(row,['id','kind','title','url','source','date','revision','countries','language','topic','level','reason','modality','usagePolicy','publishedAt','updatedAt','receivedAt','detectedAt','observedAt','occurredAt','origin','batch','episode','publishedDate','artwork','eventCode','locationBasis']);
       return {...publicProjection(other),title:cleanText(title),url:safeUrl(row.url),excerpt:permitsExcerpt(row)?cleanText(row.excerpt):null};
     })};
   }

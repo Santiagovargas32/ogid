@@ -1,11 +1,10 @@
 import Database from 'better-sqlite3';
-import {lstatSync,realpathSync,statSync} from 'node:fs';
-import {join} from 'node:path';
+import {historyRoot,library,readMonth} from './library.js';
 import {createHash} from 'node:crypto';
 import {parentPort,workerData} from 'node:worker_threads';
 import {readMeta} from '../../storage/sqlRepositories.js';
 import {permittedArticle,safeUrl,cleanText} from '../../utils/researchProjection.js';
-import {classifyNews,radarMentions,NEWS_CLASSIFICATION_VERSION} from '../news/newsClassification.js';
+import {classifyNews,headlineLanguage,radarMentions,NEWS_CLASSIFICATION_VERSION} from '../news/newsClassification.js';
 import {assess,evidence,method,weights} from './indices.js';
 import regions from './regions.json' with {type:'json'};
 import {countryNumbers} from '../../utils/radarCountries.js';
@@ -14,83 +13,122 @@ const day=86400000;
 const stamp=t=>new Date(t).toISOString().slice(0,10);
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0,24);
 const geography=new Map(Object.entries(regions).flatMap(([region,codes])=>codes.split(' ').map(c=>[c,region])));
-const historyRoot='/srv/bitcoin/ogid/radar/historico/2026';
 const archiveLimit=5000;
-function active(db){
+function active(db,op,from,to,q){
   const articles=[],links=new Set();
   const records=db.prepare('SELECT payload_json FROM articles ORDER BY received_at DESC,article_id LIMIT ?');
-  let count=0;
+  let count=0,available=0;
+  const archive=op==='world.archive';
   for(const row of records.iterate(archiveLimit+1)){
     if(++count>archiveLimit)break;
     const raw=JSON.parse(row.payload_json),a=permittedArticle(raw);
-    if(raw.url)links.add(safeUrl(raw.url));
+    if(archive&&raw.url)links.add(safeUrl(raw.url));
     if(a.synthetic||!a.title||!a.url||a.publicationStatus==='withdrawn')continue;
+    available++;
+    const date=(a.publishedAt||a.receivedAt).slice(0,10);
+    if(archive){
+      if(date<from||date>to||q.episode||(q.kind&&q.kind!=='article'))continue;
+    }else if(op!=='countries.instability')continue;
     const info=classifyNews({text:a.title,language:a.classification?.methodVersion===NEWS_CLASSIFICATION_VERSION?a.classification.language:null});
     const topic=info.topicTags.some(t=>['economics','macro','banking','trade','debt','monetary_policy','energy'].includes(t))?'economy':
       info.topicTags.some(t=>['conflict','government','diplomacy','sanctions','security','elections','civil_unrest','humanitarian','shipping'].includes(t))?'geo':'other';
-    articles.push({id:a.id,kind:'article',date:(a.publishedAt||a.receivedAt).slice(0,10),title:a.title,
+    articles.push({id:a.id,kind:'article',date,title:a.title,
       url:a.url,artwork:a.artwork,excerpt:a.excerpt,source:a.publisher||a.sourceName||a.sourceId,revision:raw.revision,
       receivedAt:a.receivedAt,publishedAt:a.publishedAt,updatedAt:a.updatedAt,observedAt:raw.archiveChangedAt,
       countries:radarMentions(a.title,a.countryMentions),language:info.classification.language||a.classification?.language||null,topic,
       level:info.level,reason:info.classification.priorityReason,modality:info.classification.modality,
       usagePolicy:a.usagePolicy});
   }
-  if(count>archiveLimit){
+  if(archive&&count>archiveLimit){
     for(const entry of db.prepare('SELECT canonical_url FROM articles WHERE canonical_url IS NOT NULL').iterate())
       links.add(safeUrl(entry.canonical_url));
   }
-  return {articles,links,limited:count>archiveLimit};
+  return {articles,links,available,limited:count>archiveLimit};
 }
 
-function history(root,from,to,summary,visit){
-  if(!root)return;
-  for(let month=12;month>0;month--){
-    const key='2026-'+String(month).padStart(2,'0');
-    if(key<from.slice(0,7)||key>to.slice(0,7))continue;
-    let db;
-    try{
-      const path=join(root,key+'.sqlite'),file=lstatSync(path);
-      if(!file.isFile()||realpathSync(path)!==path||file.nlink!==1||
-          (root===historyRoot&&(statSync('/srv/bitcoin').dev!==file.dev||file.dev===statSync('/').dev)))throw Error();
-      db=new Database(path,{readonly:true,fileMustExist:true,timeout:250});
-      db.pragma('trusted_schema=OFF');
-      db.pragma('temp_store=MEMORY');
-      if(db.pragma('user_version',{simple:true})!==1)throw Error();
-      const cut=db.transaction(()=>{
-        const batches=db.prepare('SELECT key,digest FROM batches ORDER BY key').all();
-        const stats=db.prepare('SELECT count(*) AS records,count(DISTINCT date) AS days,count(title) AS headlines,count(DISTINCT region) AS regions FROM records').get();
-        visit(db);
-        return {month:key,...stats,batches:batches.length,revision:digest(batches)};
-      })();
-      summary.months.push(cut);
-    }catch{summary.missing.push(key);}
-    finally{db?.close();}
-  }
-}
 function select(r,q){
   return (!q.country||r.countries.includes(q.country))&&(!q.region||r.countries.some(c=>geography.get(c)===q.region))
     &&(!q.language||r.language===q.language)&&(!q.topic||q.topic===r.topic)
     &&(!q.source||r.source?.toLowerCase().includes(q.source.toLowerCase()))
     &&(!q.q||r.title?.toLowerCase().includes(q.q.toLowerCase()))&&(!q.kind||q.kind===r.kind);
 }
-function historic(db,from,to,links,items,q,coverage){
-  const query=db.prepare(`SELECT r.*,b.receivedAt FROM records r JOIN batches b ON b.key=r.batch
-    WHERE date>=? AND date<=? AND (? IS NULL OR country=?) AND (? IS NULL OR region=?)
-    AND (? IS NULL OR topic=?) ORDER BY date DESC,id LIMIT 20001`);
-  let n=0;
-  for(const r of query.iterate(from,to,q.country??null,q.country??null,q.region??null,q.region??null,q.topic??null,q.topic??null)){
-    if(++n>20000){coverage.truncated=true;break;}
+function historic(db,month,links,output,q){
+  const clauses=['r.date>=?','r.date<=?'],args=[month+'-01',month+'-31'];
+  for(const field of ['country','region','topic']){
+    if(q[field]){clauses.push('r.'+field+'=?');args.push(q[field]);}
+  }
+  if(q.from){clauses.push('r.date>=?');args.push(q.from);}
+  if(q.to){clauses.push('r.date<=?');args.push(q.to);}
+  if(q.kind==='candidate')clauses.push('eventCode IS NOT NULL');
+  if(q.kind==='official'||q.kind==='press'){clauses.push('batch LIKE ?');args.push(q.kind+'/%');}
+  if(q.kind==='headline')clauses.push("batch NOT LIKE 'official/%' AND batch NOT LIKE 'press/%'");
+  if(q.kind==='headline'||q.language||q.q)clauses.push('title IS NOT NULL');
+  if(q.episode){
+    clauses.push('(batch LIKE ? OR batch LIKE ?)');
+    args.push('official/'+q.episode+'/%','press/'+q.episode+'/%');
+  }
+  const query=db.prepare(`SELECT r.id,r.date,r.country,r.topic,r.source,r.title,r.url,
+    r.eventCode,r.detectedAt,r.batch,b.receivedAt FROM records r JOIN batches b ON b.key=r.batch
+    WHERE ${clauses.join(' AND ')}`);
+  for(const r of query.iterate(...args)){
+    const [feed,episode]=r.batch.split('/');
+    const curated=feed==='official'||feed==='press';
+    const regional=curated&&r.country==='EU';
+    if(output.has(r.id)||(!regional&&!Object.hasOwn(countryNumbers,r.country)))continue;
     const url=safeUrl(r.url);
     if(!url||links.has(url))continue;
-    const info=r.title?classifyNews({text:r.title}):null;
-    const row={id:r.id,countries:[r.country],date:r.date,topic:r.topic,source:r.source,
-      kind:r.eventCode?'candidate':'headline',title:cleanText(r.title),url,language:info?.classification.language??null,
-      level:info?.level??'unknown',eventCode:r.eventCode,detectedAt:r.detectedAt,receivedAt:r.receivedAt,
-      publishedAt:null,occurredAt:null,revision:1,usagePolicy:'headline-only-link-out',
-      origin:'GDELT',batch:r.batch,locationBasis:r.eventCode?'action-geo':'most-mentioned'};
-    if(select(row,q))items.push(row);
+    const title=cleanText(r.title);
+    if(q.q&&!title?.toLowerCase().includes(q.q.toLowerCase()))continue;
+    if(q.source&&!r.source?.toLowerCase().includes(q.source.toLowerCase()))continue;
+    const language=feed==='press'?'es':feed==='official'?'en':null;
+    if(q.language&&(language||headlineLanguage(title||''))!==q.language)continue;
+    output.set(r.id,{id:r.id,countries:regional?[]:[r.country],date:r.date,topic:r.topic,source:cleanText(r.source,160),
+      kind:curated?feed:r.eventCode?'candidate':'headline',title,url,eventCode:r.eventCode,detectedAt:r.detectedAt,
+      receivedAt:r.receivedAt,publishedAt:null,occurredAt:null,revision:1,usagePolicy:'headline-only-link-out',
+      batch:r.batch,...(curated?{origin:feed,episode,publishedDate:r.date,
+        language,detectedAt:null,locationBasis:regional?'regional':'editorial-context'}:
+        {origin:'GDELT',locationBasis:r.eventCode?'action-geo':'most-mentioned'})});
   }
 }
+
+function archivePage(active,links,sources,coverage,q,revision){
+  const [cut,atMonth,pos,extra]=(q.cursor||'').split('.');
+  if(q.cursor&&(cut!==revision||extra!==undefined||!/^\d{4}-\d{2}$/.test(atMonth)||!/^\d{1,8}$/.test(pos)))return {error:'CURSOR_EXPIRED'};
+  const limit=q.limit||30,items=[];
+  const months=new Set([...sources.keys(),...active.map(item=>item.date.slice(0,7))]);
+  let total=0,nextCursor=null;
+  for(const month of [...months].sort().reverse()){
+    if(atMonth&&month>atMonth)continue;
+    const chunk=new Map(active.filter(r=>r.date.startsWith(month)).map(r=>[r.id,r]));
+    if(q.kind!=='article'){
+      for(const file of sources.get(month)?.files||[]){
+        try{readMonth(file,month,(db,m)=>historic(db,m,links,chunk,q));}
+        catch{return {error:'CURSOR_EXPIRED'};}
+      }
+    }
+    const offset=month===atMonth?Number(pos):0;
+    total+=chunk.size;
+    if(items.length<limit&&chunk.size>offset){
+      const page=[...chunk.values()].sort((a,b)=>b.date.localeCompare(a.date)||Number(!!b.publishedAt)-Number(!!a.publishedAt)||
+        (b.publishedAt||'').localeCompare(a.publishedAt||'')||a.id.localeCompare(b.id)).slice(offset,offset+limit-items.length);
+      if(offset+page.length<chunk.size)nextCursor=revision+'.'+month+'.'+(offset+page.length);
+      for(const row of page){
+        if(row.origin==='GDELT'){
+          const info=row.title?classifyNews({text:row.title}):null;
+          row.language=info?.classification.language??null;
+          row.level=info?.level??'unknown';
+        }
+        items.push(row);
+      }
+    }
+    else if(!nextCursor&&items.length===limit&&chunk.size)nextCursor=revision+'.'+month+'.0';
+    // Deep archives are traversed month by month. Do not fetch years of
+    // articles just to label a page with a result count.
+    if(nextCursor&&sources.size>12)return {items,total:null,revision,nextCursor,coverage};
+  }
+  return {items,total:atMonth?null:total,revision,nextCursor,coverage};
+}
+
 function paginate(items,q,revision){
   const [cut,pos,extra]=(q.cursor||'').split('.');
   if(q.cursor&&(cut!==revision||extra!==undefined||!/^\d{1,7}$/.test(pos)))return {error:'CURSOR_EXPIRED'};
@@ -98,24 +136,24 @@ function paginate(items,q,revision){
   const next=start+page.length;
   return {items:page,total:items.length,revision,nextCursor:next<items.length?revision+'.'+next:null};
 }
-export function readWorld(db,op,q={},root=null,now=Date.now()){
-  const today=stamp(now),from=q.from||'2026-01-01',to=q.to||today;
+export function readWorld(db,op,q={},root=null,now=Date.now(),cache=null){
+  const today=stamp(now),from=q.from||'',to=q.to||today;
   const {cursor,limit,...filters}=q;
   const snapshot=readMeta(db,'news.meta',{});
-  const coverage={partial:true,months:[],missing:[],historyEnabled:!!root,selection:'GDELT · muestra por región, tema y fuente. Detección distinta de publicación.'};
-  const data=db.transaction(()=>active(db))();
-  coverage.activeRecords=data.articles.length;
+  const coverage={partial:true,months:[],missing:[],historyEnabled:!!root,selection:'GDELT · muestra por región, tema y fuente. Detección distinta de publicación. Prensa y documentos oficiales por fecha de publicación.'};
+  const data=db.transaction(()=>active(db,op,from,to,q))();
+  coverage.activeRecords=data.available;
   coverage.truncated=data.limited;
   if(op==='world.archive'||op==='coverage.status'){
-    const items=data.articles.filter(r=>r.date>=from&&r.date<=to&&select(r,q));
-    history(root,from,to,coverage,h=>{
-      if(op==='world.archive'&&q.kind!=='article')historic(h,from,to,data.links,items,q,coverage);
-    });
+    const items=data.articles.filter(r=>select(r,q));
+    const sources=library(root,from,to,coverage,cache);
+    coverage.records=coverage.months.reduce((sum,m)=>sum+m.records,0);
     if(op==='coverage.status')return {coverage,items:coverage.months};
-    items.sort((a,b)=>b.date.localeCompare(a.date)||Number(!!b.publishedAt)-Number(!!a.publishedAt)||
-      (b.publishedAt||'').localeCompare(a.publishedAt||'')||a.id.localeCompare(b.id));
-    const revision=digest([op,filters,coverage,snapshot.revision,snapshot.rightsEpoch,items.map(r=>r.id)]);
-    return {...paginate(items,q,revision),coverage};
+    if(q.episode&&q.kind&&!['official','press'].includes(q.kind))return {items:[],total:0,coverage,nextCursor:null};
+    // Changes outside the selected dates do not invalidate historical pages.
+    const revision=digest([op,Object.entries(filters).sort(),coverage.months,coverage.missing,
+      snapshot.rightsEpoch,items.map(r=>[r.id,r.revision,r.date,r.observedAt])]);
+    return archivePage(items,data.links,sources,coverage,q,revision);
   }
   const end=Math.min(Date.parse(today),Date.parse(to)+day);
   const windows=Object.fromEntries(db.prepare("SELECT key,value_json FROM runtime_meta WHERE key GLOB 'world.coverage.*'").all()
@@ -145,8 +183,8 @@ if(parentPort&&workerData?.world){
   try{
     db.pragma('temp_store=MEMORY');
     const before=readMeta(db,'news.meta',{}).rightsEpoch;
-    const result=readWorld(db,op,input,hdd?historyRoot:null);
-    if(before!==readMeta(db,'news.meta',{}).rightsEpoch)parentPort.postMessage({error:'CURSOR_EXPIRED'});
-    else parentPort.postMessage(result);
+    const result=readWorld(db,op,input,hdd?historyRoot:null,Date.now(),workerData.catalog);
+    if(before!==readMeta(db,'news.meta',{}).rightsEpoch)parentPort.postMessage({result:{error:'CURSOR_EXPIRED'}});
+    else parentPort.postMessage({result,catalog:workerData.catalog});
   }finally{db.close();}
 }

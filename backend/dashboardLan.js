@@ -19,7 +19,7 @@ const worldRead=url=>{
   if(/^\/api\/world\/photo\/article-[a-f0-9]{32}$/.test(url))return true;
   if(url.length>1200||!/^\/api\/world\/(?:archive|instability|coverage|history|evidence)(?:\?|$)/.test(url))return false;
   const query=new URLSearchParams(url.split('?')[1]);
-  return [...query.keys()].every(k=>/^(country|region|topic|language|kind|from|to|q|source|limit|cursor)$/.test(k)&&query.getAll(k).length===1);
+  return [...query.keys()].every(k=>/^(country|region|topic|language|kind|episode|from|to|q|source|limit|cursor)$/.test(k)&&query.getAll(k).length===1);
 };
 const profiles=/^\/api\/situations\?limit=50&maxBytes=196608&profile=(?:geo|agenda|macro|regulation|crypto)$/;
 const revisions=/^\/api\/situations\/situation-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\/revisions\?limit=20$/;

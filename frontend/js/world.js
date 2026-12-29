@@ -5,7 +5,8 @@ const languages=new Intl.DisplayNames('es',{type:'language'});
 const format=n=>new Intl.NumberFormat('es-ES').format(n);
 const byId=id=>document.getElementById(id);
 const stamp=value=>value?new Date(value).toLocaleString('es-ES',{dateStyle:'medium',timeStyle:'short'}):'Sin fecha';
-const kinds={candidate:'Evento candidato',headline:'Titular',article:'Noticia'};
+const episodes={'september-11':'11-S',argentina:'Crisis argentina',uruguay:'Crisis uruguaya',financial:'Crisis financiera',sovereign:'Deuda europea'};
+const kinds={press:'Prensa histórica',official:'Documento oficial',candidate:'Evento candidato',headline:'Titular',article:'Noticia'};
 const topics={geo:'Geopolítica',economy:'Economía',other:'Otros'};
 const factors={conflict:'Conflicto',politics:'Política',unrest:'Disturbios',sanctions:'Sanciones',infrastructure:'Infraestructura',humanitarian:'Crisis humanitaria',debt:'Deuda',banks:'Banca',prices:'Precios',employment:'Empleo',trade:'Comercio',energy:'Energía'};
 const levels={critical:'Crítica',elevated:'Alta',monitoring:'Seguimiento',low:'Baja',unknown:'Sin clasificar'};
@@ -40,10 +41,11 @@ export function mountWorld({demo,detail}){
     const candidate=row.kind==='candidate';
     const title=row.title||'Evento candidato · CAMEO '+row.eventCode;
     const notes=[
-      row.countries.map(c=>names.of(c)).join(' · ')||'Sin país identificado',
+      row.countries.map(c=>names.of(c)).join(' · ')||(row.locationBasis==='regional'?'Zona del euro':'Sin país identificado'),
+      row.episode?episodes[row.episode]+' · '+kinds[row.kind]+'. El contexto geográfico es editorial y no puntúa en los índices.':
       row.origin?'GDELT · '+(candidate?'Ubicación de la acción codificada. No se ha verificado el suceso.':'País más mencionado. No acredita el lugar del suceso.'):'RSS · '+(levels[row.level]||levels.unknown)+' · V'+row.revision,
       row.detectedAt?'Detección · '+(row.detectedAt.length===10?row.detectedAt:stamp(row.detectedAt)):null,
-      'Publicación · '+stamp(row.publishedAt),
+      'Publicación · '+(row.publishedDate||stamp(row.publishedAt)),
       row.updatedAt?'Actualización del editor · '+stamp(row.updatedAt):null,
       'Recepción en OGID · '+stamp(row.receivedAt),
       row.observedAt?'Versión observada · '+stamp(row.observedAt):null,
@@ -58,7 +60,7 @@ export function mountWorld({demo,detail}){
     image.loading='lazy';image.alt='';image.src=photo(row);
     image.onerror=()=>{image.onerror=null;image.src=illustration(row);};
     const copy=make('span');
-    const label=row.kind==='article'?'RSS':'GDELT';
+    const label=row.kind==='article'?'RSS':episodes[row.episode]||'GDELT';
     const source=[row.date,label,kinds[row.kind],topics[row.topic],row.countries.join(' · '),row.language?.toUpperCase(),row.source].filter(Boolean);
     copy.append(make('small',source.join('  ·  ')));
     const heading=make('strong',row.title||'CAMEO '+row.eventCode+' · '+names.of(row.countries[0])+' · '+row.source);
@@ -95,12 +97,18 @@ export function mountWorld({demo,detail}){
   }
   function showMonths(info){
     months.replaceChildren();
-    for(const row of info.months.slice().reverse()){
+    const previous=fields.year.value;
+    fields.year.replaceChildren(new Option('Todos los años',''));
+    for(const year of info.availableYears||[])fields.year.add(new Option(year,year));
+    fields.year.value=previous;
+    const order=info.months.slice().sort((a,b)=>b.month.slice(0,4).localeCompare(a.month.slice(0,4))||a.month.localeCompare(b.month));
+    for(const row of order){
       const button=make('button');
       const month=new Date(row.month+'-01T12:00Z');
-      button.append(make('small',month.toLocaleDateString('es-ES',{month:'short',timeZone:'UTC'})),make('strong',format(row.records)));
+      button.append(make('small',month.toLocaleDateString('es-ES',{month:'short',year:'numeric',timeZone:'UTC'})),make('strong',format(row.records)));
       button.title=row.month+' · '+row.days+' días · '+row.headlines+' titulares · '+(row.records-row.headlines)+' candidatos';
       button.onclick=()=>{
+        fields.year.value=row.month.slice(0,4);
         fields.from.value=row.month+'-01';
         fields.to.value=new Date(Date.UTC(month.getUTCFullYear(),month.getUTCMonth()+1,0)).toISOString().slice(0,10);
         refresh();
@@ -124,8 +132,10 @@ export function mountWorld({demo,detail}){
       if(view==='archive'){
         const {coverage:c}=data;
         showMonths(c);
-        const label=!c.historyEnabled?'HDD no disponible. Solo datos activos.':c.missing.length?'Faltan meses del archivo.':'Recuentos mensuales del HDD sin filtrar · '+c.months.reduce((sum,m)=>sum+m.days,0)+' días muestreados (UTC).';
-        status.textContent=format(data.total)+' resultados · '+label+' La fecha de GDELT es la de detección. Los candidatos no puntúan.'+(c.truncated?' Lectura parcial por límite de volumen.':'');
+        const label=!c.historyEnabled?'HDD no disponible. Solo datos activos.':
+          c.databases+' bases del HDD · '+format(c.records)+' registros · '+c.months.reduce((sum,m)=>sum+m.days,0)+' días con datos (UTC). Totales mensuales sin filtrar.'+
+          (c.skipped?' '+c.skipped+' entradas no compatibles.':'')+(c.missing.length?' Cobertura discontinua.':'');
+        status.textContent=(data.total==null?format(data.items.length)+' en la página':format(data.total)+' resultados')+' · '+label+' La fecha de GDELT es la de detección. Los candidatos no puntúan.'+(c.truncated?' Lectura parcial por límite de volumen.':'');
         results.append(...data.items.map(publication));
       }else{
         status.textContent=(view==='history'?names.of(selection.country)+' · ':'')+data.asOf+' · '+data.explanation+' El guion indica cobertura o evidencia insuficiente.';
@@ -144,7 +154,7 @@ export function mountWorld({demo,detail}){
   function refresh(){
     visible=true;cursor=null;stack=[];
     selection={};
-    for(const [k,v] of new FormData(form))if(v&&!fields[k].closest('label').hidden)selection[k]=v;
+    for(const [k,v] of new FormData(form))if(k!=='year'&&v&&!fields[k].closest('label').hidden)selection[k]=v;
     if(view==='history'&&!selection.country)selection.country=fields.country.value='ES';
     return load();
   }
@@ -155,6 +165,23 @@ export function mountWorld({demo,detail}){
     refresh();
   }
   form.onsubmit=e=>{e.preventDefault();refresh();};
+  fields.year.onchange=()=>{
+    const year=fields.year.value;
+    fields.from.value=year?year+'-01-01':'';
+    fields.to.value=year?year+'-12-31':'';
+    if(fields.episode.value)fields.kind.value='';
+    fields.episode.value='';
+    refresh();
+  };
+  fields.from.onchange=fields.to.onchange=()=>{fields.year.value='';};
+  fields.episode.onchange=()=>{
+    if(fields.episode.value){
+      for(const field of ['from','to','year','q','source','topic','country','region','language'])fields[field].value='';
+      fields.kind.value='';
+    }
+    refresh();
+  };
+  fields.kind.onchange=()=>{if(!['','official','press'].includes(fields.kind.value))fields.episode.value='';};
   form.onreset=()=>queueMicrotask(refresh);
   next.onclick=()=>{stack.push(cursor);cursor=more;load();};
   prev.onclick=()=>{cursor=stack.pop();load();};

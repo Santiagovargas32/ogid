@@ -41,8 +41,11 @@ export default class RefreshOrchestratorService {
       if(cut && poll?.successfulChecks>0 && poll.successfulChecks===poll.attempted && this.monitor?.stages?.get('news')?.errorCode)
         this.monitor.update('news',{status:'completed',errorCode:null,reason:null,lastSuccessAt:new Date().toISOString()});
       if(news.lightRadar&&Number.isFinite(this.nextPollAt)){
+        // Eligibility may predate the current batch. Measure stage freshness
+        // against the next scheduler turn, never against a queued channel's age.
+        const now=Date.now(),nextRunAt=new Date(now+this.nextDelay(now)).toISOString();
         for(const id of ['news.acquire','news.persist','news.projection','news.normalize','news.classify','news.select'])
-          this.monitor?.schedule?.(id,{nextRunAt:new Date(this.nextPollAt).toISOString(),intervalMs:60000});
+          this.monitor?.schedule?.(id,{nextRunAt,intervalMs:60000});
       }
     } catch (error) {
       // Finish the independent official turn before reporting RSS failure.

@@ -9,8 +9,8 @@
 .world-form :is(select,input){color:var(--text-main);font-size:.84rem;background:#0a0e12;border:1px solid #313d46;border-radius:.35rem;padding:0 .45rem;height:2.2rem;width:100%;color-scheme:dark;min-width:0}
 .world-form button {height:2.2rem}
 .world-panel [hidden]{display:none}
-.world-months {display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:.35rem}
-.world-months button{background:#152027;border-bottom:2px solid #4f8eab;text-align:left;display:grid;line-height:1.55}
+.world-months {max-height:162px;overflow:auto;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:.35rem}
+.world-months button{min-width:0;padding:.4rem;background:#152027;border-bottom:2px solid #4f8eab;text-align:left;display:grid;line-height:1.55}
 .world-months small,.world-story small{color:#95b9cb;text-transform:uppercase;letter-spacing:.04em;font:500 .69rem/1.5 "IBM Plex Mono",monospace}
 .world-months strong{font:500 1rem "IBM Plex Mono",monospace}
 #world-status {line-height:1.6;font-size:.84rem;color:#b1bcc3;margin:.8rem 0}

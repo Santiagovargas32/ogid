@@ -4,7 +4,7 @@
   "operations": [
     {
       "projection": "world",
-      "retention": "Active metadata plus selected HDD GDELT batches from 2026. UTC calendar dates by publication, reception fallback or GDELT detection. Candidate events unverified.",
+      "retention": "Active metadata plus all compatible HDD segments across available years. UTC calendar dates by publication, reception fallback or GDELT detection. Candidate events unverified.",
       "id": "world.archive",
       "method": "GET",
       "path": "/api/world/archive",
@@ -29,7 +29,7 @@
           },
           "to": {
             "type": "string",
-            "pattern": "^20[0-9]{2}-[0-9]{2}-[0-9]{2}$"
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
           },
           "cursor": {
             "type": "string",
@@ -43,7 +43,7 @@
           },
           "from": {
             "type": "string",
-            "pattern": "^20[0-9]{2}-[0-9]{2}-[0-9]{2}$"
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
           },
           "topic": {
             "type": "string",
@@ -58,7 +58,19 @@
             "enum": [
               "headline",
               "candidate",
-              "article"
+              "article",
+              "official",
+              "press"
+            ]
+          },
+          "episode": {
+            "type": "string",
+            "enum": [
+              "september-11",
+              "argentina",
+              "uruguay",
+              "financial",
+              "sovereign"
             ]
           },
           "language": {
@@ -90,7 +102,7 @@
       "tool": "ogid_query"
     },
     {
-      "effects": "Monthly batch coverage, missing months and active metadata count",
+      "effects": "Discovered years, compatible databases, unavailable files, monthly coverage and active metadata count",
       "id": "coverage.status",
       "method": "GET",
       "path": "/api/world/coverage",
@@ -99,11 +111,11 @@
         "properties": {
           "from": {
             "type": "string",
-            "pattern": "^20[0-9]{2}-[0-9]{2}-[0-9]{2}$"
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
           },
           "to": {
             "type": "string",
-            "pattern": "^20[0-9]{2}-[0-9]{2}-[0-9]{2}$"
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
           }
         },
         "required": [],
@@ -146,7 +158,7 @@
           },
           "to": {
             "type": "string",
-            "pattern": "^20[0-9]{2}-[0-9]{2}-[0-9]{2}$"
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
           },
           "cursor": {
             "type": "string",
@@ -199,7 +211,7 @@
           },
           "to": {
             "type": "string",
-            "pattern": "^20[0-9]{2}-[0-9]{2}-[0-9]{2}$"
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
           },
           "cursor": {
             "type": "string",
@@ -252,7 +264,7 @@
           },
           "to": {
             "type": "string",
-            "pattern": "^20[0-9]{2}-[0-9]{2}-[0-9]{2}$"
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
           },
           "cursor": {
             "type": "string",
