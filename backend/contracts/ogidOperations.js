@@ -26,12 +26,12 @@ function op(id, method, path, parameters = {}, options = {}) {
     projection: options.projection || "public", tool: options.tool || (options.profile === "operator" ? "ogid_operator" : "ogid_query") });
 }
 const mutation = (scope) => ({ profile: "operator", scope, effects: "mutation", cost: "see runtime quotas" });
-const dateOnly={type:'string',pattern:'^20[0-9]{2}-[0-9]{2}-[0-9]{2}$'};
+const dateOnly={type:'string',pattern:'^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$'};
 const world={country,region:choice('LATAM','EU','ME','AFR','ASIA','NA','OC'),to:dateOnly,cursor:str(48),limit:int(1,60)};
 export const OGID_OPERATIONS = Object.freeze([
-  op('world.archive','GET','/api/world/archive',{...world,from:dateOnly,topic:choice('economy','geo','other'),kind:choice('headline','candidate','article'),language:{type:'string',pattern:'^[a-z]{2,3}$'},source:str(100),q:str(100)},
-    {projection:'world',retention:'Active metadata plus selected HDD GDELT batches from 2026. UTC calendar dates by publication, reception fallback or GDELT detection. Candidate events unverified.'}),
-  op('coverage.status','GET','/api/world/coverage',{from:dateOnly,to:dateOnly},{effects:'Monthly batch coverage, missing months and active metadata count'}),
+  op('world.archive','GET','/api/world/archive',{...world,from:dateOnly,topic:choice('economy','geo','other','focus'),kind:choice('headline','candidate','article','official','press'),episode:choice('september-11','argentina','uruguay','financial','sovereign'),language:{type:'string',pattern:'^[a-z]{2,3}$'},source:str(100),q:str(100)},
+    {projection:'world',retention:'Active metadata plus all compatible HDD segments across available years. UTC calendar dates by publication, reception fallback or GDELT detection. Candidate events unverified.'}),
+  op('coverage.status','GET','/api/world/coverage',{from:dateOnly,to:dateOnly},{effects:'Discovered years, compatible databases, unavailable files, monthly coverage and active metadata count'}),
   op('countries.instability','GET','/api/world/instability',world,{effects:'Last complete UTC day, partial country ranking. Null is insufficient evidence, mentions do not score.'}),
   op('countries.history','GET','/api/world/history',world,{effects:'28 closed UTC days for country, default ES. Recalculated with current evidence.'}),
   op('countries.evidence','GET','/api/world/evidence',world,{effects:'Supported reviewed incidents and source revision references only'}),

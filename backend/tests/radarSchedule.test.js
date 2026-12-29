@@ -33,6 +33,20 @@ test('official slots share the batch, survive an RSS failure and empty ticks ski
   assert.ok(task.nextDelay()<=60000);
 });
 
+test('overdue feeds waiting their turn do not age a newly completed projection',async()=>{
+  const monitor=new PipelineMonitor(),now=Date.now();
+  const task=new RefreshOrchestratorService({
+    config:{radarStartedAt:1,news:{lightRadar:true,providers:['rss'],rssFeedsPerCycle:5}},
+    monitor,manager:{request:async()=>({nextPollAt:now-120000})}
+  });
+  task.project=async()=>monitor.update('news.projection',{status:'completed',lastSuccessAt:new Date().toISOString()});
+  await task.runCycle();
+  const stage=monitor.snapshot()['news.projection'];
+  assert.equal(stage.status,'completed');
+  assert.ok(Date.parse(stage.freshness.nextRunAt)>=now+5000);
+  assert.equal(task.nextDelay(),5000);
+});
+
 import {resolveEditorialIdentity} from '../services/news/publisherIdentity.js';
 import {localRadar} from '../localRadar.js';
 
