@@ -34,6 +34,7 @@ export function parseFeedArticles(xml = "", feedLabel = "RSS Feed", sourceDefini
   const root=parseDocument(String(xml),{xmlMode:true,decodeEntities:true}).children.find(node=>node.type==='tag');
   if(!root || !['rss','rdf','feed','channel'].includes(localName(root)))return [];
   const channel=elements(root,'channel')[0] || root;
+  const channelLanguage=extractTag(channel,'language') || channel.attribs?.['xml:lang'] || root.attribs?.['xml:lang'];
   const sourceName=extractTag(channel,'title') || feedLabel;
   const sourceType=sourceDefinition.type || 'rss';
   const items=localName(root)==='feed' ? elements(root,'entry') :
@@ -45,7 +46,12 @@ export function parseFeedArticles(xml = "", feedLabel = "RSS Feed", sourceDefini
       extractTag(item, "summary") ||
       extractTag(item, "content:encoded");
     const content = extractTag(item, "content:encoded") || description;
-    const imageUrl = elements(item,'media:content')[0]?.attribs.url || elements(item,'enclosure')[0]?.attribs.url || null;
+    const media=elements(item,'media:content').find(n=>!n.attribs.medium||n.attribs.medium==='image')
+      ||elements(item,'media:thumbnail')[0]||elements(item,'enclosure')[0];
+    const imageUrl=media?.attribs.url||null;
+    const license=media&&(elements(media,'media:license')[0]?.attribs.href||extractTag(media,'media:license'));
+    const credit=media&&extractTag(media,'media:credit');
+    const artwork=imageUrl&&license&&credit?{url:imageUrl,license,credit}:null;
     const sanitized = sanitizeArticleContent({
       title,
       description,
@@ -90,13 +96,14 @@ export function parseFeedArticles(xml = "", feedLabel = "RSS Feed", sourceDefini
       ...identity,
       publisherCandidate,
       // Catalog languages describe expected coverage, not the item's language.
-      language: extractTag(item,'dc:language') || extractTag(item,'language') || item.attribs['xml:lang'] || null,
+      language: extractTag(item,'dc:language') || extractTag(item,'language') || item.attribs['xml:lang'] || channelLanguage || null,
       title: sanitized.title,
       description: sanitized.description,
       content: sanitized.content,
       excerpt: sanitized.excerpt,
       fullText: sanitized.fullText,
       url: link,
+      ...(artwork?{artwork}:{}),
       urlToImage: sanitized.leadImageUrl,
       leadImageUrl: sanitized.leadImageUrl,
       publishedAt: publishedAt.publishedAt,

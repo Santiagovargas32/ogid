@@ -1,3 +1,4 @@
+import {regionalPublishers} from './regionalFeeds.js';
 // Registry identities come from the existing configured publishers/domains.
 // The numeric weights are legacy editorial priorities, not truth probabilities.
 export const PUBLISHER_METHOD = 'publisher-identity-v2';
@@ -6,6 +7,7 @@ export const PUBLISHER_METHOD = 'publisher-identity-v2';
 // A government portal is the publisher of record, never the assumed author.
 // These hosts cannot establish identity for another feed or a search result.
 const directEditions=[
+  ...regionalPublishers,
   ['us-defense-contracts','U.S. Department of Defense','www.war.gov'],
   ['eia-today-in-energy eia-press-releases','U.S. Energy Information Administration','www.eia.gov','eia'],
   ['eu-sanctions-guidance','European Commission','finance.ec.europa.eu taxation-customs.ec.europa.eu','european-commission'],

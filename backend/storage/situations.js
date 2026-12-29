@@ -300,8 +300,14 @@ export class SituationStore{
     synthetic:v.synthetic,dataMode:v.dataMode
    },v.editorial,previous?.editorial,{now:this.now(),historical});
    value.editorialChange=sourceKind==='publication' && changeKind!=='metadata-updated'?transition:'none';
-   if(!historical&&changeKind==='additional-coverage'&&value.editorialChange==='none'&&
-     previous?.editorial?.rule===v.editorial.rule&&previous.notice)value.notice=previous.notice;
+   // Keep the evidence, clock and read identity of an unchanged, active report.
+   if(stream==='news' && !historical && !changedContext && !v.stale &&
+     ['additional-coverage','metadata-updated','source-corrected'].includes(changeKind) &&
+     value.editorialChange==='none' && transition==='none' && previous?.editorial?.rule===v.editorial.rule &&
+     previous.notice && Date.parse(previous.notice.expiresAt)>this.now() &&
+     (changeKind==='additional-coverage'||previous.sourceChange?.sourceId===v.sourceId) &&
+     v.modality==='reported' && date(v.publishedAt) && Date.parse(v.publishedAt)<=this.now())
+     value.notice=previous.notice;
   }
   const eventKey=`${stream}:${sourceSequence}:${v.sourceId}:${entityId}`,domain=this.revise(entityId,eventKey,value,{stream,sourceSequence,sourceId:v.sourceId,historical,changeKind});
   this.db.prepare('INSERT OR IGNORE INTO situation_evidence(entity_id,domain_sequence,stream,source_id,source_revision,source_sequence,payload_json) VALUES(?,?,?,?,?,?,?)').run(entityId,domain.sequence,stream,v.sourceId,v.sourceRevision,sourceSequence,json({...v,stream,sourceSequence,sourceRevision:v.sourceRevision,attribution:'source claim; occurrence not established'}));
@@ -483,7 +489,7 @@ export class SituationStore{
    if(action==='create-incident')this.db.prepare('INSERT INTO situation_entities VALUES(?,?,0,?)').run(incidentId,'incident',iso(this.now()));
    const old=action==='create-incident'?null:target;
    if(verification&&!['unverified','reviewed-supported','reviewed-disputed','retracted'].includes(verification))fail('SITUATION_INVALID_REVIEW');
-   const payload={...(old||{}),title:clean(title||old?.title),summary:clean(reason,1000),verification:verification||old?.verification||'unverified',
+   const payload={...(old||{}),...(input.impact?{impact:input.impact}:{}),title:clean(title||old?.title),summary:clean(reason,1000),verification:verification||old?.verification||'unverified',
     occurredAt:occurredAt?date(occurredAt):old?.occurredAt||null,occurrenceBasis:occurredAt?{method:'attributed-operator-review',precision:'operator-supplied',reference:references,explanation:clean(occurrenceBasis,500)}:old?.occurrenceBasis||{method:'unknown',precision:'unknown'},
     lastReview:{requestId,reviewer:clean(reviewer,120),reason:clean(reason,2000),references,action},meaning:'reviewed reported incident; operator attribution is explicit'};
    const domain=this.revise(incidentId,`operator:${requestId}`,payload,{changeKind:action,historical:false});

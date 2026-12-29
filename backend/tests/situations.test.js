@@ -161,3 +161,26 @@ test('restarting the business writer and readers resumes persisted pages and rep
   assert.equal(f.db.prepare('SELECT count(*) n FROM situation_outbox').get().n,613);assert.equal(f.db.prepare('SELECT count(*) n FROM situation_evidence').get().n,613);assert.equal(f.db.prepare('SELECT count(*) n FROM storage_writer_owner').get().n,0);
  }finally{await manager?.close();f.close();}
 });
+
+test('RSS time correction retains the original alert until expiry without another notification',async t=>{
+ const f=fixture();t.after(()=>f.close());
+ const {situationCards,visibleRss}=await import('../../frontend/js/awareness.js');
+ f.store.syncRadar({entries:[]});
+ const base=article('revision',{provider:'rss',dataMode:'observed',sourceId:'rss-abc-international',
+   title:'Major missile strike reported in Kyiv',publishedAt:new Date(at-60000).toISOString()});
+ f.archive.save(base);drain(f.store);
+ const first=f.store.list().items[0];
+ assert.ok(first?.notice);
+ f.archive.save({...base,revision:2,contentRevision:2,publishedAt:new Date(at-2000).toISOString()});drain(f.store);
+ const second=f.store.list().items[0];
+ assert.equal(second.editorialChange,'none');
+ assert.deepEqual(second.notice,first.notice);
+ const cards=situationCards([second],at),rss=[{articleId:base.id,topicTags:['conflict']}];
+ assert.equal(cards[0].notify,false);
+ assert.equal(cards[0].recent,true);
+ assert.deepEqual(visibleRss(rss,cards,'all'),[]);
+ assert.deepEqual(visibleRss(rss,[{...cards[0],recent:false}],'all'),rss);
+ assert.deepEqual(visibleRss(rss,[{...cards[0],editorial:{topics:['macro']}}],'geo'),rss);
+ assert.deepEqual(visibleRss(rss,[],'macro'),[]);
+ assert.equal(situationCards([second],Date.parse(first.notice.expiresAt))[0].recent,false);
+});

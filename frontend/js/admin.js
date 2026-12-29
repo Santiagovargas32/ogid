@@ -396,22 +396,42 @@ async function handleRawPaginationClick(datasetKey, direction) {
 }
 
 
-let health;
+let health, rssPage=0;
 function display(sample) {
   health = sample;
   const feeds=sample.storage?.rssFeeds ?? sample.storage?.worker?.rss?.catalogStatus;
   if(!demo && feeds?.length){
-    const cards=feeds.filter(row=>row.enabled!==false).slice(0,64)
+    const active=feeds.filter(row=>row.enabled!==false), pages=Math.ceil(active.length/24);
+    rssPage=Math.min(rssPage,Math.max(0,pages-1));
+    const cards=active.slice(rssPage*24,rssPage*24+24)
       .map(row=>({label:row.label,value:row.status,meta:row.lastSuccessfulCheckAt
-        ?'Last success '+formatDate(row.lastSuccessfulCheckAt)+' · '+row.count+' items'+
+        ?'Última lectura '+formatDate(row.lastSuccessfulCheckAt)+' · '+row.count+' noticias'+
           (sample.rssLatency?.sources?.[row.sourceId]?' · Ordinaria p50 / p95 · '+['publication','commit','notice','panel'].map((k,i)=>
-            ['Recepción','Commit','Aviso','Panel'][i]+' '+percentiles(sample.rssLatency.sources[row.sourceId].regular[k])).join(' · '):''):'No successful poll'}));
+            ['Recepción','Commit','Aviso','Panel'][i]+' '+percentiles(sample.rssLatency.sources[row.sourceId].regular[k])).join(' · '):''):'Sin lecturas correctas'}));
     for(const row of sample.awareness??[]){
       const quality=row.attempts?Math.floor(row.successRate*100)+'%':'—';
       cards.push({label:'Awareness · '+row.name,value:row.status+' · '+row.reason,
         meta:row.successes+'/'+row.attempts+' · '+quality+(row.eligibleAt?' · 7 d '+formatDate(row.eligibleAt):'')});
     }
-    if(cards.length)elements.rssFeedStatusBody.innerHTML=renderSummaryCard(cards);
+    if(cards.length) {
+      const area=elements.rssFeedStatusBody;
+      area.innerHTML=renderSummaryCard(cards);
+      if(pages>1){
+        const nav=document.createElement('div');
+        nav.className='d-flex align-items-center gap-2 mb-2';
+        nav.textContent=active.length+' canales · '+(rssPage+1)+' / '+pages;
+        for(const [delta,text] of [[-1,'Anterior'],[1,'Siguiente']]){
+          const button=document.createElement('button');
+          button.type='button';
+          button.className='btn btn-sm btn-outline-secondary';
+          button.textContent=text;
+          button.disabled=rssPage+delta<0||rssPage+delta>=pages;
+          button.onclick=()=>{rssPage+=delta;display(health);};
+          nav.append(button);
+        }
+        area.prepend(nav);
+      }
+    }
   }
   renderServerSummary(sample, sample.pipeline);
   elements.adminLastRefresh.textContent = "Updated: " + formatDate(sample.timestamp);

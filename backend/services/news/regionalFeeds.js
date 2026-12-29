@@ -1,0 +1,87 @@
+// The region describes the edition, never the location of an incident.
+// Poll the public channel only. No rights to reuse its body or artwork are implied.
+const channels=[
+  ["moncloa","La Moncloa","ES","es","https://www.lamoncloa.gob.es/Paginas/rss.aspx?tipo=1"],
+  ["ecb-press","ECB","EU","en","https://www.ecb.europa.eu/rss/press.html"],
+  ["ecb-data","ECB","EU","en","https://www.ecb.europa.eu/rss/statpress.html"],
+  ["mercopress-economia","MercoPress","LATAM","es","https://es.mercopress.com/rss/economia"],
+  ["mercopress-politica","MercoPress","LATAM","es","https://es.mercopress.com/rss/politica"],
+  ["brasil-economia","Agência Brasil","LATAM","pt","https://agenciabrasil.ebc.com.br/rss/economia/feed.xml"],
+  ["brasil-politica","Agência Brasil","LATAM","pt","https://agenciabrasil.ebc.com.br/rss/politica/feed.xml"],
+  ["cna-asia","CNA","ASIA","en","https://www.channelnewsasia.com/api/v1/rss-outbound-feed?_format=xml&category=6511"],
+  ["pais-colombia","El País","LATAM","es","https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/america-colombia/portada"],
+  ["pais-mexico","El País","LATAM","es","https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/mexico/portada"],
+  ["pais-chile","El País","LATAM","es","https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/chile/portada"],
+  ["pais-argentina","El País","LATAM","es","https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/argentina/portada"],
+  ["pais-america","El País","LATAM","es","https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/america/portada"],
+  ["pais-espana","El País","ES","es","https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/espana/portada"],
+  ["pais-economia","El País","ES","es","https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/economia/portada"],
+  ["africa-business","AllAfrica","AFR","en","https://allafrica.com/tools/headlines/rdf/business/headlines.rdf"],
+  ["africa-news","AllAfrica","AFR","en","https://allafrica.com/tools/headlines/rdf/africa/headlines.rdf"],
+  ["africa-west","AllAfrica","AFR","en","https://allafrica.com/tools/headlines/rdf/westafrica/headlines.rdf"],
+  ["africa-east","AllAfrica","AFR","en","https://allafrica.com/tools/headlines/rdf/eastafrica/headlines.rdf"],
+  ["africa-north","AllAfrica","AFR","en","https://allafrica.com/tools/headlines/rdf/northafrica/headlines.rdf"],
+  ["africa-south","AllAfrica","AFR","en","https://allafrica.com/tools/headlines/rdf/southernafrica/headlines.rdf"],
+  ["africa-central","AllAfrica","AFR","en","https://allafrica.com/tools/headlines/rdf/centralafrica/headlines.rdf"],
+  ["onu-oriente","UN News","ME","en","https://news.un.org/feed/subscribe/en/news/region/middle-east/feed/rss.xml"],
+  ["onu-asia","UN News","ASIA","en","https://news.un.org/feed/subscribe/en/news/region/asia-pacific/feed/rss.xml"],
+  ["onu-africa","UN News","AFR","en","https://news.un.org/feed/subscribe/en/news/region/africa/feed/rss.xml"],
+  ["onu-europa","UN News","EU","en","https://news.un.org/feed/subscribe/en/news/region/europe/feed/rss.xml"],
+  ["onu-america","UN News","LATAM","en","https://news.un.org/feed/subscribe/en/news/region/americas/feed/rss.xml"],
+  ["fr24-afrique","France 24","AFR","fr","https://www.france24.com/fr/afrique/rss"],
+  ["fr24-europe","France 24","EU","fr","https://www.france24.com/fr/europe/rss"],
+  ["fr24-ar","France 24","ME","ar","https://www.france24.com/ar/rss"],
+  ["fr24-latam","France 24","LATAM","es","https://www.france24.com/es/am%C3%A9rica-latina/rss"],
+  ["bbc-es","BBC","LATAM","es","https://feeds.bbci.co.uk/mundo/rss.xml"],
+  ["bbc-ar","BBC","ME","ar","https://feeds.bbci.co.uk/arabic/rss.xml"],
+  ["bbc-ru","BBC","EU","ru","https://feeds.bbci.co.uk/russian/rss.xml"],
+  ["bbc-uk","BBC","EU","uk","https://feeds.bbci.co.uk/ukrainian/rss.xml"],
+  ["bbc-tr","BBC","ME","tr","https://feeds.bbci.co.uk/turkce/rss.xml"],
+  ["ansa-economia","ANSA","EU","it","https://www.ansa.it/sito/notizie/economia/economia_rss.xml"],
+  ["tagesschau-wirtschaft","Tagesschau","EU","de","https://www.tagesschau.de/wirtschaft/index~rss2.xml"],
+  ["nacion-economia","La Nación","LATAM","es","https://www.lanacion.com.ar/arc/outboundfeeds/rss/category/economia/"],
+  ["japan-times","Japan Times","ASIA","en","https://www.japantimes.co.jp/feed/"],
+  ["scmp-china","SCMP","ASIA","en","https://www.scmp.com/rss/4/feed"],
+  ["dawn","Dawn","ASIA","en","https://www.dawn.com/feeds/home"],
+  ["hindu-business","The Hindu","ASIA","en","https://www.thehindu.com/business/feeder/default.rss"],
+  ["bangkok-business","Bangkok Post","ASIA","en","https://www.bangkokpost.com/rss/data/business.xml"],
+  ["premium-business","Premium Times","AFR","en","https://www.premiumtimesng.com/category/business/feed"],
+  ["bbc-zh","BBC","ASIA","zh","https://www.bbc.com/zhongwen/simp/index.xml"],
+  ["economia-digital","Economía Digital","ES","es","https://www.economiadigital.es/feed/"],
+  ["anadolu","Anadolu","ME","tr","https://www.aa.com.tr/tr/rss/default?cat=guncel"],
+  ["andina","Andina","LATAM","es","https://andina.pe/agencia/rss.aspx"],
+  ["europa-press","Europa Press","ES","es","https://www.europapress.es/rss/rss.aspx?ch=136"]
+];
+export const regionalPublishers=[
+  ["moncloa","La Moncloa","www.lamoncloa.gob.es","la-moncloa"],
+  ["ecb-press ecb-data","ECB","www.ecb.europa.eu","ecb"],
+  ["mercopress-economia mercopress-politica","MercoPress","es.mercopress.com","mercopress"],
+  ["brasil-economia brasil-politica","Agência Brasil","agenciabrasil.ebc.com.br","agencia-brasil"],
+  ["cna-asia","CNA","www.channelnewsasia.com","cna"],
+  ["pais-colombia pais-mexico pais-chile pais-argentina pais-america pais-espana pais-economia","El País","elpais.com cincodias.elpais.com english.elpais.com","el-pais"],
+  ["africa-business africa-news africa-west africa-east africa-north africa-south africa-central","AllAfrica","allafrica.com","allafrica"],
+  ["ansa-economia","ANSA","www.ansa.it","ansa"],
+  ["tagesschau-wirtschaft","Tagesschau","www.tagesschau.de","tagesschau"],
+  ["nacion-economia","La Nación","www.lanacion.com.ar","la-nacion"],
+  ["japan-times","Japan Times","www.japantimes.co.jp","japan-times"],
+  ["scmp-china","SCMP","www.scmp.com","scmp"],
+  ["dawn","Dawn","www.dawn.com","dawn"],
+  ["hindu-business","The Hindu","www.thehindu.com","the-hindu"],
+  ["bangkok-business","Bangkok Post","www.bangkokpost.com","bangkok-post"],
+  ["premium-business","Premium Times","www.premiumtimesng.com","premium-times"],
+  ["economia-digital","Economía Digital","www.economiadigital.es","economia-digital"],
+  ["anadolu","Anadolu","www.aa.com.tr","anadolu"],
+  ["andina","Andina","andina.pe","andina"],
+  ["europa-press","Europa Press","www.europapress.es","europa-press"]
+];
+
+export function regionalFeeds(selection='') {
+  const regions=new Set(selection.toUpperCase().split(',').map(s=>s.trim()));
+  return channels.filter(([, ,region])=>regions.has('ALL')||regions.has(region))
+    .map(([id,publisher,region,language,url])=>({
+      sourceId:'rss-'+id,type:'rss',label:publisher+' · '+id.toUpperCase(),publisher,
+      regional:true,region,language,url,topics:[],role:/^(moncloa|ecb-)/.test(id)?'official':'editorial',
+      disabled:false,generated:false,priority:100,minPollIntervalMs:3600000,
+      provenance:{origin:'regional-direct',catalogVersion:'2026.1',methodVersion:'regional-v1'}
+    }));
+}

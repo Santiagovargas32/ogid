@@ -29,6 +29,8 @@ const ids=new Set(macroChannels.map(s=>s.sourceId));
 export const isMacroShadow=id=>ids.has(id);
 
 export function rotationProgress(feeds,statuses,since){
+  // The original macro pilot measures one full rotation of its reference cohort.
+  feeds=feeds.filter(feed=>!feed.regional);
   const required=new Set(feeds.map(f=>f.sourceId));
   if(!since||required.size!==45||feeds.length!==45)return 0;
   const seen=new Set();

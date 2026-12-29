@@ -1,3 +1,4 @@
+import {artwork} from '../services/news/articleArtwork.js';
 import {permitsExcerpt,minimumPolicy,withdrawn,projectPublication} from '../services/news/publicationRights.js';
 import {sourceDate,publicationDate} from '../services/news/articleIdentity.js';
 import {editorialProjection} from '../services/news/publisherIdentity.js';
@@ -41,6 +42,7 @@ export function permittedArticle(value, now = new Date().toISOString()) {
   return {
     ...pick(value, ["id", "provider", "sourceId", "sourceName", "publisher", "topics", "sourceTopics", "itemCategories", "topicTags", "countryMentions", "synthetic", "dataMode"]),
     ...editorialProjection(value),
+    ...(artwork(value)?{artwork:artwork(value)}:{}),
     ...(classificationProjection(value.classification) ? {classification:classificationProjection(value.classification)} : {}),
     ...(['critical','elevated','monitoring','low','unknown'].includes(value.threatLevel) ? {threatLevel:value.threatLevel} : {}),
     synthetic, dataMode: value.dataMode || (synthetic ? "synthetic" : "observed"),
@@ -77,6 +79,13 @@ export function publicProjection(value, depth = 0, textLimit = 2000, sourceEvalu
   return result;
 }
 export function projectOperation(operation, data) {
+  if(operation.projection==='world'){
+    const {items,...meta}=data;
+    return {...publicProjection(meta),items:(items||[]).map(row=>{
+      const {title,...other}=pick(row,['id','kind','title','url','source','date','revision','countries','language','topic','level','reason','modality','usagePolicy','publishedAt','updatedAt','receivedAt','detectedAt','observedAt','occurredAt','origin','batch','artwork','eventCode','locationBasis']);
+      return {...publicProjection(other),title:cleanText(title),url:safeUrl(row.url),excerpt:permitsExcerpt(row)?cleanText(row.excerpt):null};
+    })};
+  }
   if(operation.id?.startsWith('news.source-evaluation'))return publicProjection(data,0,2000,true);
   if (operation.projection === "health") return publicProjection({ ...pick(data, ["build", "effectiveSchemaVersion", "status", "timestamp", "uptimeSeconds", "lastRefreshAt", "refreshIntervalMs", "sourceMode", "dataQuality"]), storage: publicStorageStatus(data.storage) });
   if (operation.projection === "admin-counts") return { generatedAt: data.generatedAt || null, summary: numericProjection(data.summary || {}), pagination: numericProjection(data.pagination || {}), itemCount: data.items?.length ?? data.entries?.length ?? null, metrics: numericProjection(data) };

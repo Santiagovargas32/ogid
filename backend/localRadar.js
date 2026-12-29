@@ -1,3 +1,4 @@
+import {regionalFeeds} from './services/news/regionalFeeds.js';
 import {fileURLToPath} from 'node:url';
 import {dashboardLanOptions} from './dashboardLan.js';
 import {projectLegacyRssFeeds} from './services/news/newsSourceCatalog.js';
@@ -37,6 +38,7 @@ export function localRadar(env) {
       ...(feed.role==='official' && !['rss-un-news-global','rss-un-press'].includes(feed.sourceId)
         ?{minPollIntervalMs:3600000}:{})}))
     .filter(feed=>feed.url.startsWith('https://') && new URL(feed.url).hostname!=='news.google.com');
+  rssFeeds.push(...regionalFeeds(env.OGID_RADAR_REGIONS));
   if(!rssFeeds.length)throw Error('No direct RSS sources available');
   return {
     lan:dashboardLanOptions(env),
@@ -47,6 +49,7 @@ export function localRadar(env) {
     news:{providers:['rss'],allowSyntheticFallback:false,rssFeeds,directRssOnly:true,rssAggregateIntervalMs:0,rssFeedsPerCycle:5,
       rssGlobalConcurrency:2,rssHostConcurrency:1,rssMaxResponseBytes:4000000,
       rollingFeedHours:24,candidateWindowHours:24,lightRadar:true,intervalMs:120000},
+    worldHistory:env.OGID_RADAR_HISTORY==='1',
     backupRadar:env.OGID_RADAR_HDD==='1',archiveUUID:env.OGID_RADAR_HDD_UUID
   };
 }
