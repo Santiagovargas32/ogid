@@ -300,8 +300,14 @@ export class SituationStore{
     synthetic:v.synthetic,dataMode:v.dataMode
    },v.editorial,previous?.editorial,{now:this.now(),historical});
    value.editorialChange=sourceKind==='publication' && changeKind!=='metadata-updated'?transition:'none';
-   if(!historical&&changeKind==='additional-coverage'&&value.editorialChange==='none'&&
-     previous?.editorial?.rule===v.editorial.rule&&previous.notice)value.notice=previous.notice;
+   // Keep the evidence, clock and read identity of an unchanged, active report.
+   if(stream==='news' && !historical && !changedContext && !v.stale &&
+     ['additional-coverage','metadata-updated','source-corrected'].includes(changeKind) &&
+     value.editorialChange==='none' && transition==='none' && previous?.editorial?.rule===v.editorial.rule &&
+     previous.notice && Date.parse(previous.notice.expiresAt)>this.now() &&
+     (changeKind==='additional-coverage'||previous.sourceChange?.sourceId===v.sourceId) &&
+     v.modality==='reported' && date(v.publishedAt) && Date.parse(v.publishedAt)<=this.now())
+     value.notice=previous.notice;
   }
   const eventKey=`${stream}:${sourceSequence}:${v.sourceId}:${entityId}`,domain=this.revise(entityId,eventKey,value,{stream,sourceSequence,sourceId:v.sourceId,historical,changeKind});
   this.db.prepare('INSERT OR IGNORE INTO situation_evidence(entity_id,domain_sequence,stream,source_id,source_revision,source_sequence,payload_json) VALUES(?,?,?,?,?,?,?)').run(entityId,domain.sequence,stream,v.sourceId,v.sourceRevision,sourceSequence,json({...v,stream,sourceSequence,sourceRevision:v.sourceRevision,attribution:'source claim; occurrence not established'}));

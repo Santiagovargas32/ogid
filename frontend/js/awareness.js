@@ -28,6 +28,12 @@ export function rssAlerts(articles, now = Date.now()) {
   }));
 }
 
+export function visibleRss(rss,cases,profile) {
+  const linked=new Set(cases.filter(row=>row.recent && matchesProfile(row,profile) &&
+    row.sourceChange?.stream==='news').map(row=>row.sourceChange.sourceId));
+  return rss.filter(item=>!linked.has(item.articleId) && matchesProfile(item,profile));
+}
+
 export function situationCards(items,now=Date.now()) {
   return items.filter(row=>row.kind==='situation' && row.editorial && row.title &&
     row.publicationStatus!=='withdrawn' && row.verification!=='needs-review').map(row=>{
@@ -42,7 +48,7 @@ export function situationCards(items,now=Date.now()) {
       title:row.title,source:row.officialSourceId||row.publisherId||'Origen sin resolver',
       url:row.sourceUrl,publishedAt:row.publishedAt,label:claim.stage,editorial:claim,
       memberCount:row.memberCount,change:transition,
-      recent,notify:recent && age<=1800000 && now-available<=1800000
+      recent,notify:recent && row.editorialChange!=='none' && age<=1800000 && now-available<=1800000
     };
   });
 }
@@ -144,8 +150,7 @@ export function mountAwarenessCenter({api,demo}) {
   }
 
   function render() {
-    const linked=new Set(cases.filter(row=>row.sourceChange?.stream==='news').map(row=>row.sourceChange.sourceId));
-    const news=rss.filter(item=>!linked.has(item.articleId));
+    const news=visibleRss(rss,cases,'all');
     const officialItems=[...cases.filter(row=>row.recent),...official];
     const unread = [...news,...officialItems].filter(item=>!read.has(item.key)).length;
     byId("unread-badge").textContent = String(unread);
@@ -156,9 +161,11 @@ export function mountAwarenessCenter({api,demo}) {
       "Todos los países · La prioridad indica relevancia del titular. El suceso puede estar sin confirmar.";
     if(coverage)byId('meta').textContent+=' '+coverage+'.';
     const filtered=officialItems.filter(item=>matchesProfile(item,filter));
-    const matching=news.filter(item=>matchesProfile(item,filter));
+    const matching=visibleRss(rss,cases,filter);
     const empty = text => node("div","awareness-empty-state",text);
     const rssState = demo ? "Sin alertas reales en la demo." : !newsLoaded ? "Esperando noticias…" :
+      rss.some(item=>matchesProfile(item,filter)) ? "Los titulares prioritarios están en Comunicados y expedientes." :
+      filter!=='all' ? "Sin alertas RSS de este perfil en las últimas 24 h." :
       "Sin titulares de prioridad alta o crítica en las últimas 24 h.";
     byId("rss-list").replaceChildren(...(matching.length ? matching.map(card) : [empty(rssState)]));
     const message = {
